@@ -78,8 +78,8 @@ foreach my $try (qw{first second}) {
     my $css = `curl -sk -m 30 -o /dev/null -w '%{http_code}' --resolve '[% domain %]:443:127.0.0.1' https://[% domain %]/styles/structure.css 2>&1`;
     is($css, '200', "nginx answers the $try request for a stylesheet of tCMS");
 }
-ok(-f "$dir/config/main.cfg", 'tCMS has the configuration of the site');
-isnt(system(qw{runuser -u www-data -- test -r}, "$dir/config/main.cfg"), 0, 'and nginx cannot read it');
+ok(-d "$dir/config", 'tCMS has the directory of its configuration');
+isnt(system(qw{runuser -u www-data -- test -x}, "$dir/config"), 0, 'and nginx cannot enter it');
 
 # Asking took the first-time setup away from a fresh install, so give it back.
 # The running workers opened the databases that the reset deletes, so restart
