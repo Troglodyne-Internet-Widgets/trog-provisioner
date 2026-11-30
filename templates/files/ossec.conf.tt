@@ -25,11 +25,13 @@
   </rules>
 
   <!-- The copy of the fleet's stream, from logcollector, as text, and the
-       agents of the guests.  The package's listeners are cleared first. -->
+       agents of the guests.  The package's listeners are cleared first.  The
+       copy comes over UDP, because the TCP reader of syslog joins lines that
+       arrive in one read.  Provisioner::Recipe::ossec has the whole account. -->
   <remote/>
   <remote>
     <connection>syslog</connection>
-    <protocol>tcp</protocol>
+    <protocol>udp</protocol>
     <port>[% port %]</port>
     <local_ip>127.0.0.1</local_ip>
     <allowed-ips>127.0.0.1</allowed-ips>

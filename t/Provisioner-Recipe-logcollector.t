@@ -235,9 +235,9 @@ subtest 'a message forwarded as RFC5424 starts at its first character' => sub {
     File::Copy::copy( '/usr/sbin/rsyslogd', "$run/rsyslogd" ) or plan skip_all => "no rsyslogd here: $!";
     chmod( 0700, "$run/rsyslogd" )                            or die "chmod: $!";
 
-    my $rfc5424 = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 ) or die "listen: $!";
-    my $text    = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 ) or die "listen: $!";
-    my $free    = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 ) or die "listen: $!";
+    my $rfc5424 = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 )     or die "listen: $!";
+    my $text    = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Proto  => 'udp' ) or die "bind: $!";
+    my $free    = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 )     or die "listen: $!";
     my $port    = $free->sockport;
     close($free) or die "close: $!";
 
@@ -256,10 +256,9 @@ subtest 'a message forwarded as RFC5424 starts at its first character' => sub {
     my ($pid) = ( eval { File::Slurper::read_text("$run/pid") } // q{} ) =~ m/\A([1-9][[:digit:]]*)\s*\z/;
     ok( $pid, 'rsyslogd starts on the rendered configuration' ) or return diag $out;
 
-    my $sender;
-    foreach ( 1 .. 50 ) {
-        $sender = IO::Socket::IP->new( PeerHost => '127.0.0.1', PeerPort => $port ) and last;
-        Time::HiRes::sleep(0.1);
+    my ( $sender, $tries ) = ( undef, 50 );
+    while ( !$sender && $tries-- > 0 ) {
+        $sender = IO::Socket::IP->new( PeerHost => '127.0.0.1', PeerPort => $port ) or Time::HiRes::sleep(0.1);
     }
     my $text_msg = 'hardening_index=1 warnings=0';
     my ( $framed, $as_text ) = ( q{}, q{} );
@@ -267,7 +266,7 @@ subtest 'a message forwarded as RFC5424 starts at its first character' => sub {
         print {$sender} "<13>Nov 24 10:00:00 guest1.test.test lynis: $text_msg\n";
         close($sender) or diag "close: $!";
         $framed  = receive($rfc5424);
-        $as_text = receive($text);
+        $as_text = receive_datagram($text);
     }
     kill( 'TERM', $pid );
 
@@ -283,8 +282,17 @@ subtest 'a message forwarded as RFC5424 starts at its first character' => sub {
     is( $app, 'lynis',   'the tag is the APP-NAME' ) or diag $frame;
     is( $msg, $text_msg, 'and the message starts at its first character, with no space in front' );
 
-    like( $as_text, qr/[ ]lynis:[ ]\Q$text_msg\E\n\z/, 'the copy as text keeps one space after the tag' );
+    my ($after_tag) = $as_text =~ m/[ ]lynis:(.*)\z/s;
+    is( $after_tag, " $text_msg", 'the copy as text keeps one space after the tag, in a datagram of its own' ) or diag $as_text;
 };
+
+# The first datagram that the socket receives in five seconds.
+sub receive_datagram {
+    my ($socket) = @_;
+    return q{} unless IO::Select->new($socket)->can_read(5);
+    $socket->recv( my $got, 65536 ) // return q{};
+    return $got;
+}
 
 # What one connection to the listener receives before it closes, or in five
 # seconds.
@@ -326,6 +334,7 @@ subtest 'a copy as text is the format of the files, above the stop' => sub {
     ok( $text, 'the copy as text is an action in the ruleset' ) or return diag $ruleset;
     cmp_ok( index( $ruleset, $text ), '<', index( $ruleset, 'stop' ), 'above the stop' );
     like( $text, qr/template="RSYSLOG_ForwardFormat"/, 'in the format of the files, which OSSEC decodes' );
+    like( $text, qr/protocol="udp"/,                   q{over UDP, so that each message comes to the consumer in a read of its own} );
 };
 
 Test::NoWarnings::had_no_warnings();

@@ -38,13 +38,22 @@ mails the alerts of the rules that replace the log watchers.
 =over 4
 
 =item 1. L<Provisioner::Recipe::logcollector> receives the message from a guest,
-and copies it to C<127.0.0.1:port> as a line of text.  This recipe asks for that
-copy through C<forward_text>, because the decoders of OSSEC find nothing in
-RFC5424, the format of the other C<forward>.
+and copies it to C<127.0.0.1:port> as a line of text, one message to a UDP
+datagram.  This recipe asks for that copy through C<forward_text>, because the
+decoders of OSSEC find nothing in RFC5424, the format of the other C<forward>.
 
 =item 2. The syslog listener of the manager reads it.  The manager keeps the
 name of the guest from the line, so an alert names the guest and not the
 collector.
+
+The listener reads UDP, and not TCP.  The TCP reader of C<ossec-remoted>
+splits only at the first newline of each read from the socket.  It keeps the
+rest, and sends it with the next line as one event.  So when several lines
+arrive in one read, the manager decodes only the first, and the others raise
+no alert.  The UDP reader takes each datagram as one message.  It reads at
+most 1024 bytes of a datagram, with the time stamp, the host and the tag, and
+cuts the rest.  A message sent while the manager is down is lost, which a TCP
+forward would hold in its queue.
 
 =item 3. The manager writes each alert to its log of alerts, and mails the
 alerts that L</The rules that replace the log watchers> mark for mail.
@@ -52,6 +61,20 @@ alerts that L</The rules that replace the log watchers> mark for mail.
 =back
 
 Every hop is on loopback, so nothing goes on the wire.
+
+=head2 The restarts of the manager
+
+The package has an init script, and systemd-sysv-generator makes the unit
+from it, with C<KillMode=process>.  So on a stop, systemd kills nothing
+itself, and C<ossec-control stop> kills each daemon by its pid file.  A daemon
+that is still starting has written no pid file yet.  So a restart soon after
+a start leaves the old daemon running beside the new one.  A build restarts
+the manager three times in a row, and after such a build C<ossec-remoted> was
+found not running, with no reason in F<ossec.log>.
+
+A drop-in sets C<KillMode=control-group>.  Then systemd stops every process
+that is left in the unit after C<ossec-control stop>, and waits for them,
+before the next start.
 
 =head2 What another recipe can add
 
@@ -268,7 +291,7 @@ sub manager_of {
 
 =over 4
 
-=item * C<port>: the loopback TCP port where the manager reads the copy of the
+=item * C<port>: the loopback UDP port where the manager reads the copy of the
 stream.  It is also the port that the collector sends to.
 
 =back
@@ -292,7 +315,7 @@ sub args {
                 default     => 10514,
                 minimum     => 1024,
                 maximum     => 65535,
-                description => 'Loopback TCP port the OSSEC manager reads the copy of the collector stream on, and the port logcollector is told to copy to.',
+                description => 'Loopback UDP port the OSSEC manager reads the copy of the collector stream on, and the port logcollector is told to copy to.',
             },
         },
     );
@@ -325,7 +348,7 @@ sub required_recipes {
 
 =head2 $recipe->listens(%opts)
 
-The listener of the manager on C<port>, on 127.0.0.1, and the listener of
+The listener of the manager on C<port>/udp, on 127.0.0.1, and the listener of
 the agents on 1514/udp, on every address.
 
 Returns the two claims, as a list of strings.
@@ -338,7 +361,7 @@ sub listens {
     my ( $self, %opts ) = @_;
 
     # Defaulted here as well as in args, as required_recipes does.
-    return ( '127.0.0.1:' . ( $opts{port} // 10514 ), '1514/udp' );
+    return ( '127.0.0.1:' . ( $opts{port} // 10514 ) . '/udp', '1514/udp' );
 }
 
 =head2 $recipe->issue_grant($grant)
@@ -509,11 +532,12 @@ pairs.
 
 sub template_files {
     return (
-        'ossec.conf.tt'         => 'ossec.conf',
-        'ossec.rules.tt'        => 'watchers_rules.xml',
-        'ossec.agent-key.tt'    => 'ossec-agent-key',
-        'ossec.agent-revoke.tt' => 'ossec-agent-revoke',
-        'ossec.ufw.conf.tt'     => 'ossec_ufw.conf',
+        'ossec.conf.tt'            => 'ossec.conf',
+        'ossec.rules.tt'           => 'watchers_rules.xml',
+        'ossec.agent-key.tt'       => 'ossec-agent-key',
+        'ossec.agent-revoke.tt'    => 'ossec-agent-revoke',
+        'ossec.ufw.conf.tt'        => 'ossec_ufw.conf',
+        'ossec.killmode.dropin.tt' => 'ossec-killmode.dropin.conf',
     );
 }
 

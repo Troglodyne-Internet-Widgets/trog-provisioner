@@ -1,0 +1,5 @@
+[%# Stops every daemon of the manager before the next start, not only those
+    with a pid file.  "The restarts of the manager" in
+    Provisioner::Recipe::ossec has the whole account. -%]
+[Service]
+KillMode=control-group
