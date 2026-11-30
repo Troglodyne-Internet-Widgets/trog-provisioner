@@ -71,8 +71,11 @@ sub repos_for {
         run => sub {
             my (@cmd) = @_;
             push @ran, [@cmd];
-            return 0       if $case{fails} && "@cmd" =~ $case{fails};
-            mkdir $cmd[-1] if $cmd[1] eq 'clone';
+            return 0 if $case{fails} && "@cmd" =~ $case{fails};
+            if ( $cmd[1] eq 'clone' ) {
+                mkdir $cmd[-1];
+                mkdir "$cmd[-1]/.git";
+            }
             return 1;
         }
     );
@@ -165,6 +168,60 @@ subtest 'the cache says which repositories are forks' => sub {
 
     my $cache = Trog::repogetter::read_cache("$fork_home/.repos_for.json");
     is_deeply( { map { $_ => $cache->{'https://api.test/'}{carol}{$_}{fork} } qw{own forked} }, { own => 0, forked => 1 }, 'as 1 for a fork and 0 for the rest, which the smoke of admincode reads' );
+};
+
+# What the run told git about admincode.fork in the clone $name, as the
+# arguments after config.
+sub marks {
+    my ( $result, $name ) = @_;
+
+    return [ map { join q{ }, @$_[ 4 .. $#$_ ] } grep { $_->[1] eq '-C' && $_->[2] eq $name && $_->[3] eq 'config' } @{ $result->{ran} } ];
+}
+
+# The claude function of admincode cannot read the cache without jq, so the
+# mark goes where git can read it.
+subtest 'each clone says in its git configuration whether it is a fork' => sub {
+    my $r = repos_for(
+        home  => tempdir( CLEANUP => 1 ),
+        args  => [qw{https://api.test/ papa}],
+        repos => { papa => [ +{ %{ row( 'papa', 'papa-own' ) }, fork => Cpanel::JSON::XS::false }, +{ %{ row( 'papa', 'papa-forked' ) }, fork => Cpanel::JSON::XS::true } ] },
+    );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
+    is_deeply( marks( $r, 'papa-forked' ), ['--local --bool admincode.fork true'], 'a fork is marked' );
+    is_deeply( marks( $r, 'papa-own' ),    ['--local --unset admincode.fork'],     'and a repository that is not a fork loses a mark that it had' );
+};
+
+subtest 'a clone that was there already is marked too' => sub {
+    mkdir $_ or die "Cannot make $_: $!" for qw{quebec quebec/.git};
+    my $r = repos_for(
+        home  => tempdir( CLEANUP => 1 ),
+        args  => [qw{https://api.test/ romeo}],
+        repos => { romeo => [ +{ %{ row(qw{romeo quebec}) }, fork => Cpanel::JSON::XS::true } ] },
+    );
+    ok( !cloned( $r, 'quebec' ), 'it is not cloned again' );
+    is_deeply( marks( $r, 'quebec' ), ['--local --bool admincode.fork true'], 'and it is marked as a fork' );
+};
+
+subtest 'a cache that does not know, or a directory that is not a clone, gets no mark' => sub {
+    mkdir 'sierra' or die "Cannot make sierra: $!";
+    my $old = tempdir( CLEANUP => 1 );
+    Trog::repogetter::write_cache( "$old/.repos_for.json", { 'https://api.test/' => { tango => { uniform => row(qw{tango uniform}), sierra => { %{ row(qw{tango sierra}) }, fork => 1 } } } } );
+    my $r = repos_for(
+        home => $old,
+        args => [qw{https://api.test/ tango}],
+    );
+    ok( cloned( $r, 'uniform' ), 'the cache that was there answers' );
+    is_deeply( marks( $r, 'uniform' ), [], 'an entry with no fork key, from a cache older than the key, changes nothing' );
+    is_deeply( marks( $r, 'sierra' ),  [], 'and git is not asked about a directory with no .git, which it would look for above' );
+
+    my $refused = repos_for(
+        home  => tempdir( CLEANUP => 1 ),
+        args  => [qw{https://api.test/ victor}],
+        repos => { victor => [ +{ %{ row(qw{victor whiskey}) }, fork => Cpanel::JSON::XS::true } ] },
+        fails => qr{admincode[.]fork},
+    );
+    is( $refused->{rc}, 0, 'a mark that git refuses does not fail the run' );
+    like( $refused->{err}, qr{Cannot [ ] mark [ ] whiskey [ ] as [ ] a [ ] fork}x, 'but says so' );
 };
 
 subtest 'an archived repository is neither cached nor cloned' => sub {

@@ -80,10 +80,22 @@ if (-f $repos_cache) {
     chomp @got;
     my %added = map { $got[$_] eq '--add-dir' ? ( $got[ $_ + 1 ] => 1 ) : () } 0 .. $#got;
     my @clones  = grep { basename($_) ne '.' && basename($_) ne '..' } map { dirname($_) } glob "$code/*/.git $code/.*/.git";
-    my @skilled = grep { -d "$_/.claude/skills" } @clones;
+    # --file, because safe.directory stops git from reading a clone of the admin as root.
+    my %fork    = map { $_ => 1 } grep { `git config --file '$_/.git/config' --bool admincode.fork 2>/dev/null` eq "true\n" } @clones;
+    my @skilled = grep { -d "$_/.claude/skills" && !$fork{$_} } @clones;
     my @missing = grep { !$added{$_} } @skilled;
     is(scalar @missing, 0, 'claude in a shell of the admin adds every clone that has skills, which loads them')
         or diag "not added: @missing; claude got: @got";
+    my @forks = grep { $fork{$_} } keys %added;
+    is(scalar @forks, 0, 'except a fork, whose skills belong to the project that it came from')
+        or diag "added forks: @forks";
+
+    # repos_for marks each clone that the API calls a fork, which is what keeps
+    # it out of the list above.
+    my @api_forks = map { my $repos = $_; map { "$code/$_" } grep { $repos->{$_}{fork} } keys %$repos } map { values %$_ } values %$fetched;
+    my @unmarked  = grep { -d $_ && !$fork{$_} } @api_forks;
+    is(scalar @unmarked, 0, 'and every clone that the API calls a fork is marked as one')
+        or diag "not marked: @unmarked";
     my @extra = grep { !-d "$_/.claude/skills" } keys %added;
     is(scalar @extra, 0, 'and no clone without skills, because each one it adds asks the admin for trust')
         or diag "added without skills: @extra";

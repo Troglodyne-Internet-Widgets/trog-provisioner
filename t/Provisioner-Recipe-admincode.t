@@ -110,6 +110,17 @@ subtest 'claude gets --add-dir for every clone that has skills, on a guest that 
     }
     File::Path::make_path( "$root/other.test.test/src/two/.git", "$root/other.test.test/src/two/.claude/skills" );
 
+    # Real clones, because the function asks git whether a clone is a fork.
+    foreach my $mark ( [qw{forked true}], [qw{own false}] ) {
+        my ( $name, $value ) = @$mark;
+        my $clone = "$root/code.test.test/src/$name";
+        foreach my $git ( [ qw{git init -q}, $clone ], [ qw{git -C}, $clone, qw{config admincode.fork}, $value ] ) {
+            IPC::Run3::run3( $git, \undef, \my $out, \my $err );
+            die "@$git: $err" if $?;
+        }
+        File::Path::make_path("$clone/.claude/skills");
+    }
+
     my $bin = tempdir( CLEANUP => 1 );
     File::Slurper::Temp::write_text( "$bin/claude", qq{#!/bin/sh\nprintf '%s\\n' "\$@"\n} );
     chmod 0755, "$bin/claude";
@@ -130,8 +141,8 @@ subtest 'claude gets --add-dir for every clone that has skills, on a guest that 
         return [ split /\n/, $out ];
     };
 
-    my @one = map { ( '--add-dir', "$root/code.test.test/src/$_" ) } qw{one .github};
-    is_deeply( [ sort @{ $run->( @sources[ 0, 0 ] ) } ], [ sort @one, q{--resume} ], q{each clone of the basedir with skills, dotted ones too, once each however often .bashrc runs, and the arguments of the caller, but no clone without skills and no skills outside a clone} ) or diag explain $run->( @sources[ 0, 0 ] );
+    my @one = map { ( '--add-dir', "$root/code.test.test/src/$_" ) } qw{one .github own};
+    is_deeply( [ sort @{ $run->( @sources[ 0, 0 ] ) } ], [ sort @one, q{--resume} ], q{each clone of the basedir with skills, dotted ones too, once each however often .bashrc runs, and the arguments of the caller, but no clone without skills, no skills outside a clone, and no clone that git marks as a fork} ) or diag explain $run->( @sources[ 0, 0 ] );
     is_deeply( [ sort @{ $run->(@sources) } ], [ sort @one, '--add-dir', "$root/other.test.test/src/two", '--resume' ], 'and the clones of a second domain on the machine as well as the first' );
 
     my $alone = tempdir( CLEANUP => 1 );
