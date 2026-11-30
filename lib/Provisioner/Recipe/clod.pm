@@ -72,6 +72,14 @@ our $INSTALLER = '/usr/local/sbin/clod-install-packages';
             # Optional.
             dashboard_user: "admin"
 
+            # Optional.  Log in to the dashboard with GitHub.  Basic
+            # authentication stays as the fallback.  See GITHUB LOGIN.
+            session_secret: "secret:clod/session/password"
+            github_oauth:
+                client_id:     "the client id of the OAuth App"
+                client_secret: "secret:clod/github-oauth/password"
+            session_max_age: 43200
+
             # Let an authorized user have the bot make a repository in an
             # organization of spoke_orgs, one per request.  The token must be
             # able to make repositories there.
@@ -246,6 +254,7 @@ my $RULE = qr/\A [[:alpha:]] [[:alnum:]_]* (?: [(] [^\n\r'"\\]+ [)] )? \z/;
 The schema of the options, with a description of each, which C<bin/recipes
 clod> prints.  C<bot>, C<github_token>, C<claude_oauth_token> and
 C<dashboard_password> are required, and so is C<spokes> or C<spoke_orgs>.
+C<github_oauth> needs C<session_secret>.  See L</GITHUB LOGIN>.
 
 Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
 
@@ -260,7 +269,11 @@ sub args {
         anyOf    => [ { required => ['spokes'] }, { required => ['spoke_orgs'] } ],
 
         # App::Clod makes a repository in an org of spoke_orgs, and dies without one.
-        allOf      => [ { anyOf => [ { properties => { create_repos => { type => 'boolean', enum => [Mojo::JSON::false] } } }, { required => ['spoke_orgs'] } ] } ],
+        # The cookie of a login needs a real secret, not the guessable name of the application.
+        allOf => [
+            { anyOf => [ { properties => { create_repos => { type => 'boolean', enum => [Mojo::JSON::false] } } }, { required => ['spoke_orgs'] } ] },
+            { anyOf => [ { not        => { required     => ['github_oauth'] } },                                   { required => ['session_secret'] } ] },
+        ],
         properties => {
             repo_url    => { type => 'string', default => $DEFAULT_REPO, description => 'Where to clone App::Clod from.' },
             repo_branch => { type => 'string', default => 'master',      description => 'The branch of repo_url that the services run.' },
@@ -294,6 +307,18 @@ sub args {
             dashboard_user     => { %NAME, default => 'admin', description => 'The user name of HTTP basic authentication for the health page.' },
             dashboard_password => { type => 'string', 'x-secret' => 1, minLength => 1, description => 'The password of the health page.  clod.conf gets only its SHA-256.' },
 
+            session_secret => { type => 'string', 'x-secret' => 1, minLength => 1, description => 'The secret that signs the session cookie of the dashboard.  Needed for github_oauth.  clod.conf holds it as the only entry of secrets.  See GITHUB LOGIN.' },
+            github_oauth   => {
+                type        => 'object',
+                required    => [qw{client_id client_secret}],
+                description => 'The OAuth App that lets a person log in to the dashboard with GitHub.  Give both keys or neither.  Needs session_secret.  See GITHUB LOGIN.',
+                properties  => {
+                    client_id     => { type => 'string', minLength  => 1, description => 'The client id of the OAuth App.' },
+                    client_secret => { type => 'string', 'x-secret' => 1, minLength   => 1, description => 'The client secret of the OAuth App.' },
+                },
+            },
+            session_max_age => { type => 'integer', minimum => 60, description => 'How many seconds a login lives before the dashboard asks GitHub again.  Unset is the default of App::Clod.' },
+
             workers       => { type => 'integer', default => 2,  minimum     => 1, description => 'How many jobs the worker runs at once.  Each job can be a claude run.' },
             poll_interval => { type => 'integer', minimum => 60, description => 'The least number of seconds between two reads of the inbox.  Unset is the default of App::Clod.' },
             create_repos  => { type => 'boolean', default => 0,  description => 'Whether an authorized user can have the bot make a new repository, in an organization of spoke_orgs, one per request.  Needs spoke_orgs, and a token that may make repositories there.' },
@@ -323,6 +348,29 @@ sub args {
         },
     );
 }
+
+=head2 GITHUB LOGIN
+
+With C<github_oauth>, a person logs in to the dashboard with GitHub, so that
+the dashboard knows their GitHub login.  Basic authentication, and
+C<trusted_header> of App::Clod, stay as they are.
+
+Make an OAuth App on GitHub, and set its callback URL to
+C<https://E<lt>domain of the hubE<gt>/login/github/callback>.  Then make the
+two secret refs that a person must create:
+
+    secret:clod/session/password          session_secret
+    secret:clod/github-oauth/password     github_oauth.client_secret
+
+C<github_oauth.client_id> is not a secret, and goes in the configuration as it
+is.  C<github_oauth> takes both keys or neither, and the schema refuses it
+without C<session_secret>.
+
+F<clod.conf> gets C<secrets>, a list with C<session_secret> as its only entry,
+because C<Mojolicious> signs the session cookie with the first secret and accepts
+the rest, so a later rotation can add one.  It also gets C<github_oauth> and,
+when set, C<session_max_age>.  Only F<clod.conf> holds the values, and no other
+template receives them.
 
 =head2 TELEMETRY
 
