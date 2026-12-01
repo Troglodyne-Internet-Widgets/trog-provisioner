@@ -41,3 +41,64 @@ checks:
       # standards are about to require, works only once installed.
       logicLAB::RequireSheBang:
         formats: '#!/usr/bin/env perl'
+  DistIni:
+    overrides:
+      # README.md is written by hand: it opens with the table of every document
+      # here, which the POD of Provisioner::Recipe does not have.
+      ReadmeAnyFromPod: off
+      # With nothing writing README.md, a release has no reason to commit an
+      # edit of it that nobody committed.
+      Git::Check:
+        allow_dirty: ~
+      Git::Commit / Release_Commit:
+        allow_dirty: Changes
+      # No release has been tagged, and the dist.ini before this said 1.000.
+      # So the first tag starts there rather than below it.
+      Git::NextVersion:
+        first_version: '1.000'
+      # The critic profiles name .preferred_binaries.ini, and scripts/ has a
+      # profile of its own, .perlcriticrc.scripts, with its own list of modules.
+      # The tests of the build read each of them.
+      Run::Test:
+        run:
+          - cp $(git rev-parse --show-toplevel)/.perltidyrc            .perltidyrc
+          - cp $(git rev-parse --show-toplevel)/.perlcriticrc          .perlcriticrc
+          - cp $(git rev-parse --show-toplevel)/.perlcriticrc.scripts  .perlcriticrc.scripts
+          - cp $(git rev-parse --show-toplevel)/.preferred_modules.ini .preferred_modules.ini
+          - cp $(git rev-parse --show-toplevel)/.preferred_modules.scripts.ini .preferred_modules.scripts.ini
+          - cp $(git rev-parse --show-toplevel)/.preferred_binaries.ini .preferred_binaries.ini
+          - cp $(git rev-parse --show-toplevel)/.pod_stopwords         .pod_stopwords
+          - cp $(git rev-parse --show-toplevel)/LICENSE                LICENSE
+          - echo .perltidyrc >> MANIFEST
+          - echo .perlcriticrc >> MANIFEST
+          - echo .perlcriticrc.scripts >> MANIFEST
+          - echo .preferred_modules.ini >> MANIFEST
+          - echo .preferred_modules.scripts.ini >> MANIFEST
+          - echo .preferred_binaries.ini >> MANIFEST
+          - echo .pod_stopwords >> MANIFEST
+    authordeps:
+      # Neither is in the template, and .perlcriticrc enables both.
+      Perl::Critic::Policy::PreferredBinaries: '0'
+      Perl::Critic::Policy::ProhibitUnusedDefinitions: '0'
+      # .perlcriticrc.scripts names these two by their own names, not by the
+      # names of the template.
+      Perl::Critic::Policy::ProhibitLeadingZeros: '0'
+      Perl::Critic::Policy::ProhibitRegexForSimpleSubstring: '1.001'
+      # Floors above the template's.
+      Perl::Critic::Policy::ProhibitNoWarningsRedefine: '1.000'
+      Perl::Critic::Policy::ProhibitPipeOpen: '1.000'
+      Perl::Critic::Policy::ProhibitPrintSTDERR: '1.000'
+      Perl::Critic::Policy::ProhibitUsageSubs: '1.000'
+      Perl::Critic::Policy::ProhibitUseLib: '1.000'
+      Perl::Critic::Policy::RequireFatalWarnings: '1.000'
+      Perl::Critic::Policy::RequireQwForLiteralLists: '1.000'
+      Perl::Critic::Policy::RegularExpressions::PreventUselessMetacharacterEscapes: '1.000'
+      Perl::Critic::Policy::ValuesAndExpressions::ProhibitLiteralArithmetic: '0.001'
+      Perl::Critic::Policy::Variables::ProhibitUnusedVarsStricter: '0.115'
+      # 0.003 reads the records of the main checkout from a new worktree.
+      Perl::Tests::Covering: '0.003'
+      # [CompileTime] compiles what it critiques, so scripts/repos_for cannot
+      # be checked without what it uses.
+      Pithub: '0'
+      # dzil cover, which the people who work on this run.
+      Dist::Zilla::App::Command::cover: '0'
