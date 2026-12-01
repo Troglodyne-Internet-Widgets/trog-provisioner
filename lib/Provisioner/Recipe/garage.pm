@@ -406,7 +406,7 @@ Returns two pairs, from each path on the guest to its path in the salvage.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
 
     # The objects, and a snapshot of the metadata.  A snapshot, not the metadata
     # itself, because a copy of a live LMDB database has torn pages and

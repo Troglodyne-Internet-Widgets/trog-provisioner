@@ -799,7 +799,7 @@ no reachable address, and does not return an address that never connects.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     # The lease is taken and ignored, so bin/provision calls either backend the
     # same way.
@@ -900,7 +900,7 @@ memory, and does not need to stop the guest.
 =cut
 
 sub create_snapshot {
-    my ( $self, $domain, $name, %opts ) = @_;
+    my ( $self, $domain, $name, undef ) = @_;
 
     my $server = $self->server($domain)
       or die "There is no guest called '$domain' to snapshot\n";

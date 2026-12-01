@@ -678,7 +678,7 @@ Dies when there is no such guest, and when the guest has no IPv4 address yet.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $name = ref $config ? $config->param('domain') : $config;
 
@@ -785,7 +785,7 @@ node cannot be asked, since that is not an answer about the guest.
 =cut
 
 sub rollback_possible {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     my $server = detail( $self, $domain ) or return 0;
     return $server->{plan}{is_snapshots_enabled} ? 1 : 0;

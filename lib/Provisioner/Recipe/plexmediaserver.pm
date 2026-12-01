@@ -93,7 +93,7 @@ list of pairs.
 =cut
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
 
     return ( letsencrypt => sub { return ( certificate_readers => ['plexmediaserver'] ) } );
 }
@@ -145,7 +145,7 @@ sub args {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/lib/plexmediaserver/' => 'plexmediaserver/',
     );

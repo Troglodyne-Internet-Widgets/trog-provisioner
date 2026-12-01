@@ -133,7 +133,7 @@ Returns a map from each template to the file that it renders, as a list.
 =cut
 
 sub template_files {
-    my ( $class, @modules ) = @_;
+    my ( undef, undef ) = @_;
     return (
         'roundcube.config.inc.php.tt' => 'config.inc.php',
         'roundcube.fpm.ini.tt'        => 'fpm.ini',

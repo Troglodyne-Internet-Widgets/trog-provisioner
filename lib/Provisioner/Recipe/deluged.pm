@@ -223,7 +223,7 @@ Returns one pair, from the path on the guest to the path in the salvage.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         # The torrent state only.  See "What survives a rebuild" above.
         '/var/lib/deluged/config/state/' => 'deluged/state/',

@@ -67,7 +67,6 @@ sub required_recipes {
             return ( commands => [ Provisioner::Recipe::servicesudo::unit_commands("$opts{domain}.service") ] );
         },
         nginxproxy => sub {
-            my (%opts) = @_;
             return (
                 vhosts => {
                     80 => {

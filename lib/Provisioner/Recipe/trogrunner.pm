@@ -991,10 +991,10 @@ sub outside_steps {
                 id      => "trogrunner:networks:$name",
                 machine => { hypervisor => $name },
                 when    => 'secrets',
-                apply   => sub ( $hv, %context ) {
+                apply   => sub ( $hv, % ) {
                     return map { local ($_) = $_; $hv->runner_network_steps($_) } @{ $adapters->($hv)->{networks} };
                 },
-                revert => sub ( $hv, %context ) {
+                revert => sub ( $hv, % ) {
                     return map { local ($_) = $_; $hv->runner_network_removal_steps( $_, $user ) } @{ $adapters->($hv)->{networks} };
                 },
               },
@@ -1002,8 +1002,8 @@ sub outside_steps {
                 id      => "trogrunner:account:$name",
                 machine => { hypervisor => $name },
                 when    => 'secrets',
-                apply   => sub ( $hv, %context ) { return $hv->runner_account_steps( $hv->runner_account_plan( %plan, bridges => $adapters->($hv)->{bridges} ) ) },
-                revert  => sub ( $hv, %context ) { return $hv->runner_removal_steps( $hv->runner_account_plan(%plan) ) },
+                apply   => sub ( $hv, % ) { return $hv->runner_account_steps( $hv->runner_account_plan( %plan, bridges => $adapters->($hv)->{bridges} ) ) },
+                revert  => sub ( $hv, % ) { return $hv->runner_removal_steps( $hv->runner_account_plan(%plan) ) },
               },
               {
                 id      => "trogrunner:key:$name",

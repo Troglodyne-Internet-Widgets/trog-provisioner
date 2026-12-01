@@ -591,7 +591,7 @@ Dies when there is no such guest, or it has no public IPv4 address.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $name = ref $config ? $config->param('domain') : $config;
 

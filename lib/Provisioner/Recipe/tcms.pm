@@ -348,10 +348,9 @@ sub fetch ( $, $repo, $branch ) {
 }
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
     return (
         nginxproxy => sub {
-            my (%nginxproxy_opts) = @_;
             return (
                 vhosts => {
                     80 => {

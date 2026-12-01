@@ -346,7 +346,7 @@ sub allow_only_steps ( $hv, $user, @bridges ) {
             },
             do => sub {
                 $hv->run_sudo_or_die( qw{install -d -m 0755}, File::Basename::dirname($acl) );
-                $hv->rewrite_lines( $acl, keep => sub ($line) { 0 }, add => [ map { "allow $_" } @bridges ] );
+                $hv->rewrite_lines( $acl, keep => sub ($) { 0 }, add => [ map { "allow $_" } @bridges ] );
             },
         },
         include_step( $hv, $user ),

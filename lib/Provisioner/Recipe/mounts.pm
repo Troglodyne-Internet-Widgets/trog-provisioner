@@ -163,7 +163,7 @@ Returns a map from each template to the file that it renders, as a list.
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         'mounts.fuse.service.tt' => 'fusemounts.txt',

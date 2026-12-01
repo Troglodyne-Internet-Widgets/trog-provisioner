@@ -451,8 +451,6 @@ C<authority()> of L<Provisioner::Recipe::fetchcache> dies.
 Readonly my $AUTHORITY_DAYS => 3650;
 
 sub issuing_authority {
-    my ($class) = @_;
-
     my %own   = ( cert => Trog::Config->path('acmeca-ca.crt'),     key => Trog::Config->path('acmeca-ca.key') );
     my %cache = ( cert => Trog::Config->path('fetchcache-ca.crt'), key => Trog::Config->path('fetchcache-ca.key') );
 
@@ -481,8 +479,6 @@ Returns Str, the path of the certificate.
 =cut
 
 sub trusted_root {
-    my ($class) = @_;
-
     my $own = Trog::Config->path('acmeca-ca.crt');
     return $own if -f $own;    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- whether this installation made one
     return Provisioner::Cookbook->load('fetchcache')->trusted_authority();

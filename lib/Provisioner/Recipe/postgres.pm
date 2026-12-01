@@ -135,7 +135,7 @@ It ignores both arguments.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/backups/postgres/' => 'postgres/',
     );

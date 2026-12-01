@@ -269,7 +269,7 @@ the snapshot lives in the disk.
 =cut
 
 sub rollback_possible {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     return eval { $self->domain_exists($domain) && !$self->is_reservation($domain) } ? 1 : 0;
 }

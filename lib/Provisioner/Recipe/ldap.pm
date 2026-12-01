@@ -410,7 +410,7 @@ data directory, which the fetch copies back.  It is the same for every domain.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/backups/ldap/' => 'ldap',
     );

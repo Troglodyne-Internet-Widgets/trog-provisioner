@@ -585,8 +585,6 @@ Readonly my $AUTHORITY_DAYS   => 3650;
 Readonly my $CERTIFICATE_DAYS => 397;
 
 sub authority {
-    my ($class) = @_;
-
     my %paths = ( cert => Trog::Config->path('fetchcache-ca.crt'), key => Trog::Config->path('fetchcache-ca.key') );
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
@@ -611,7 +609,6 @@ there.
 =cut
 
 sub trusted_authority {
-    my ($class) = @_;
     my $cert = Trog::Config->path('fetchcache-ca.crt');
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_f)

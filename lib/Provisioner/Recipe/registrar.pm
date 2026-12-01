@@ -917,7 +917,7 @@ C<client> and, for a grant of the zones of accounts, C<zones>.
 =cut
 
 sub grants {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     my $client = Provisioner::Utils::dns_name($domain);
     my @grants;
@@ -1237,7 +1237,7 @@ holds a zone.
 =cut
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         lexicon => sub { return () },

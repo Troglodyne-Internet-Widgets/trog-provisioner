@@ -623,7 +623,7 @@ sub restores {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         # The sqlite database that holds every zone record of the guest.  After
         # a provision it differs from the zonefile, because lexicon writes the
@@ -642,7 +642,6 @@ sub remote_files {
 }
 
 sub formatters {
-    my ($class) = shift;
     return (
         reverse_ip => Text::Xslate::html_builder(
             sub {

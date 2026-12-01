@@ -89,7 +89,7 @@ C<templates/ubuntu/redis.global.tt> has the details.
 =cut
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
 
     # redis has no conf.d, so configd makes redis.conf from a fragment
     # directory.  templates/ubuntu/redis.global.tt says why.
@@ -167,7 +167,7 @@ sub template_files {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
 
     # The RDB and the AOF.  They are the only part of a redis guest that the
     # configuration cannot build again.  This names them for the salvage.

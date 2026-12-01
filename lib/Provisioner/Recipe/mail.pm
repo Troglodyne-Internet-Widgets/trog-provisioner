@@ -1002,7 +1002,7 @@ Returns C<address>, C<upstreams> and C<names>, as a list of key and value pairs.
 =cut
 
 sub grant_terms {
-    my ( $self, $grant, %opts ) = @_;
+    my ( $self, $grant, undef ) = @_;
     my $domain = $grant->{client};
 
     my ( $guest, $address ) = Provisioner::IPPool::guest_address($domain);
@@ -1029,7 +1029,7 @@ Returns a map from each template to the file that it renders or copies, as a lis
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         'mail.aliases.tt'                => 'aliases',
@@ -1121,7 +1121,6 @@ sub enrich {
 }
 
 sub formatters {
-    my ($class) = shift;
     return (
         dovecot_password_hash => Text::Xslate::html_builder( \&Provisioner::Utils::dovecot_password_hash ),
 

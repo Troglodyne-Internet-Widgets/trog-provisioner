@@ -303,8 +303,6 @@ Dies as C<require> does when a backend does not load.
 =cut
 
 sub backends {
-    my ($class) = @_;
-
     my @backends = map { __PACKAGE__ . "::$_" } qw{Libvirt OpenStack Linode SolusVM};
 
     # Loaded with require here, not with use at the top: each backend is a

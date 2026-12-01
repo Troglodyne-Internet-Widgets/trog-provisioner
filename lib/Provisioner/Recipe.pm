@@ -2417,7 +2417,7 @@ Returns a list of pairs, from each destination on the guest to a HashRef as abov
 =cut
 
 sub restores {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 
@@ -2485,7 +2485,7 @@ lands.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return ();
 }
 
@@ -2518,7 +2518,7 @@ Returns a list of pairs of Str.
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 
@@ -2615,7 +2615,7 @@ Returns a list of Str, the names of the modules.
 =cut
 
 sub testdeps {
-    my ( $self, @modules ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 

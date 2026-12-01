@@ -93,8 +93,6 @@ not tell you what to fix.
 =cut
 
 sub file {
-    my ($class) = @_;
-
     my @tried = grep { $_ } (
         $ENV{OS_CLIENT_CONFIG_FILE},
         Trog::Config->path('clouds.yaml'),

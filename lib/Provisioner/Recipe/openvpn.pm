@@ -510,7 +510,7 @@ Returns C<cron> and a code reference that gives its options, as a list.
 =cut
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
 
     my %files = map { $_ => "$_.cron" } qw{openvpn-refresh-crl openvpn-ca-expiry};
     return ( cron => sub { return ( files => \%files ) } );
@@ -744,7 +744,7 @@ sub remote_prepare {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         # The staged copy of the PKI.  See DESCRIPTION for why it is a copy.
         '/etc/openvpn/pki-salvage/' => 'openvpn/pki/',

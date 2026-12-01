@@ -5394,7 +5394,7 @@ none.
 =cut
 
 sub would_provision {
-    my ( $self, $config, %opts ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $domain = $config->param('domain');
     my $plan   = q{};
