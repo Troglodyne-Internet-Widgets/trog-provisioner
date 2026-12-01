@@ -31,6 +31,10 @@ ln -sfn '[% install_dir %]/[% domain %]/etc/trog-provisioner' /etc/trog-provisio
 [ -e '[% install_dir %]/[% domain %]/etc/trog-provisioner/recipes.yaml' ] || install -o '[% user %]' -g '[% admin_user %]' -m 0640 trogrunner.recipes.yaml '[% install_dir %]/[% domain %]/etc/trog-provisioner/recipes.yaml'
 [ -e '[% install_dir %]/[% domain %]/etc/trog-provisioner/admin_authorized_keys' ] || install -o '[% user %]' -g '[% admin_user %]' -m 0640 trogrunner.admin_authorized_keys '[% install_dir %]/[% domain %]/etc/trog-provisioner/admin_authorized_keys'
 [ -e '[% install_dir %]/[% domain %]/etc/trog-provisioner/hypervisors.conf' ] || install -o '[% user %]' -g '[% admin_user %]' -m 0640 trogrunner.hypervisors.conf '[% install_dir %]/[% domain %]/etc/trog-provisioner/hypervisors.conf'
+
+# The one exception: a key of the address database that a block lacks.  See
+# THE CONFIGURATION in Provisioner::Recipe::trogrunner.
+[% script_dir %]/hypervisors_conf_add '[% install_dir %]/[% domain %]/etc/trog-provisioner/hypervisors.conf' trogrunner.hypervisors.conf ip_db ip_perl
 [% IF cache_authority %]
 [ -e '[% install_dir %]/[% domain %]/etc/trog-provisioner/fetchcache-ca.crt' ] || install -o '[% user %]' -g '[% admin_user %]' -m 0644 trogrunner.fetchcache-ca.crt '[% install_dir %]/[% domain %]/etc/trog-provisioner/fetchcache-ca.crt'
 [% END %]

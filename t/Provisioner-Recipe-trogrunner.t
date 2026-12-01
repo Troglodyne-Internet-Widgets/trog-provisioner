@@ -88,6 +88,8 @@ my %HYPERVISORS = (
         pool_path   => '/srv/vm-disks/runner',
         pool_name   => 'runner_disks',
         partition   => '/machine/runner',
+        ip_db       => '/var/lib/trog-provisioner/ips.db',
+        ip_perl     => '/opt/perl5/current/bin/perl',
     },
 );
 
@@ -211,6 +213,28 @@ subtest 'a hypervisor block is written whole, and taken apart for ssh' => sub {
     like( $conf, qr/^pool_path\s+=[ ]\/srv\/vm-disks\/runner$/m, 'the pool it is confined to' );
     like( $conf, qr/^pool_name\s+=[ ]runner_disks$/m,            'named as well as pathed, or libvirt ignores the path' );
     like( $conf, qr/^partition\s+=[ ]\/machine\/runner$/m,       'and the slice its guests land in' );
+    is( $hv1->ip_db,   '/var/lib/trog-provisioner/ips.db', 'the address database on the hypervisor, as the runner reads it' );
+    is( $hv1->ip_perl, '/opt/perl5/current/bin/perl',      'and the perl that opens it there' );
+
+    # Provisioner::IPPool refuses this block on the runner, at its first
+    # address, so it is refused here.
+    my %no_db = %{ $HYPERVISORS{hv1} };
+    delete $no_db{ip_db};
+    like( exception { built( hypervisors => { hv1 => \%no_db } ) }, qr/hv1.*needs[ ]an[ ]ip_db/, 'a remote one with static adapters and no ip_db is refused' );
+    delete @no_db{qw{static_nics gateway_br0 prefix_br0 ip_pool_br0}};
+    ok( built( hypervisors => { hv1 => \%no_db } ), 'and one with no static adapter needs none' );
+
+    # A rebuild restores the hypervisors.conf of the operator, which the
+    # install above leaves alone.  t/hypervisors_conf_add.t says what the
+    # script changes in it.
+    my $script    = qr{/root/bin/hypervisors_conf_add};
+    my $installed = qr{'\Q$INSTALL/$DOMAIN\E/etc/trog-provisioner/hypervisors[.]conf'};
+    my $rendered  = qr{trogrunner[.]hypervisors[.]conf};
+    like(
+        $recipe->render(%$vars),
+        qr{^$script[ ]$installed[ ]$rendered[ ]ip_db[ ]ip_perl$}m,
+        'the keys of the address database still reach a configuration that is there'
+    );
 
     # Read back as the runner reads it, so the key is one the runner takes.
     my ($budgeted) = built( hypervisors => { hv1 => { %{ $HYPERVISORS{hv1} }, max_memory => 131_072 } }, hypervisor_access => 'least' );

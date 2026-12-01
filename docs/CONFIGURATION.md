@@ -596,6 +596,7 @@ runner.example.test:
                 ip_addresses_br0: [192.0.2.180, 192.0.2.181]
                 ip_pool_br0:      [192.0.2.192/28]
                 prefix_br0:       24
+                ip_db:       /var/lib/trog-provisioner/ips.db
                 pool_path:   /srv/vm-disks/runner
                 pool_name:   runner_disks
                 partition:   /machine/runner
@@ -612,7 +613,9 @@ Nothing in it is required, and `config` inherits `admin_user`, `admin_email`
 and `admin_keys` from the guest's own -- a runner administers what it
 builds the way this installation administers it, unless told otherwise. Give a
 hypervisor `static_nics`, with the pool and the gateway of each, when something
-other than the runner must reach its guests there. Without a static adapter,
+other than the runner must reach its guests there. A remote hypervisor with a
+static adapter also needs `ip_db`, the path of its address database on that
+hypervisor. The first build of a guest makes that database. Without a static adapter,
 each guest that it builds takes only a lease on the NAT network of its
 hypervisor. The runner reaches it there, because the runner is itself a guest of
 that hypervisor. That is enough for throwaway guests, but not for a guest whose
