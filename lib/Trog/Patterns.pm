@@ -128,14 +128,14 @@ our $SSHD_PATH = qr{\A / [[:alnum:]._/+-]+ \z};
 
 =head2 $UNQUOTED_PATH
 
-A path, absolute or relative, that a template can write unquoted into a shell
-command, a systemd unit, a JSON string and an nginx directive, and that the
-HTML escape of Xslate leaves alone: no space, control character, quote,
-backslash, C<;>, brace, C<&>, C<< < >> or C<< > >>.  The C<index_dir> of
-nginxproxy is one, and so is each path of deluged.
+An absolute path that a template can write unquoted into a shell command, a
+systemd unit, a JSON string and an nginx directive, and that the HTML escape
+of Xslate leaves alone: no space, control character, quote, backslash, C<;>,
+brace, C<&>, C<< < >> or C<< > >>.  The C<root> of nginxdirindex is one, and
+so is the C<download_location> of deluged.
 
 =cut
 
-our $UNQUOTED_PATH = qr{\A [^\s[:cntrl:];{}"'\\&<>]+ \z};
+our $UNQUOTED_PATH = qr{\A / [^\s[:cntrl:];{}"'\\&<>]* \z};
 
 1;

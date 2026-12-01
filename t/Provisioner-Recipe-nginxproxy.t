@@ -77,9 +77,10 @@ subtest 'www-data can pass through the domain directory to a socket or to static
         );
         return [ grep { m/\Achmod[ ]o[+]x[ ]'\/opt\/domains\/proxy[.]test[.]test'\z/ } split m/\n/, $r->render( %BASE, %opts ) ];
     };
-    is( scalar @{ $chmods->( proxy_uri => 'run/app.sock' ) },                               1, 'a socket upstream, which is under the domain directory' );
-    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008', static_dir => 'www' ) }, 1, 'static files under it' );
-    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008' ) },                      0, 'and nothing for a proxy to a port, which needs no passage' );
+    is( scalar @{ $chmods->( proxy_uri => 'run/app.sock' ) },                                                                          1, 'a socket upstream, which is under the domain directory' );
+    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008', static_dir => 'www' ) },                                            1, 'static files under it' );
+    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008' ) },                                                                 0, 'and nothing for a proxy to a port, which needs no passage' );
+    is( scalar @{ $chmods->( vhosts    => { 443 => { ssl => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' } } ) }, 1, 'but a public_dir is under it, as deluged serves its torrents' );
 };
 
 subtest 'the ipv6 of the recipe covers every vhost' => sub {
@@ -135,35 +136,16 @@ subtest 'the renders go out as UTF-8' => sub {
     like( location( $text, '/' ) // q{}, qr/^ \s* charset \s+ utf-8 \s* ; /xm, 'the location of the renders names their charset' );
 };
 
-subtest 'an index_dir lists a directory at the root, with no application behind it' => sub {
-    my $text = vhost_file( vhosts => { 80 => $SPLIT{80}, 443 => { ssl => 1, index_dir => '/srv/bogus/share', public_dir => 'torrents' } } );
-    my $root = location( $text, '/' );
-    ok( defined $root, 'the vhost has a location for /' ) or return diag $text;
-    like( $root, qr{^ \s* alias \s+ /srv/bogus/share/ \s* ; }xm, 'which lists the absolute directory, with the slash that alias needs at the root' );
-    like( $root, qr/^ \s* autoindex \s+ on \s* ; /xm,            'as a directory index' );
-    unlike( $text, qr/proxy_pass/, 'and nothing is proxied' );
-    like( location( $text, '/torrents' ) // q{}, qr{alias \s+ /opt/domains/proxy[.]test[.]test/torrents \s* ;}x, 'a public_dir beside it is still listed' );
+subtest 'a vhost with only a public_dir lists it and answers 404 for the rest' => sub {
+    my $text = vhost_file( vhosts => { 80 => $SPLIT{80}, 443 => { ssl => 1, public_dir => 'torrents' } } );
+    like( location( $text, '/torrents' ) // q{}, qr{alias \s+ /opt/domains/proxy[.]test[.]test/torrents \s* ;}x, 'the public_dir is listed' );
+    like( location( $text, '/' )         // q{}, qr/^ \s* return \s+ 404 \s* ; /xm,                              'and / answers 404' );
+    unlike( $text, qr/proxy_pass/, 'with nothing proxied' );
 
-    my $relative = vhost_file( vhosts => { 443 => { ssl => 1, index_dir => 'pub/files' } } );
-    like( location( $relative, '/' ) // q{}, qr{alias \s+ /opt/domains/proxy[.]test[.]test/pub/files/ \s* ;}x, 'a relative index_dir is under the domain directory' );
-
-    # A fresh object per configuration, because validate is memoized on it.
-    my $chmods = sub {
-        my ($index_dir) = @_;
-        my $r = Provisioner::Cookbook->load( 'nginxproxy', distro => 'ubuntu' )->new(
-            template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
-            output_dir    => tempdir( CLEANUP => 1 ),
-            distro        => 'ubuntu',
-        );
-        return [ grep { m/\Achmod[ ]o[+]x/ } split m/\n/, $r->render( %BASE, vhosts => { 443 => { ssl => 1, index_dir => $index_dir } } ) ];
-    };
-    is_deeply( $chmods->('pub/files'),        [ q{chmod o+x '/opt/domains/proxy.test.test'}, q{chmod o+x '/opt/domains/proxy.test.test/pub'} ], 'and www-data gets passage down to it' );
-    is_deeply( $chmods->('/srv/bogus/share'), [],                                                                                               'but none into the domain directory for a directory outside it' );
-
-    my %bad = ( 'a proxy_uri' => { proxy_uri => 'http://127.0.0.1:8112' }, 'a static_dir' => { static_dir => 'www' } );
-    foreach my $what ( sort keys %bad ) {
-        my $died = eval { vhost_file( vhosts => { 443 => { ssl => 1, index_dir => '/srv/bogus/share', %{ $bad{$what} } } } ); 1 } ? q{} : $@;
-        like( $died, qr/lists[ ]index_dir[ ]at[ ]its[ ]root/, "an index_dir with $what is refused, because both claim the root" );
+    my %refused = ( 'nothing to serve' => { ssl => 1 }, 'a static_dir as well' => { ssl => 1, public_dir => 'torrents', static_dir => 'www' } );
+    foreach my $what ( sort keys %refused ) {
+        my $died = eval { vhost_file( vhosts => { 443 => $refused{$what} } ); 1 } ? q{} : $@;
+        like( $died, qr/Must[ ]set[ ]proxy_uri/, "a vhost with $what and no proxy_uri is still refused" );
     }
 };
 
