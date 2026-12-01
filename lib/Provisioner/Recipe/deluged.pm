@@ -23,13 +23,15 @@ use Trog::Patterns();
             web_port: 8112
             ipv6: true
 
-A seedbox that replaces another, whose downloads are on a share:
+A seedbox that replaces another, whose downloads are on a share, with its web
+UI off the public vhost:
 
     somedomain:
         deluged:
             download_location: /srv/files/torrents
             own_download_location: false
-            index_dir: /srv/files
+            web_interface: 127.0.0.1
+            web_proxy: false
             rss:
                 interval: 60
                 feeds:
@@ -74,21 +76,29 @@ that maps every client to one account and forces the mode.  On such a share a
 C<chown> fails or does nothing, and the files are already open to every
 account on the client.
 
-=head3 A directory index at the root
+To publish the share as a plain directory listing, give another domain
+C<nginxdirindex> with its C<root> on the share, as a tenant of this one in
+C<_shared>.  See L<Provisioner::Recipe::nginxdirindex>.
 
-C<index_dir> makes the public vhost list a directory at its root, as a file
-server.  It is an absolute path, or a path under the domain directory.  Set it
-to the directory that holds the downloads and anything else to publish beside
-them.  It is the C<index_dir> of L<Provisioner::Recipe::nginxproxy>.
+The C</torrents/> of the vhost of this recipe is always F<torrents> in the
+domain directory, because the C<public_dir> of nginxproxy names a directory
+under it.  With C<download_location> elsewhere, it lists nothing.
 
-The vhost then sends nothing to the web UI, and C<deluge-web> listens on
-127.0.0.1 only.  Reach it through an ssh tunnel:
+=head3 Keeping the web UI private
+
+C<web_proxy>, true by default, says whether the vhost sends requests to the web
+UI.  When it is false, the vhost serves only C</torrents/>, and answers 404 for
+everything else.
+
+C<web_interface> is the address that C<deluge-web> listens on.  Without it,
+C<deluge-web> listens where its package says, which is every address.  nginx
+reaches the web UI on 127.0.0.1, so C<127.0.0.1> keeps the proxy working and
+takes the UI off every other address.  With C<web_proxy> false as well, reach
+it through an ssh tunnel:
 
     ssh -L 8112:127.0.0.1:8112 $domain
 
 and open L<http://127.0.0.1:8112/> on your own machine.
-
-Without C<index_dir>, the vhost is as above.
 
 =head3 Feeds
 
@@ -172,12 +182,11 @@ C<debian-deluged:debian-deluged>, and no other account gets access to it.
 =head2 $recipe->required_recipes(%opts)
 
 C<nginxproxy>, with a vhost on port 80 that redirects to SSL, and one on port
-443.  Without C<index_dir> in C<%opts>, the vhost on 443 serves the directory
-C<torrents> and sends every other request to the web UI on C<web_port> of
-127.0.0.1.  With it, the vhost lists C<index_dir> at its root and sends
-nothing to the web UI.  C<ipv6> of C<%opts> says whether the vhost on 443
-listens on IPv6.  C<web_port> defaults to 8112 and C<ipv6> to true, because
-this is called before validation.
+443 that serves the directory C<torrents>.  Unless C<web_proxy> of C<%opts> is
+false, the vhost on 443 sends every other request to the web UI on
+C<web_port> of 127.0.0.1.  C<ipv6> of C<%opts> says whether the vhost on 443
+listens on IPv6.  C<web_port> defaults to 8112, and C<web_proxy> and C<ipv6>
+to true, because this is called before validation.
 
 Returns a list of pairs, from the name of the recipe to a sub that returns its
 options.
@@ -188,22 +197,19 @@ options.
 
 sub required_recipes {
     my ( $self, %opts ) = @_;
-    my $port  = $opts{web_port} // 8112;
-    my $ipv6  = $opts{ipv6}     // 1;
-    my $index = $opts{index_dir};
+    my $port  = $opts{web_port}  // 8112;
+    my $ipv6  = $opts{ipv6}      // 1;
+    my $proxy = $opts{web_proxy} // 1;
     return (
         nginxproxy => sub {
             (
                 vhosts => {
                     80  => { ssl_redirect => 1, ipv6 => 1 },
                     443 => {
-                        ssl  => 1,
-                        ipv6 => $ipv6,
-                        (
-                            $index
-                            ? ( index_dir => $index )
-                            : ( proxy_uri => "http://127.0.0.1:$port", public_dir => 'torrents' )
-                        ),
+                        ssl        => 1,
+                        public_dir => 'torrents',
+                        ipv6       => $ipv6,
+                        ( $proxy ? ( proxy_uri => "http://127.0.0.1:$port" ) : () ),
                     },
                 },
             )
@@ -213,8 +219,8 @@ sub required_recipes {
 
 =head2 $recipe->listens(%opts)
 
-deluge-web on C<web_port>, on every address, or on 127.0.0.1 when C<index_dir>
-is set, and the daemon on 58846, on 127.0.0.1.  The torrent port is not
+deluge-web on C<web_port>, on C<web_interface>, or on every address without
+it, and the daemon on 58846, on 127.0.0.1.  The torrent port is not
 claimed, because deluged picks it at random.  Nor are 1900/udp and 6771/udp,
 which it binds for C<UPnP> and for local peer discovery.  It binds 1900 on each
 address of the guest, not on the wildcard, and a claim here would refuse any
@@ -231,8 +237,10 @@ sub listens {
     my ( $self, %opts ) = @_;
 
     # Defaulted here as well as in args, as required_recipes does.
-    my $web = $opts{web_port} // 8112;
-    return ( ( $opts{index_dir} ? "127.0.0.1:$web" : $web ), "127.0.0.1:58846" );
+    my $web   = $opts{web_port} // 8112;
+    my $iface = $opts{web_interface};
+    my $where = !defined $iface ? q{} : index( $iface, ':' ) >= 0 ? "[$iface]:" : "$iface:";
+    return ( "$where$web", "127.0.0.1:58846" );
 }
 
 =head2 $recipe->is_multi_tenant()
@@ -266,7 +274,8 @@ sub console { return '/usr/local/bin/deluged-console' }
 
 The schema of the options: C<web_port>, an integer of 1024 or more, 8112 by
 default, C<ipv6>, a boolean, true by default, C<download_location>,
-C<own_download_location>, a boolean, true by default, C<index_dir>, and
+C<own_download_location>, a boolean, true by default, C<web_interface>, an
+IPv4 or IPv6 address, C<web_proxy>, a boolean, true by default, and
 C<rss>, with its C<feeds> and its C<interval> in minutes, 60 by default.  Each
 feed has a C<url>, which is a secret, and optionally a C<match>, a regex on the
 title of an item, and a C<name> for the journal.
@@ -277,10 +286,8 @@ Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
 =cut
 
-# Each path goes unquoted into the fragment, the units, core.conf and the vhost.
-my $ABSOLUTE_PATH = qr{(?= /) $Trog::Patterns::UNQUOTED_PATH};
-my $FEED_URL      = qr{\A https?:// \S+ \z};
-my $FEED_NAME     = qr{\A [\w.-]+ \z};
+my $FEED_URL  = qr{\A https?:// \S+ \z};
+my $FEED_NAME = qr{\A [\w.-]+ \z};
 
 sub args {
     return (
@@ -293,7 +300,7 @@ sub args {
             # directory, which a schema cannot name.  enrich fills it in.
             download_location => {
                 type        => 'string',
-                pattern     => "$ABSOLUTE_PATH",
+                pattern     => "$Trog::Patterns::UNQUOTED_PATH",
                 description => 'The absolute path where deluged saves what it downloads.  The torrents directory of the domain by default.  To take over the torrents of another machine, set the path that it used, so that its torrents.state finds every file.',
             },
             own_download_location => {
@@ -301,10 +308,19 @@ sub args {
                 default     => 1,
                 description => 'Give the download location to debian-deluged, with the group www-data.  Set it false for a share that ignores ownership, such as an NFS export that maps every client to one account.',
             },
-            index_dir => {
-                type        => 'string',
-                pattern     => "$Trog::Patterns::UNQUOTED_PATH",
-                description => 'List this directory at the root of the public vhost, in place of the web UI, which then listens on 127.0.0.1 only.  An absolute path, or a path under the domain directory.',
+
+            # No default, because without it deluge-web keeps the command of
+            # its package, and a guest that sets nothing does not change.
+            # The type goes in each branch, because JSON::Validator checks no
+            # format in a branch that has no type.
+            web_interface => {
+                anyOf       => [ { type => 'string', format => 'ipv4' }, { type => 'string', format => 'ipv6' } ],
+                description => 'The address that deluge-web listens on.  Every address by default.  127.0.0.1 still lets the vhost proxy to it.',
+            },
+            web_proxy => {
+                type        => 'boolean',
+                default     => 1,
+                description => 'Send the requests to the vhost that are not for /torrents/ to the web UI.  When false, the vhost answers them with 404.',
             },
             rss => {
                 type       => 'object',
@@ -383,7 +399,7 @@ The files of the daemon, which take no list of recipes: F<deluged_core.conf>
 from F<deluged.core.conf.tt>, F<deluged_ufw.conf> from F<deluged.ufw.conf.tt>,
 F<deluged_mounts.conf>, the drop-in of F<deluged.service>, from
 F<deluged.mounts.conf.tt>, F<deluged_web.conf>, the drop-in of
-F<deluge-web.service> for C<index_dir>, from F<deluged.web.conf.tt>, and the
+F<deluge-web.service> for C<web_interface>, from F<deluged.web.conf.tt>, and the
 feeds: F<deluged_rss.json>, F<deluged_rss.service> and F<deluged_rss.timer>
 from F<deluged.rss.json.tt>, F<deluged.rss.service.tt> and
 F<deluged.rss.timer.tt>.

@@ -1,6 +1,6 @@
-[%# The drop-in of deluge-web.service for index_dir.  It listens on loopback
-    only, on web_port.  The empty ExecStart clears the one of the package.
-    Provisioner::Recipe::deluged says why, under "A directory index at the root". -%]
+[%# The drop-in of deluge-web.service for web_interface, on web_port.  The
+    empty ExecStart clears the one of the package.  Provisioner::Recipe::deluged
+    says why, under "Keeping the web UI private". -%]
 [Service]
 ExecStart=
-ExecStart=/usr/bin/deluge-web --do-not-daemonize --config /var/lib/deluged/config --interface 127.0.0.1 --port [% web_port %]
+ExecStart=/usr/bin/deluge-web --do-not-daemonize --config /var/lib/deluged/config --interface [% web_interface %] --port [% web_port %]

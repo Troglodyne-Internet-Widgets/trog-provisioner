@@ -49,21 +49,25 @@ ok(-f '/etc/nginx/sites-enabled/[% domain %].conf', 'nginxproxy wrote the vhost'
 ok(!-e '/etc/nginx/sites-enabled/files.[% domain %].conf',
     'and deluged did not write a competing one');
 
-[% IF index_dir -%]
-# index_dir: the vhost lists the directory at its root, and the web UI is on
-# loopback only, for an ssh tunnel.
 {
-    my $vhost = do { local (@ARGV, $/) = '/etc/nginx/sites-enabled/[% domain %].conf'; <> } // '';
-    unlike($vhost, qr/proxy_pass/, 'the vhost sends nothing to the web UI');
-
-    my $root = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' -w '\\n%{http_code}' 'https://[% domain %]/' 2>/dev/null`;
-    my ($code) = $root =~ m/(\d+)\z/;
-    is($code // 0, 200, 'the root of the vhost answers');
-    like($root, qr/<title>Index of \/<\/title>/, 'with the index of the directory') or diag $root;
-
+    # What the vhost sends to the web UI, and what it answers at / when it
+    # sends nothing there.
+    my $root = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' -o /dev/null -w '%{http_code}' 'https://[% domain %]/' 2>/dev/null`;
+[% IF web_proxy -%]
+    is($root, '200', 'the vhost proxies / to the web UI');
+[% ELSE -%]
+    is($root, '404', 'the vhost answers 404 at /, because the web UI stays off it');
+[% END -%]
+    my $torrents = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' 'https://[% domain %]/torrents/' 2>/dev/null`;
+    like($torrents, qr/<title>Index of \/torrents\/<\/title>/, 'and lists /torrents/') or diag $torrents;
+}
+[% IF web_interface -%]
+{
+    # deluge-web listens on web_interface and nowhere else.
     my @listeners = map { (split)[3] } grep { /\S/ } `ss -ltnH 'sport = :[% web_port %]' 2>/dev/null`;
     ok(@listeners, 'deluge-web listens on [% web_port %]') or diag 'nothing listens';
-    is_deeply([grep { !m/\A(?:127\.0\.0\.1|\[::1\]):/ } @listeners], [], 'on loopback only') or diag "@listeners";
+    my $want = index('[% web_interface %]', ':') >= 0 ? '[[% web_interface %]]:[% web_port %]' : '[% web_interface %]:[% web_port %]';
+    is_deeply([grep { $_ ne $want } @listeners], [], "only on $want") or diag "@listeners";
 }
 [% END -%]
 

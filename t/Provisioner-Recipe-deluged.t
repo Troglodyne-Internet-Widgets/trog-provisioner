@@ -96,27 +96,20 @@ subtest 'own_download_location decides whether the download location is given to
     ok( index( $fragment, "$queue mkdir -p" ) < index( $fragment, "$queue systemctl start deluged" ), 'and before deluged starts' );
 };
 
-subtest 'index_dir lists a directory at the root, and keeps the web UI on loopback' => sub {
+subtest 'web_proxy and web_interface keep the web UI off the public vhost' => sub {
     my %default = recipe()->required_recipes();
     my %vhosts  = $default{nginxproxy}->();
     is_deeply(
         $vhosts{vhosts}{443},
         { ssl => 1, ipv6 => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' },
-        'without it, the vhost proxies to the web UI and serves torrents, as before'
+        'by default, the vhost proxies to the web UI and serves torrents, as before'
     );
     is_deeply( [ recipe()->listens() ], [ 8112, '127.0.0.1:58846' ], 'and deluge-web is claimed on every address' );
     ok( !grep( { m/deluge-web[.]service[.]d/ } @{ fragment() } ), 'and keeps the unit of its package' );
 
-    my %indexed = recipe()->required_recipes( index_dir => '/srv/bogus', web_port => 8200 );
-    %vhosts = $indexed{nginxproxy}->();
-    is_deeply( $vhosts{vhosts}{443},                                                 { ssl => 1, ipv6 => 1, index_dir => '/srv/bogus' }, 'with it, the vhost lists the directory and proxies nothing' );
-    is_deeply( [ recipe()->listens( index_dir => '/srv/bogus', web_port => 8200 ) ], [ '127.0.0.1:8200', '127.0.0.1:58846' ],            'and deluge-web is claimed on loopback' );
-
-    my $files = generated( index_dir => '/srv/bogus', web_port => 8200 );
-    like( $files->{'deluged_web.conf'}, qr/^ExecStart=$/m, 'the drop-in of deluge-web clears the command of the package' );
-    my ($command) = grep { m/\AExecStart=\S/ } split m/\n/, $files->{'deluged_web.conf'};
-    ok( ( $command // q{} ) =~ m/[ ]--interface[ ]127[.]0[.]0[.]1[ ]--port[ ]8200\z/,        'and listens on loopback, on web_port' );
-    ok( grep( { m{deluge-web[.]service[.]d/} } @{ fragment( index_dir => '/srv/bogus' ) } ), 'which the fragment installs' );
+    my %private = recipe()->required_recipes( web_proxy => 0 );
+    %vhosts = $private{nginxproxy}->();
+    is_deeply( $vhosts{vhosts}{443}, { ssl => 1, ipv6 => 1, public_dir => 'torrents' }, 'with web_proxy false, the vhost serves torrents and proxies nothing' );
 
     my $dir   = tempdir( CLEANUP => 1 );
     my $proxy = Provisioner::Cookbook->load( 'nginxproxy', distro => 'ubuntu' )->new(
@@ -126,8 +119,19 @@ subtest 'index_dir lists a directory at the root, and keeps the web UI on loopba
     );
     $proxy->generate_files( $dir, %G, %vhosts );
     my $vhost = do { local ( @ARGV, $/ ) = "$dir/nginx.domain.conf"; <> };
-    like( $vhost, qr{location[ ]/[ ]\{\s*alias[ ]/srv/bogus/;\s*autoindex[ ]on;}, 'nginxproxy renders what deluged asks for as an index of the root' );
-    unlike( $vhost, qr/proxy_pass/, 'with no proxy' );
+    unlike( $vhost, qr/proxy_pass/, 'nginxproxy renders it with no proxy' );
+    like( $vhost, qr{location[ ]/[ ]\{\s*return[ ]404;}, 'and answers 404 at /' );
+
+    is_deeply( [ recipe()->listens( web_interface => '127.0.0.1', web_port => 8200 ) ], [ '127.0.0.1:8200', '127.0.0.1:58846' ], 'web_interface claims deluge-web on that address' );
+    is_deeply( [ recipe()->listens( web_interface => '::1' ) ],                         [ '[::1]:8112',     '127.0.0.1:58846' ], 'in brackets for IPv6' );
+
+    my $files = generated( web_interface => '127.0.0.1', web_port => 8200 );
+    like( $files->{'deluged_web.conf'}, qr/^ExecStart=$/m, 'the drop-in of deluge-web clears the command of the package' );
+    my ($command) = grep { m/\AExecStart=\S/ } split m/\n/, $files->{'deluged_web.conf'};
+    ok( ( $command // q{} ) =~ m/[ ]--interface[ ]127[.]0[.]0[.]1[ ]--port[ ]8200\z/,           'and listens on that address, on web_port' );
+    ok( grep( { m{deluge-web[.]service[.]d/} } @{ fragment( web_interface => '127.0.0.1' ) } ), 'which the fragment installs' );
+
+    like( exception { recipe()->validate( %G, web_interface => 'localhost' ) }, qr/web_interface/, 'a web_interface that is not an address is refused' );
 };
 
 subtest 'the feeds' => sub {
