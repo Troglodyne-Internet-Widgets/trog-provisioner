@@ -1,0 +1,39 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+# deluged reads the feed of DistroWatch, under the name that the reaper looks for.
+require JSON::PP;
+my $config = eval { JSON::PP->new->decode(do { local (@ARGV, $/) = '/etc/deluged-rss.json'; <> }) } // {};
+my ($feed) = grep { ($_->{name} // '') eq '[% feed_name %]' } @{ $config->{feeds} // [] };
+ok($feed, 'deluged-rss reads the feed named [% feed_name %]') or diag explain $config;
+is($feed->{url} // '', '[% feed_url %]', 'from the URL of the configuration');
+ok(!exists $feed->{match}, 'and takes every item of it');
+
+my $reaper = '/usr/local/bin/distrowatch-reaper';
+ok(-x $reaper, 'the reaper is installed');
+my $compiles = `/usr/bin/perl -c $reaper 2>&1`;
+is($? >> 8, 0, 'and the system perl has every module that it uses') or diag $compiles;
+
+# A dry run asks the daemon what it has and reads what the feed added, and
+# changes nothing, so it is safe on any guest.
+my $dry = `$reaper --feed [% feed_name %] --grace-days [% grace_days %] --dryrun 2>&1`;
+is($? >> 8, 0, 'a dry run reaches the daemon and reads the state of the feeds') or diag $dry;
+
+[% IF reaper -%]
+my $timer = `systemctl is-active distrowatch-reaper.timer 2>/dev/null`;
+chomp $timer;
+is($timer, 'active', 'the timer of the reaper is running');
+
+my $calendar = `systemctl show -p TimersCalendar --value distrowatch-reaper.timer 2>/dev/null`;
+like($calendar, qr/OnCalendar=/, 'on a calendar that systemd understood') or diag $calendar;
+
+my $user = `systemctl show -p User --value distrowatch-reaper.service 2>/dev/null`;
+chomp $user;
+is($user, 'debian-deluged', 'and the reaper runs as debian-deluged');
+[% ELSE -%]
+ok(!-e '/etc/systemd/system/distrowatch-reaper.timer', 'with the reaper off, there is no timer');
+[% END -%]
+
+done_testing();

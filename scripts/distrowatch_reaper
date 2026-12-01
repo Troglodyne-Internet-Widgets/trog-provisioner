@@ -1,0 +1,299 @@
+#!/usr/bin/perl
+
+package Trog::DistrowatchReaper;
+
+use 5.014;
+
+use strict;
+use warnings FATAL => 'all';
+
+use Getopt::Long ();
+use List::Util   ();
+
+=head1 distrowatch_reaper
+
+=head2 SYNOPSIS
+
+    distrowatch-reaper --feed NAME [--grace-days DAYS] [--dryrun]
+
+=head2 DESCRIPTION
+
+Removes from the deluged of this guest each release that a feed added, once a
+newer release of the same distribution has replaced it.  The distrowatch
+recipe installs it as F</usr/local/bin/distrowatch-reaper>, and a systemd timer
+runs it as C<debian-deluged>.  See L<Provisioner::Recipe::distrowatch>.
+
+It reads what the feed named C<--feed> added from the state of
+F<deluged-rss>, through C<added_by> of that program, which it loads from
+C<$RSS>.  A torrent that the feed did not add is never a candidate.  So nothing
+added by hand is ever touched, nor a torrent that the feed offered when the
+daemon had it already, nor one that the feed added before F<deluged-rss> kept
+the info-hash of what it added.
+
+It groups the candidates by C<release>, keeps the newest of each group, and
+removes an older one with its data once a newer release of its group has been
+in the session for C<--grace-days>, 30 by default, and has finished
+downloading.  The time in the session is the time when the feed added it.
+
+=head3 Run it dry first
+
+C<--dryrun> prints what it would remove and changes nothing.  Run it dry on a
+real session before the timer runs it for the first time, and read the list:
+
+    distrowatch-reaper --feed distrowatch --dryrun
+
+=head3 What it says
+
+Each torrent that it removes, or would remove, goes to standard output, by
+name, with the release that replaced it.  A failure goes to standard error.  It
+exits 1 when the daemon did not answer or a removal failed, and 0 otherwise.
+
+=cut
+
+our $RSS = '/usr/local/bin/deluged-rss';
+
+our $DAY = 86_400;
+
+# A word of a name: x86_64 or x86-64 whole, or a run with no separator in it,
+# where a dot between two digits is no separator.
+my $WORD = qr/x86[-_]64|(?:[^-_.]|(?<=[[:digit:]])[.](?=[[:digit:]]))+/;
+
+=head2 FUNCTIONS
+
+=head3 release($name)
+
+The group of the release that the torrent C<$name> holds, as a hash reference
+with C<group>, C<line> and C<version>, or undef when the name cannot be read
+safely.  Two torrents are of one group when C<group> and C<line> are the same,
+and the one with the higher C<version> is the newer.
+
+The name is split into words at each C<->, C<_> and C<.>, except a C<.>
+between two digits, and except in C<x86_64> or C<x86-64>.  The version is the run of words
+that are only numbers, such as C<10.3> or C<2026-11-30> or C<9.3-1>, and
+C<version> is each of their numbers in order.  C<group> is the name with that
+run as C<*>, so whatever stands before or after it, the edition, the
+architecture or the desktop, keeps two releases apart:
+
+    AlmaLinux-9.9-x86_64                  AlmaLinux-*-x86_64
+    Fedora-Workstation-Live-x86_64-45     Fedora-Workstation-Live-x86_64-*
+    GhostBSD-26.2-R15.1p6-XFCE.iso        GhostBSD-*-R15.1p6-XFCE.iso
+
+C<line> splits a group into the series that a distribution supports side by
+side:
+
+=over 4
+
+=item * A single number, such as C<45> or C<261122>, counts up.  The line is
+empty, so each release replaces the one before it.
+
+=item * A calendar version, whose first number is a year, counts up as well,
+and its line is empty: C<2026.3>, C<2026-11-30>, or a first number from 20 to
+99 with a second from 1 to 12, as in C<26.2> or C<25.10>.
+
+=item * Except a release of the Ubuntu kind on an LTS line: an even year and
+the month written C<04>.  Its line is that year and month, such as C<24.04>, so
+C<24.04.4> replaces C<24.04.3>, and C<26.04.1> and the interim C<25.10> leave
+it alone.
+
+=item * Any other version has its first number as the line, so C<AlmaLinux 9>
+and C<AlmaLinux 10>, or C<Leap 15> and C<Leap 16>, each keep their newest.
+
+=back
+
+A name is undef, and never removed, when it has no version, when it has two
+runs of numbers apart from each other, or when nothing with a letter in it
+stands before its version.  A name with a pre-release tag or a build tag after
+its version, such as C<core205>, keeps the tag in its group.  So it is never
+removed by a release with another tag, and stays until somebody removes it.
+
+=cut
+
+sub release {
+    my ($name) = @_;
+    $name =~ s/[.]torrent\z//i;
+
+    # Each word and the separator after it, which is empty after the last.
+    my @parts;
+    while ( $name =~ m/\G($WORD)([-_.]?)/gc ) {
+        push( @parts, $1, $2 );
+    }
+    return if !@parts || pos($name) != length($name) || $parts[-1] ne q{};
+    pop(@parts);
+    my @words = @parts[ grep { !( $_ % 2 ) } 0 .. $#parts ];
+
+    my @numeric = grep { $words[$_] =~ m/\A[[:digit:]]+(?:[.][[:digit:]]+)*\z/ } 0 .. $#words;
+    return if !@numeric;
+    return if $numeric[-1] - $numeric[0] != $#numeric;
+    return if !List::Util::any { m/[[:alpha:]]/ } @words[ 0 .. $numeric[0] - 1 ];
+
+    my @run     = @words[@numeric];
+    my @version = map { split( m/[.]/, $_ ) } @run;
+    my $first   = 2 * $numeric[0];
+    my $last    = 2 * $numeric[-1];
+    my $group   = join( q{}, @parts[ 0 .. $first - 1 ], q{*}, @parts[ $last + 1 .. $#parts ] );
+
+    return { group => $group, line => line(@version), version => [ map { $_ + 0 } @version ] };
+}
+
+# The line of a version, from its numbers as the name writes them.  See release.
+sub line {
+    my (@version) = @_;
+    return q{} if @version == 1;
+    my ( $first, $second ) = @version;
+    return q{} if $first =~ m/\A(?:19|20)[[:digit:]]{2}\z/;
+    if ( $first =~ m/\A[2-9][[:digit:]]\z/ && $second >= 1 && $second <= 12 ) {
+        return $second eq '04' && !( $first % 2 ) ? "$first.04" : q{};
+    }
+    return $first + 0;
+}
+
+=head3 newer(\@a, \@b)
+
+Whether the version C<@a> is newer than C<@b>, comparing each number in turn.
+Of two versions that agree as far as the shorter goes, the longer is newer.
+
+=cut
+
+sub newer {
+    my ( $this, $that ) = @_;
+    foreach my $i ( 0 .. $#$this ) {
+        return 1                                 if $i > $#$that;
+        return $this->[$i] > $that->[$i] ? 1 : 0 if $this->[$i] != $that->[$i];
+    }
+    return 0;
+}
+
+=head3 removals(\@torrents, $now, $grace_days)
+
+The torrents of C<@torrents> to remove at the time C<$now>, in seconds.  Each
+torrent is a hash reference with C<id>, C<name>, C<at>, the time it came into
+the session, and C<complete>, whether it finished downloading.  A torrent is
+removed when C<release> gives it a group, and another torrent of that group
+has a newer version, is complete, and came into the session C<$grace_days> or
+more before C<$now>.  Returns a copy of each torrent to remove, with C<newer>,
+the name of the newest torrent that replaced it, and C<days>, how long that one
+has been in the session.
+
+=cut
+
+sub removals {
+    my ( $torrents, $now, $grace_days ) = @_;
+
+    my %groups;
+    foreach my $torrent (@$torrents) {
+        my $release = release( $torrent->{name} ) // next;
+        push( @{ $groups{"$release->{group}\0$release->{line}"} }, { %$torrent, version => $release->{version} } );
+    }
+
+    my @gone;
+    foreach my $members ( values %groups ) {
+        my @ready = grep { $_->{complete} && defined $_->{at} && $_->{at} <= $now - $grace_days * $DAY } @$members;
+        foreach my $torrent (@$members) {
+            my $newest;
+            foreach my $other (@ready) {
+                next if !newer( $other->{version}, $torrent->{version} );
+                $newest = $other if !$newest || newer( $other->{version}, $newest->{version} );
+            }
+            next if !$newest;
+            my %gone = %$torrent;
+            delete $gone{version};
+            push( @gone, { %gone, newer => $newest->{name}, days => int( ( $now - $newest->{at} ) / $DAY ) } );
+        }
+    }
+    my @sorted = sort { $a->{name} cmp $b->{name} } @gone;
+    return @sorted;
+}
+
+=head3 session($output)
+
+The torrents in the output of C<deluge-console info -v>, which strips its
+colour codes when it does not run interactively: a list of hash
+references with C<id>, C<name>, and C<complete>, true when the torrent is
+seeding, paused or queued with no C<Progress> line, which the console prints
+only for a torrent that has not finished.  A torrent with no id is left out.
+
+=cut
+
+sub session {
+    my ($output) = @_;
+
+    my ( @torrents, $at );
+    foreach my $line ( split( m/\n/, $output ) ) {
+        if ( $line =~ m/\AName:[ ](.*)\z/ ) {
+            $at = { name => $1, complete => 0 };
+            push( @torrents, $at );
+        }
+        elsif ( !$at ) {
+            next;
+        }
+        elsif ( $line =~ m/\AID:[ ]([[:xdigit:]]{40})\s*\z/ ) {
+            $at->{id} = lc $1;
+        }
+        elsif ( $line =~ m/\AState:[ ](Seeding|Paused|Queued)\b/ ) {
+            $at->{complete} = 1 if !$at->{progress};
+        }
+        elsif ( $line =~ m/\AProgress:/ ) {
+            @{$at}{qw{progress complete}} = ( 1, 0 );
+        }
+    }
+    delete $_->{progress} for @torrents;
+    return grep { defined $_->{id} } @torrents;
+}
+
+=head3 candidates(\@session, \%state, $feed)
+
+The torrents of C<@session> that the feed named C<$feed> added, by the
+C<added_by> of F<deluged-rss> on its state C<%state>, each with C<at>, the time
+when the feed added it.
+
+=cut
+
+sub candidates {
+    my ( $session, $state, $feed ) = @_;
+    my $added = Trog::DelugedRss::added_by( $state, $feed );
+    return map { +{ %$_, at => $added->{ $_->{id} }{at} } } grep { $added->{ $_->{id} } } @$session;
+}
+
+sub main {
+    my (@args) = @_;
+    my %opt = ( 'grace-days' => 30 );
+    Getopt::Long::GetOptionsFromArray( \@args, \%opt, qw{feed=s grace-days=i dryrun} ) or die "Usage: distrowatch-reaper --feed NAME [--grace-days DAYS] [--dryrun]\n";
+    die "distrowatch-reaper needs --feed, the name of the feed whose torrents it may remove.\n" if !defined $opt{feed};
+
+    # The state of the feeds is the format of deluged-rss, so read it with its code.
+    require $RSS if !Trog::DelugedRss->can('added_by');
+
+    my $state = do {
+
+        # Declared by deluged-rss, which is loaded at run time, after perl counts the names.
+        no warnings qw{once};
+        Trog::DelugedRss::read_json( $Trog::DelugedRss::STATE, {} );
+    };
+    my ( $listed, $ok ) = Trog::DelugedRss::console( 'info', '-v' );
+    if ( !$ok ) {
+        print {*STDERR} 'could not list the session: ' . Trog::DelugedRss::verdict( $listed, $ok ) . "\n";
+        return 1;
+    }
+
+    my @candidates = candidates( [ session($listed) ], $state, $opt{feed} );
+    my $failed     = 0;
+    foreach my $torrent ( removals( \@candidates, time, $opt{'grace-days'} ) ) {
+        my $why = "$torrent->{name}, because $torrent->{newer} has been in the session for $torrent->{days} days";
+        if ( $opt{dryrun} ) {
+            print "would remove $why\n";
+            next;
+        }
+        my ( $said, $removed ) = Trog::DelugedRss::console( qw{rm --remove_data -c}, $torrent->{id} );
+        if ( $removed && $said !~ m/error/i ) {
+            print "removed $why\n";
+            next;
+        }
+        print {*STDERR} "could not remove $torrent->{name}: " . Trog::DelugedRss::verdict( $said, $removed ) . "\n";
+        $failed++;
+    }
+    return $failed ? 1 : 0;
+}
+
+exit main(@ARGV) unless caller;
+
+1;

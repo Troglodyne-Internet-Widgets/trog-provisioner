@@ -919,6 +919,22 @@ subtest 'a configuration that keeps its secrets in the store says nothing' => su
     is_deeply( Trog::HV->new()->note_plaintext_secrets, { ok => 1 }, 'nothing to say' );
 };
 
+subtest 'a feed that a recipe hands deluged is not a secret in the configuration' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    mkdir "$dir/recipes.d";
+    local $ENV{TROG_PROVISIONER_CONFIG} = $dir;
+
+    # distrowatch gives deluged the URL of a feed, which deluged marks as a
+    # secret.  The note reads the files, so neither that nor a mirror written
+    # under distrowatch, which is not a secret field, is in the clear.
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml",          "---\nseed.test.test:\n    deluged: {}\n    distrowatch: ~\n" );
+    File::Slurper::Temp::write_text( "$dir/recipes.d/mirror.yaml", "---\nmirror.test.test:\n    distrowatch:\n        feed_url: https://mirror.test.test/torrents.xml\n" );
+    is_deeply( Trog::HV->new()->note_plaintext_secrets, { ok => 1 }, 'nothing to say' );
+
+    File::Slurper::Temp::write_text( "$dir/recipes.d/mirror.yaml", "---\nmirror.test.test:\n    deluged:\n        rss:\n            feeds:\n                - url: https://mirror.test.test/torrents.xml\n" );
+    like( Trog::HV->new()->note_plaintext_secrets->{fix} // q{}, qr/mirror[.]test[.]test[.]deluged[.]rss[.]feeds\[0\][.]url/, 'but the same URL written under deluged is, because the schema of deluged marks it' );
+};
+
 subtest 'every other block in the file is judged too, without contacting one' => sub {
     my $dir  = tempdir( CLEANUP => 1 );
     my $conf = "$dir/hypervisors.conf";
