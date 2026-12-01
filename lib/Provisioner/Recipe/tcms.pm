@@ -248,7 +248,7 @@ sub args {
 
 What F<metamerge.yml> on C<repo_branch> of C<repo_url>, or on the default of
 each, declares for C<$host>, as
-L<Dist::Conformance::Check::SystemPackages/resolve> returns it: C<needs>,
+C<resolve()> of L<Dist::Conformance::Check::SystemPackages> returns it: C<needs>,
 C<packages>, C<sources>, C<programs> and C<unresolved>, which is empty.  Each
 source has its C<fingerprint>, which L<Provisioner::Packager::Deb> holds its
 key to.

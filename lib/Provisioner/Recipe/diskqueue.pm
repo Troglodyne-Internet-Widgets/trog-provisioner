@@ -137,7 +137,7 @@ the rule apply to nothing, and the guest test fails.
 =back
 
 Returns the schema of these options as a list of pairs, for
-L<Provisioner::Recipe/args>.
+C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

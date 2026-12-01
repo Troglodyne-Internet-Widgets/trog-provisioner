@@ -94,7 +94,7 @@ sub enrich {
 
 The drop-in that turns the stub off and names the resolvers, which the
 C<resolver> target installs before any recipe target.  See
-L<Provisioner::Recipe/resolver_files>.
+C<resolver_files()> of L<Provisioner::Recipe>.
 
 Returns the map from the file in the configuration directory to its name in
 F</etc/systemd/resolved.conf.d>, as a list of pairs.

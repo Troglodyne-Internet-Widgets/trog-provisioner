@@ -84,7 +84,7 @@ libvirt guest does.  It uses the same source, and the key that F<bin/provision>
 put in the same C<authorized_keys>.
 
 The guest must be able to reach this machine.  That is a routing question, not
-a backend question.  L<Trog::Local/transfer_ips> finds which of our addresses
+a backend question.  C<transfer_ips()> of L<Trog::Local> finds which of our addresses
 the guest can reach, and F<bin/preflight> checks it.
 
 =head1 CLASS METHODS
@@ -260,7 +260,7 @@ names its flavor.
 =head2 client_module
 
 Returns Str, C<OpenStack::MetaAPI>, which
-L<Trog::HV/$module = $hv-E<gt>require_client> loads when a client is first
+C<require_client()> of L<Trog::HV> loads when a client is first
 built.
 
     my $module = $hv->client_module;
@@ -1212,7 +1212,7 @@ match on a cloud.  This says why in OpenStack's own terms.
 
 =head2 refusals
 
-As L<Trog::HV::Cloud/refusals>, with the reasons that Nova, Glance, Cinder and
+As C<refusals()> of L<Trog::HV::Cloud>, with the reasons that Nova, Glance, Cinder and
 Neutron make more precise.
 
 Returns a list of Str, each refused method paired with its reason.

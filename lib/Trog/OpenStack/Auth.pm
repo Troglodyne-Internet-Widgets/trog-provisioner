@@ -106,7 +106,7 @@ our $EXPIRY_MARGIN = 300;
 =back
 
 Authenticates against a cloud from F<clouds.yaml>, and returns a new object.
-C<$name> goes to L<Trog::OpenStack::Config/load>, so the default is
+C<$name> goes to C<load()> of L<Trog::OpenStack::Config>, so the default is
 C<$OS_CLOUD>, or the only cloud in the file.  C<%args> goes to C<new>, after
 the values from the file, so it overrides them.
 
@@ -347,12 +347,12 @@ sub new {
 
 =over 4
 
-=item cloud - HashRef - a cloud as L<Trog::OpenStack::Config/load> returns it
+=item cloud - HashRef - a cloud as C<load()> of L<Trog::OpenStack::Config> returns it
 
 =back
 
 Returns the application credential secret of C<$cloud>, which is a cloud as
-L<Trog::OpenStack::Config/load> returns one.  A secret written out is itself.
+C<load()> of L<Trog::OpenStack::Config> returns one.  A secret written out is itself.
 A C<secret:> reference comes back as a code reference that fetches it from
 F<secrets.kdbx> when it is called, so a run that never asks Keystone for a
 token never opens the store.  Dies at once when the reference is malformed.

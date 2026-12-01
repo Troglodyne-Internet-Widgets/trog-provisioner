@@ -90,7 +90,7 @@ is this kind: see L</backend_for(%opts)>.
 L<Trog::Machine> gives a default for both.
 
 =item * C<client_module>, the API client this backend talks to its hypervisor
-through, and the version of it that matters.  See L</$module = $hv-E<gt>require_client>.
+through, and the version of it that matters.  See C<require_client()>.
 
 =item * C<capacity>, in the form that L</shortfalls(%needs)> and
 L</headroom(%needs)> read: a hash with C<memory_mb>, C<memory_free>,
@@ -133,7 +133,7 @@ something.  It works when the build did not, which is when it is wanted.
 =item * C<nat_address($domain)> and C<on_nat_network>: the address at which
 this machine reaches a guest that got no address from the pool, or undef when it
 cannot reach one, and whether it can reach such a guest at all.  See
-L<Provisioner::IPPool/offers>.  Only a backend that does not manage addresses
+C<offers()> of L<Provisioner::IPPool>.  Only a backend that does not manage addresses
 has such a guest.
 
 =item * C<clear_guest>, which removes what must go before a guest of that name
@@ -166,7 +166,7 @@ of them does nothing.  So the scripts above call all three, and do not ask first
 which kind of hypervisor they have.
 
 =item * C<set_reverse_dns>, if the hypervisor holds public addresses and lets
-us set their reverse records.  See L</$address = $hv-E<gt>set_reverse_dns($domain, $name)>.
+us set their reverse records.  See C<set_reverse_dns()>.
 
 =item * C<builds_by_api> and C<manages_addresses>.  L<Provisioner::Recipe::ubuntu>,
 F<bin/new_config> and L<Provisioner::IPPool> branch on these, not on a class
@@ -711,7 +711,7 @@ none.  The guests of two hypervisors on one network can reach each other, and
 the guests of two on different networks cannot.  Every block that names none is
 on the one empty network, so a fleet that names no network is one network.
 
-L<Trog::Hypervisors/select_for> places a guest that needs another guest up on
+C<select_for()> of L<Trog::Hypervisors> places a guest that needs another guest up on
 the network of that guest.  For example, the hypervisors of a home network
 share a label, and a block for a cloud region has a label of its own.
 
@@ -757,7 +757,7 @@ undef when the block names none.  Then its guests download from upstream.
 Each block names its own, because a guest reaches only a cache on its own
 network, or through its NAT.  A runner keeps an ip pool of its own, which does
 not hold the cache of the fleet, so its block names the cache by address.
-L<Provisioner::DistroRecipe/cache_address> turns the value into the address
+C<cache_address()> of L<Provisioner::DistroRecipe> turns the value into the address
 that a guest points the hosts it downloads from at.
 
 Returns Str|Undef, the domain or address of the cache.
@@ -812,7 +812,7 @@ Str.  A key that the block does not name is left out.
     my $pool = $hv->nic_pool('br0');
 
 Two blocks that name the same pool for the same bridge share its addresses in
-F<ips.db>.  See L<Provisioner::IPPool/guest_pools>.
+F<ips.db>.  See C<guest_pools()> of L<Provisioner::IPPool>.
 
 =head2 static_pools
 
@@ -1758,7 +1758,7 @@ what that would cost a month.  Undef when it has nothing that would hold the
 guest, or nothing it may sell inside its budget.
 
 Undef here.  A machine sells nothing: it has the room it has, which
-L</shortfalls(%needs)> already answered for.  L<Trog::Hypervisors/select_for>
+L</shortfalls(%needs)> already answered for.  C<select_for()> of L<Trog::Hypervisors>
 asks the ones that do when no machine has room, so an operator is offered
 something rather than only told no.
 
@@ -2333,7 +2333,7 @@ Checks that the configuration directory from L<Trog::Config> has a readable
 F<recipes.yaml>, an F<admin_authorized_keys> that is not empty, and a
 F<recipes.yaml> that says what its guests are built with.  It validates the
 C<_global> of C<_base> and of each domain, as F<bin/new_config> does.  See
-L<Provisioner::Cookbook/globals>.
+C<globals()> of L<Provisioner::Cookbook>.
 
 Returns HashRef, the answer of C<verdict>.
 
@@ -2528,7 +2528,7 @@ It names the file and the field, and never the value.  A note that prints a
 password to fix a printed password defeats itself.
 
 A secret is what the schema of its recipe marks C<x-secret>; see
-L<Provisioner::Recipe/secrets_in>.  A block for a recipe that does not load is
+C<secrets_in()> of L<Provisioner::Recipe>.  A block for a recipe that does not load is
 skipped, because preflight has other checks for that.  Also, any value that is
 a private key is a secret wherever it is, so a key pasted into a field that no
 schema marks is found too.

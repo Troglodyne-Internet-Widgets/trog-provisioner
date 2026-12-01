@@ -1080,7 +1080,7 @@ script makes, is one bridge with no name.
 The address is chosen and written in the database that keeps the bin, see
 L</ONE DATABASE FOR EACH HYPERVISOR>, by one operation of F<bin/ippool> on
 that hypervisor, in one transaction: see
-L<Provisioner::IPPool::DB/assign>.  The transaction takes the write lock
+C<assign()> of L<Provisioner::IPPool::DB>.  The transaction takes the write lock
 before it looks for a free address, so if two provisions run at the same time,
 the second waits, searches again, and finds the address taken.
 

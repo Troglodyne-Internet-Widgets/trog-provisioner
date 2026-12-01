@@ -157,7 +157,7 @@ The cloud image of C<$release> that is the base layer of the disk of a guest,
 or of the pinned C<release> without one.  It is a URL that the hypervisor can
 fetch.
 
-It is what a libvirt hypervisor builds from: L<Trog::HV::Libvirt/image_for_distro>
+It is what a libvirt hypervisor builds from: C<image_for_distro()> of L<Trog::HV::Libvirt>
 answers with it, C<bin/new_config> writes it into the F<provision.conf> of a
 domain as C<image>, and C<base_image> in L<Trog::HV::Libvirt> downloads it.  A
 cloud has its own catalog, and names its image from C<distribution> and
@@ -373,7 +373,7 @@ Set them in the C<_global> of a domain, which every recipe gets:
 Use C<_global> and not a C<_base> block for the distro recipe.  A mirror is a
 fact about the guest that several recipes get, and the distro recipe does not
 own it.  Both places work, and a domain overrides what C<_base> says in either.
-See L<Provisioner::Cookbook/domain_config>.
+See C<domain_config()> of L<Provisioner::Cookbook>.
 
 Takes no arguments, and is callable on the class.
 
@@ -610,7 +610,7 @@ sub required_recipes {
 The directory under F<templates/> that holds the fragments and generated files
 of this distribution.  It is the name of the recipe.  Callable on the class.
 
-L<Provisioner::Cookbook/template_dirs> puts the directory of this name before
+C<template_dirs()> of L<Provisioner::Cookbook> puts the directory of this name before
 F<templates/> on the search path.  So the distribution version of a fragment
 wins over the generic one.
 

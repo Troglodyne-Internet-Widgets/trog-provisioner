@@ -76,7 +76,7 @@ The schema of the options, which are all required: C<base_dir>, a string,
 C<hosts>, a list of host names with an optional port, C<targets>, a list of
 the names of rsync modules, and C<key_file>, a string.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

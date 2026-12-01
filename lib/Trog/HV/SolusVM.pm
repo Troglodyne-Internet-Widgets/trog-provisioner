@@ -104,7 +104,7 @@ wants is the guest's business.
 =head2 client_module
 
 Returns a list of Str: L<SolusVM::Client> and the version this backend needs,
-which L<Trog::HV/require_client> loads when the client is first built.
+which C<require_client()> of L<Trog::HV> loads when the client is first built.
 
     my ( $module, $version ) = Trog::HV::SolusVM->client_module;
 
@@ -249,7 +249,7 @@ sub location_id {
 
 Returns the L<SolusVM::Client>, and keeps it for later calls.  Built at first
 use, so an object that never asks the node anything never opens the store.
-Dies as L<Trog::HV/require_client> does when the client is not installed.
+Dies as C<require_client()> of L<Trog::HV> does when the client is not installed.
 
     my $client = $hv->api;
 

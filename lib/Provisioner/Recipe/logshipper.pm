@@ -139,7 +139,7 @@ L</The failure that the guest test makes visible>.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -167,7 +167,7 @@ sub is_multi_tenant { return 1 }
 Every setting, with its default, because each of them goes into the one
 forwarder file of the machine.  So F<bin/new_config> refuses a tenant that
 asks for another destination, other logs or another queue than its host.  See
-L<Provisioner::Recipe/machine_wide>.
+C<machine_wide()> of L<Provisioner::Recipe>.
 
 Returns a list of pairs, from each of C<host>, C<port>, C<protocol>,
 C<selector>, C<retry> and C<queue_size> to its value in C<%opts>, or else its
@@ -188,7 +188,7 @@ sub machine_wide {
 
 L<Provisioner::Recipe::ossecagent>, with C<host> as its manager, when an OSSEC
 manager on C<host> reads every line of this guest, as
-L<Provisioner::Recipe::ossec/watches> decides.  The agent runs what the
+C<watches()> of L<Provisioner::Recipe::ossec> decides.  The agent runs what the
 manager cannot learn from the logs.  Nothing otherwise.
 
 Returns the pair of C<ossecagent> and a sub that returns its C<manager>, or

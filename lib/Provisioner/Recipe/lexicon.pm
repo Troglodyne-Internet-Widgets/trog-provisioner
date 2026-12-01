@@ -41,7 +41,7 @@ dns-01 challenge through lexicon.
 
 =head2 What it takes to reach a zone is not its business
 
-L<Provisioner::Recipe::registrar/credentials_for> says which server holds the
+C<credentials_for()> of L<Provisioner::Recipe::registrar> says which server holds the
 zone of a domain, and which credentials lexicon uses for it.  This recipe
 renders that answer.
 
@@ -60,11 +60,11 @@ zone and one provider, so the path does not name the provider.
 =head2 $recipe->enrich(%opts)
 
 Returns C<%opts> with C<lexicon> added: the credentials that
-L<Provisioner::Recipe::registrar/credentials_for> returns for the domain.  It
+C<credentials_for()> of L<Provisioner::Recipe::registrar> returns for the domain.  It
 dies when C<credentials_for> dies, for example when no server of this
 installation holds the zone and the registrar names no provider.
 
-It also adds C<unmanaged>, as L<Provisioner::Recipe::registrar/unmanaged>
+It also adds C<unmanaged>, as C<unmanaged()> of L<Provisioner::Recipe::registrar>
 answers it.  Where that is true, C<lexicon> is empty, and the guest gets no
 shortcut for the domain.
 

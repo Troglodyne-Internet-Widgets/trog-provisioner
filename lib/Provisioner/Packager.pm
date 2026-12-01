@@ -31,7 +31,7 @@ family of distributions, not about the recipe and not about the generator.
 Ubuntu and Debian share one answer, and the distributions of Red Hat share
 another.
 
-A packager is that answer.  L<Provisioner::DistroRecipe/packager> names it, and
+A packager is that answer.  C<packager()> of L<Provisioner::DistroRecipe> names it, and
 the distro recipe asks it for what first boot needs.  Nothing else does, so
 F<bin/new_config> and F<bin/provision> do not know which one it is.
 
@@ -45,7 +45,7 @@ recipes write them, beside C<deps>.
 =head2 $class->named($name)
 
 The packager class for C<$name>, the answer of
-L<Provisioner::DistroRecipe/packager>, such as C<deb>.  Dies naming C<$name>
+C<packager()> of L<Provisioner::DistroRecipe>, such as C<deb>.  Dies naming C<$name>
 when there is none.
 
 =over 4

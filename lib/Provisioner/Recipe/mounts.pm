@@ -63,7 +63,7 @@ earlier.
 
 The salvage before a rebuild fetches nothing from under a share or a FUSE
 mount, because the files are not on the guest.  Back them up where they live.
-See L<Provisioner::Recipe/remote_mountpoints>.
+See C<remote_mountpoints()> of L<Provisioner::Recipe>.
 
 =cut
 

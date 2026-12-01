@@ -158,7 +158,7 @@ The schema of the options: C<admin_password>, which is required and secret,
 C<base_dn>, C<port>, which is 636 by default, C<github>, the organization to
 keep accounts for, and C<users>, the accounts to seed.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

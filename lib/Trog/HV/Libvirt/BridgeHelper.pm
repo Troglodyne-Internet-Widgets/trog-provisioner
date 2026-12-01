@@ -99,7 +99,7 @@ which this module owns whole, and one C<include> line for it in
 F<bridge.conf>.  That line is the only change to the file that the
 distribution and the administrator own.  This module writes only plain
 C<allow> and C<include> lines, and it rewrites F<bridge.conf> through
-L<Trog::Machine/rewrite_lines>, which refuses to write from a read that failed.
+C<rewrite_lines()> of L<Trog::Machine>, which refuses to write from a read that failed.
 
 configd, which gives a file without a F<conf.d> one, does not fit here.  It
 builds the file when a service starts, and no service reads this file: qemu
@@ -250,7 +250,7 @@ sub refused ( $rules, @bridges ) {
 
 =back
 
-Returns a list of HashRef: the actions, for L<Trog::Steps/run>, that let C<$user> put the guests of its
+Returns a list of HashRef: the actions, for C<run()> of L<Trog::Steps>, that let C<$user> put the guests of its
 session on each of C<@bridges>, in order:
 
 =over 4

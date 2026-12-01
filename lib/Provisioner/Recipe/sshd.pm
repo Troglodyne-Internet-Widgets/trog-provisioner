@@ -21,7 +21,7 @@ in, how, and the host key that it offers, the same after every rebuild.
 =head1 CONFIGURATION
 
 Nobody configures this recipe.  Every distro recipe requires it, so every guest
-has it.  See L<Provisioner::DistroRecipe/required_recipes>.
+has it.  See C<required_recipes()> of L<Provisioner::DistroRecipe>.
 
 =head1 DESCRIPTION
 
@@ -109,10 +109,10 @@ its host, so its key is the key of its host.  See C<host_key_ref>.
 
 The reference in the secret store of the host key of the guest that runs
 C<$domain>: C<secret:ssh/MACHINE-host-key/password>, where MACHINE is
-L<Provisioner::Cookbook/machine_of> C<$domain>.  So a tenant and its host name
+C<machine_of()> of L<Provisioner::Cookbook> C<$domain>.  So a tenant and its host name
 one entry, and F<bin/provision> places the same key for both.
 
-L<Provisioner::Cookbook/secret_references> asks this for each domain, because
+C<secret_references()> of L<Provisioner::Cookbook> asks this for each domain, because
 no configuration names this recipe.
 
 =over 4
@@ -169,7 +169,7 @@ sub relay_host_key_ref {
 The private ed25519 host key of sshd, at F</etc/ssh/ssh_host_ed25519_key>,
 from C<host_key_ref>.  When the store has no key there, the generator takes the
 key at C<relay_host_key_ref>, and makes a new one only when that is empty too.
-See L<Trog::Secrets/remember>.  It reads none of the options that the caller
+See C<remember()> of L<Trog::Secrets>.  It reads none of the options that the caller
 passes after the domain.
 
 Returns a map from the path on the guest to a hash reference with C<ref>,

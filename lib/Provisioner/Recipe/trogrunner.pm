@@ -1115,7 +1115,7 @@ rebuild gets the same key, and the line that the hypervisor has still matches.
 The key is ed25519, which keeps an F<authorized_keys> line short enough to
 read, and is also why F<bin/preflight> suggests it.  The secret is the private
 key as text, without the last newline.
-L<Provisioner::Utils/new_ssh_private_key> makes it so that OpenSSH and CryptX
+C<new_ssh_private_key()> of L<Provisioner::Utils> makes it so that OpenSSH and CryptX
 can both read it.
 
 The owner is the account that provisions: C<provision_user>, else C<user>,

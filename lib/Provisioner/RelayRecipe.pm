@@ -262,7 +262,7 @@ relay serves no guest behind it until each one is built again.  Without the
 second, an address that a guest banned connects again until it offends again,
 because a guest sends a ban only when it bans.
 
-It takes the C<$install_dir> and C<$domain> that L<Provisioner::Recipe/remote_files>
+It takes the C<$install_dir> and C<$domain> that C<remote_files()> of L<Provisioner::Recipe>
 describes, and reads neither.
 
 Returns a list of pairs of Str, from each directory on the relay to where it
@@ -285,7 +285,7 @@ sub remote_files {
 Runs C<ban_hook> with C<save>, so that the salvage holds the bans in force
 now, and not those of the last time that ufw unloaded.
 
-It takes the C<$install_dir> and C<$domain> that L<Provisioner::Recipe/remote_prepare>
+It takes the C<$install_dir> and C<$domain> that C<remote_prepare()> of L<Provisioner::Recipe>
 describes, and reads neither.
 
 Returns a list of Str, the one command.
@@ -312,7 +312,7 @@ The salvage of C<relay_dir> and of C<ban_dir> goes back where it came from.
 =back
 
 Returns a list of pairs, from each directory on the relay to a HashRef, as
-L<Provisioner::Recipe/restores> describes it.
+C<restores()> of L<Provisioner::Recipe> describes it.
 
     my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'relay.test.test' );
 
@@ -427,13 +427,13 @@ C<key_path>.  A subclass must say.
 
 =over 4
 
-=item grant - HashRef - the grant, as L<Provisioner::Recipe/grants> describes it
+=item grant - HashRef - the grant, as C<grants()> of L<Provisioner::Recipe> describes it
 
 =item terms - HASH - the terms of the grant
 
 =back
 
-Returns a list of pairs, as L<Provisioner::Recipe/issue_grant> describes them,
+Returns a list of pairs, as C<issue_grant()> of L<Provisioner::Recipe> describes them,
 from a subclass.  This class dies, and names the class, which does not say.
 
     my %files = $recipe->registration_files( $grant, %terms );
@@ -522,7 +522,7 @@ The files that F<templates/files/relay.install.tt> installs.  A subclass adds
 its own to these.
 
 Takes no arguments here, and ignores the recipes that
-L<Provisioner::Recipe/template_files> passes.
+C<template_files()> of L<Provisioner::Recipe> passes.
 
 Returns a list of pairs of Str, from each template to the file that it renders.
 

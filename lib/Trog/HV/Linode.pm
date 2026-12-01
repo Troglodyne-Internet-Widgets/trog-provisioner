@@ -107,12 +107,12 @@ its Linode type.
 =head2 client_module
 
 Returns a list of two Str: C<Linode::API> and the version of it that this
-backend needs, which L<Trog::HV/$module = $hv-E<gt>require_client> loads when a
+backend needs, which C<require_client()> of L<Trog::HV> loads when a
 client is first built.  0.004 is the first release with C<encode_user_data>, which compresses
 the cloud-init payload under the 16384 bytes that Linode takes, and the first
 that refuses a longer one before it is sent.
 0.003 is the first release that has a rule for the C<ip> format, without
-which every call of L</$address = $hv-E<gt>set_reverse_dns($domain, $name)> warns.
+which every call of C<set_reverse_dns()> warns.
 0.002 is the first that reads a path Linode writes a slash into as a path rather
 than as one escaped segment, without which every call about a type is a 404.
 
@@ -777,7 +777,7 @@ C<offline>.  Linode gives a Linode its addresses when it makes it, so the
 address of the guest is known before its configuration is written.
 C<bin/new_config> calls this for C<bin/provision>, and C<provision_guest> then
 rebuilds the Linode from the image, with the seed.  See
-L<Trog::HV/reserve_guest>.
+C<reserve_guest()> of L<Trog::HV>.
 
 C<name>, C<size> and C<region> are as C<create_guest> takes them.  The Linode
 runs nothing until the rebuild, and Linode bills it from now.
@@ -1068,7 +1068,7 @@ which is an ssh login of its own.
 
 =head2 refusals
 
-As L<Trog::HV::Cloud/refusals>, in Linode's terms.
+As C<refusals()> of L<Trog::HV::Cloud>, in Linode's terms.
 
 Returns a list of Str, each refused method paired with its reason.
 

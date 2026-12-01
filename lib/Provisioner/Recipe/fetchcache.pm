@@ -279,7 +279,7 @@ values use the units of nginx, for example C<10m>, C<1h> and C<365d>.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -466,7 +466,7 @@ Writes the vhost and the certificate that it presents, see C<certify>.
 
 =back
 
-C<%vars> are the template variables, as for L<Provisioner::Recipe/generate_files>.
+C<%vars> are the template variables, as for C<generate_files()> of L<Provisioner::Recipe>.
 
 Returns the names of the files that it wrote, as a list.  Dies as C<certify>
 dies.

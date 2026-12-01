@@ -147,7 +147,7 @@ sub is_multi_tenant { return 0 }
 The schema of the options: C<web_port>, an integer of 1024 or more, 8112 by
 default, and C<ipv6>, a boolean, true by default.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

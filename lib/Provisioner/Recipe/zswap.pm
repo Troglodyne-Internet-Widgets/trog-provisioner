@@ -136,12 +136,12 @@ almost anything else first.  The second makes systemd-oomd skip the unit.
 -900 and not -1000, because at -1000 the kernel cannot kill the unit even when
 the unit is the leak.
 
-A recipe names its own units in L<Provisioner::Recipe/oom_protect>, for
+A recipe names its own units in C<oom_protect()> of L<Provisioner::Recipe>, for
 example C<mariadb.service>.  The recipe adds the units of each recipe on the
 guest to C<protect>.  An operator does not have to list them.
 
 Each unit in C<oomd_omit> gets a drop-in with C<ManagedOOMPreference=omit>
-alone.  A recipe names such units in L<Provisioner::Recipe/oomd_omit>.  This is
+alone.  A recipe names such units in C<oomd_omit()> of L<Provisioner::Recipe>.  This is
 for a unit whose children must keep the score of the kernel, such as
 C<ssh.service>.  Measured on a guest: sshd sets its listener to -1000 by itself,
 and gives each session the score that systemd gave the listener.  With
@@ -281,8 +281,8 @@ sub args {
 =head2 $recipe->enrich(%opts)
 
 Adds to C<protect> the units that each recipe in C<modules> names in
-L<Provisioner::Recipe/oom_protect>, and to C<oomd_omit> the units that each
-names in L<Provisioner::Recipe/oomd_omit>.  Takes out of C<oomd_omit> each unit
+C<oom_protect()> of L<Provisioner::Recipe>, and to C<oomd_omit> the units that each
+names in C<oomd_omit()> of L<Provisioner::Recipe>.  Takes out of C<oomd_omit> each unit
 that is in C<protect>, because two drop-ins for one unit would disagree.
 
 Returns C<%opts> with the new C<protect> and C<oomd_omit>.

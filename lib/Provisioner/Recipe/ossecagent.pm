@@ -89,7 +89,7 @@ sub is_multi_tenant { return 1 }
 =head2 $recipe->machine_wide(%opts)
 
 C<manager>, because the one agent of the machine sends to one manager.  See
-L<Provisioner::Recipe/machine_wide>.
+C<machine_wide()> of L<Provisioner::Recipe>.
 
 Returns the one pair C<< manager => $opts{manager} >>, as a list.
 
@@ -176,7 +176,7 @@ machine holds the key for it.
 
 C<bin/destroy> asks with the configuration as the file holds it, which names
 no C<manager>, because logshipper adds this recipe.  So the manager is then
-the one that L<Provisioner::Recipe::ossec/manager_of> finds, and the key is
+the one that C<manager_of()> of L<Provisioner::Recipe::ossec> finds, and the key is
 revoked when the guest goes away.
 
 Returns one hash reference with C<recipe>, C<guest> and C<client>, as a list,

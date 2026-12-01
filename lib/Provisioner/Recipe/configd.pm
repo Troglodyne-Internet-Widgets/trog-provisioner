@@ -125,7 +125,7 @@ version of a source until it unpacks it.
 The schema of L</The options>: C<languages>, a list of words, C<version> and
 C<source>, strings.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

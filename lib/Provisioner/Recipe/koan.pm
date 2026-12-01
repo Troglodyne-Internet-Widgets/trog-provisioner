@@ -217,7 +217,7 @@ C<claude> crashes the first time it runs.
 
 The recipe requires C<servicesudo>, which lets the service user restart
 F<koan.service> and F<koan-awake.service>, and ask for their status, with
-sudo, as L<Provisioner::Recipe::servicesudo/unit_commands> says.
+sudo, as C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.
 
 C<deps> is in L<Provisioner::Recipe::Ubuntu::koan>.
 
@@ -308,7 +308,7 @@ my $ABSOLUTE = qr/\A \//;
 The schema of the options, which DESCRIPTION explains.  C<user>,
 C<koan_email>, C<github_user> and C<github_token> are required.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

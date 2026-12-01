@@ -254,7 +254,7 @@ our $PAGE_SOCKET  = '/run/nginxrelay-pages.sock';
 =head2 $recipe->enrich(%opts)
 
 Adds C<media_socket> and C<page_socket>, where the media server and the page
-server listen, to what L<Provisioner::RelayRecipe/enrich> adds.
+server listen, to what C<enrich()> of L<Provisioner::RelayRecipe> adds.
 
 =over 4
 
@@ -351,7 +351,7 @@ sub banned_ports {
 =head2 $recipe->registration_files($grant, %terms)
 
 The ban key that the relay issues when it registers the names of the client of
-C<$grant>, at C<key_path> of the client.  L<Provisioner::RelayRecipe/issue_grant>
+C<$grant>, at C<key_path> of the client.  C<issue_grant()> of L<Provisioner::RelayRecipe>
 adds the host key of the relay.  C<%terms> has
 C<< upstreams => { tls => $tls, http => $http } >>, C<< names => \@names >>, and
 can have C<< media => \@media >>, C<< pages => \@pages >> and

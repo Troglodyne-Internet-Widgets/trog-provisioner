@@ -44,7 +44,7 @@ The schema of the options: C<jails>, a map from the name of each jail to its
 settings, each a string or an integer.  It is empty by default, and the jails
 of the other recipes of the domain fill it in.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

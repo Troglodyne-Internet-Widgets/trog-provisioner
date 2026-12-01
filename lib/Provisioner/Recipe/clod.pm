@@ -247,7 +247,7 @@ The schema of the options, with a description of each, which C<bin/recipes
 clod> prints.  C<bot>, C<github_token>, C<claude_oauth_token> and
 C<dashboard_password> are required, and so is C<spokes> or C<spoke_orgs>.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -364,7 +364,7 @@ F<clod-run.sh> runs C<clod deps install> as C<user>, which installs every
 module that the checkout needs into it.  cpm installs a module into a local
 lib even when the perl has it, so the local lib holds a copy of each.  From
 then on the dashboard of the bot installs and upgrades them there, with no
-sudo.  See L<App::Clod::Deps>.
+sudo.  See C<App::Clod::Deps>.
 
 The recipe also names both units in C<restart_units>, which the bot restarts
 after an update, through the sudo grant of C<servicesudo>.
@@ -384,7 +384,7 @@ the domain, which the bot keeps, rather than into the perl of the host, where
 only a provision could add one.  It is C<agent_lib> in F<clod.conf>, and
 App::Clod puts it first on the C<PERL5LIB> and C<PATH> of every claude run.
 C<clod deps install> fills it in the postrun, with the rest.  See
-L<App::Clod::Deps>.
+C<App::Clod::Deps>.
 
 C<user> owns it, and its group is C<agent_user>, or C<admin_user> without one.
 The fragment makes it with the group of C<admin_user>, because the C<claude>
@@ -398,7 +398,7 @@ not change them.
 
 A spoke declares the system packages that it needs in F<metamerge.yml>, and
 App::Clod shows a spoke that needs packages which the guest lacks, with a
-button that installs them.  See C<system_packages> in L<App::Clod::Config>.
+button that installs them.  See C<system_packages> in C<App::Clod::Config>.
 The bot runs as C<user>, and only root installs a package.
 
 So the recipe installs F</usr/local/sbin/clod-install-packages>, root's, mode
@@ -450,7 +450,7 @@ a source that the guest has already is no reason to refuse.
 
 =back
 
-Otherwise it writes the files that L<Provisioner::Packager::Deb/files> writes
+Otherwise it writes the files that C<files()> of L<Provisioner::Packager::Deb> writes
 at first boot, the key under F</etc/apt/keyrings>, the deb822 F<.sources>
 with C<Signed-By> and the pin, mode 0644, and runs the C<update_command> of
 the packager for each source.  When one fails, it exits with that status and
@@ -476,7 +476,7 @@ after the units start, runs C<clod minion job -e packages_restore> through
 F<clod-run.sh>.  That task of App::Clod queues the install that the button
 queues, for each spoke whose packages the guest lacks, from the harness scan
 in the salvaged Minion database.  See
-L<App::Clod::Tasks/packages_restore>.  On a guest with no salvage, the bot
+C<packages_restore()> of C<App::Clod::Tasks>.  On a guest with no salvage, the bot
 has no scan yet, so the task installs nothing, and the buttons stay.
 
 =head1 METHODS
@@ -494,7 +494,7 @@ each spoke for the Code tab of its health page.  C<claude>, which installs the p
 that does the work, and makes the C<agent_user> as its C<restricted_user>.
 C<servicesudo>, which lets the service user restart both units, and ask for
 their status, with sudo, as
-L<Provisioner::Recipe::servicesudo/unit_commands> says.  It also lets the
+C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.  It also lets the
 service user run C</usr/bin/systemctl restart --no-block> for each unit, which
 is how the dashboard restarts the bot after an update.  The update runs in the
 worker, so a restart of the worker that waited would wait for itself.  It also lets the service user run the
@@ -592,12 +592,12 @@ sub enrich {
 =head2 $recipe->telemetry_target(%opts)
 
 The address or name for the C<host> of C<telemetry>, as
-L<Provisioner::Utils/fleet_address> resolves it, or empty with no host.  Dies
+C<fleet_address()> of L<Provisioner::Utils> resolves it, or empty with no host.  Dies
 on a URL, because the endpoint takes the port from C<port>, and on this guest,
 which does not take telemetry.
 
 Returns Str, the address or name, or the empty value of
-L<Provisioner::Utils/fleet_address> when C<telemetry> names no host.
+C<fleet_address()> of L<Provisioner::Utils> when C<telemetry> names no host.
 
     my $target = $recipe->telemetry_target( domain => 'test.test', telemetry => { host => 'otel.test.test' } );
 
@@ -693,7 +693,7 @@ sub restores {
 
 =head2 $recipe->formatters()
 
-C<perl_string>, which F<clod.conf.tt> quotes free text with.  L<B/perlstring>
+C<perl_string>, which F<clod.conf.tt> quotes free text with.  C<perlstring()> of L<B>
 escapes every quote, C<$>, C<@>, backslash and control character, so no text
 can end the string or interpolate into it.  It is raw, so Xslate does not
 escape it for HTML on top.

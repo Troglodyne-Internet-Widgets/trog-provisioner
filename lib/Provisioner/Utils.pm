@@ -539,7 +539,7 @@ because nobody is present to type one.
 Returns the public half, without its trailing newline.
 
 The private key is rewrapped at 64 columns, and Ed25519 needs that.
-L<Net::SSH::Perl::Key::Ed25519/write_private> encodes the body with
+C<write_private()> of L<Net::SSH::Perl::Key::Ed25519> encodes the body with
 C<Crypt::Misc::encode_b64>, which never wraps.  So it writes the whole payload
 on one line.  The other key types of that distribution use CryptX for the PEM,
 and those come out at 64 columns.

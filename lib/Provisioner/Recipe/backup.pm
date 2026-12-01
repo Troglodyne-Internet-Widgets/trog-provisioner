@@ -68,7 +68,7 @@ The schema of the options: C<targets>, an object from the name of a target to
 its path, and C<key_file>, a string, which are both required, and
 C<excludes>, an object from the name of a target to its exclude patterns.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

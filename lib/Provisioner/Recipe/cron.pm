@@ -114,7 +114,7 @@ Sets what MAILFROM and each MAILTO say, and returns the options.
 
 It also sets C<renews_certificate>, which is true where the letsencrypt recipe
 set up dehydrated for the domain, and C<ossec_watches>, which is true where
-L<Provisioner::Recipe::ossec/watches> is.
+C<watches()> of L<Provisioner::Recipe::ossec> is.
 
 A local part in C<from> or C<mailto>, for example C<from: cron>, gets this
 domain appended.  An address does not change, because a second domain gives
@@ -171,7 +171,7 @@ sub enrich {
 =head2 $recipe->ossec_watches($domain)
 
 True where an OSSEC manager reads the logs of C<$domain>, as
-L<Provisioner::Recipe::ossec/watches> decides.  See L</Where OSSEC watches the
+C<watches()> of L<Provisioner::Recipe::ossec> decides.  See L</Where OSSEC watches the
 guest>.
 
 =over 4
@@ -180,7 +180,7 @@ guest>.
 
 =back
 
-Returns what L<Provisioner::Recipe::ossec/watches> returns for C<$domain>,
+Returns what C<watches()> of L<Provisioner::Recipe::ossec> returns for C<$domain>,
 true or false.
 
     my $watched = $recipe->ossec_watches('test.test');
@@ -202,7 +202,7 @@ object from the name of a job in F</etc/cron.d> to the file of the payload;
 and C<user_scripts> and C<root_scripts>, lists of objects of C<interval> and
 C<cmd>, which are required, and C<mailto>.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

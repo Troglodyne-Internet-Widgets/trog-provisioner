@@ -86,7 +86,7 @@ The schema of the options: C<account>, C<github_user>, C<github_token>, which
 is a secret, C<git_protocol>, C<https> or C<ssh>, and C<config_dir>, an
 absolute path.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

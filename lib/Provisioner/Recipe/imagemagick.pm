@@ -46,7 +46,7 @@ my $RELEASE = qr/\A [[:digit:]]+ [.] [[:digit:]]+ [.] [[:digit:]]+ - [[:digit:]]
 The schema of the options: C<version>, required, a full release with its patch
 number, such as C<7.1.1-38>.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

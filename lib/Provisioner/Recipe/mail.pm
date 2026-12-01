@@ -698,7 +698,7 @@ sub trusted_clients_arg {
 =head2 $recipe->machine_wide(%opts)
 
 C<trusted_clients>, as one string, because the global half writes the checks
-of port 25 for the whole machine.  See L<Provisioner::Recipe/machine_wide>.
+of port 25 for the whole machine.  See C<machine_wide()> of L<Provisioner::Recipe>.
 
 Returns C<trusted_clients> and the sorted addresses joined with commas, as a
 list of one key and one value.

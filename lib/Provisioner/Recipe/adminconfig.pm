@@ -39,7 +39,7 @@ C<pkgs> is optional.  It lists packages to install on the guest for the admin.
 The schema of the options: C<skel>, a string, which is required, and C<pkgs>,
 a list of strings.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

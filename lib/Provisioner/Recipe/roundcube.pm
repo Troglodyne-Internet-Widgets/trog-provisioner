@@ -60,7 +60,7 @@ recipe requires mail, so the plugin always has a server.  See
 L<Provisioner::Recipe::mail/Sieve scripts, and ManageSieve>.
 
 TLS uses the certificate provided by the 'letsencrypt' recipe.  The C<webmail>
-name is declared in L<Provisioner::Recipe/subdomains>, not written into the
+name is declared in C<subdomains()> of L<Provisioner::Recipe>, not written into the
 aliases of the domain.
 
 Requires the nginx and mail recipes.
@@ -191,7 +191,7 @@ sub tests {
 The C<roundcube-auth> jail that fail2ban ships, which bans a host whose logins
 to the webmail fail too often.  Roundcube logs a failed login to the journal
 from php-fpm, which runs as the service user, so the jail reads every journal
-and not only the system one.  See L<Provisioner::Recipe/jails>.
+and not only the system one.  See C<jails()> of L<Provisioner::Recipe>.
 
 Returns the one jail and its settings, as a list of a name and a hash
 reference.
