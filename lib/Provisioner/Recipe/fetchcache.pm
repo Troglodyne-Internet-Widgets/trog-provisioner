@@ -432,12 +432,16 @@ Returns C<nginx>, which fetches and serves.  C<nginx> brings C<ufw>, with the
 rate limit of nginx on 443.  The nginx profile that ufw allows also lets the
 cache connect to 443 upstream.
 
+Also returns what C<requirement> of L<Provisioner::Recipe::unbound> returns,
+for the resolver that nginx looks the upstreams up with.  See C<enrich>.
+
     my %required = $recipe->required_recipes();
 
 =cut
 
 sub required_recipes {
-    return ( nginx => sub { return () } );
+    my ( $self, %opts ) = @_;
+    return ( nginx => sub { return () }, Provisioner::Cookbook->load('unbound')->requirement(%opts) );
 }
 
 =head2 $recipe->template_files()
@@ -511,29 +515,22 @@ duration configured for it.
 
 =back
 
-It also replaces C<resolvers> with the resolvers of the fleet, less every
-loopback and IPv6 address.  nginx looks an upstream up when it fetches, so it
-needs servers that it can reach.
+It also adds C<resolver>, the address of the resolver on this guest, from
+C<address_for> of L<Provisioner::Recipe::unbound>.  nginx looks an upstream up
+when it fetches.  It does not use C<proxy_cache_use_stale> when that lookup
+fails, and ends the request with a 502, although it has a copy.  unbound gives
+the answer that it had when the authoritative servers fail, and so does the
+recursor of pdns.  So a copy stays reachable.  nginx asks only that resolver,
+because it rotates through the resolvers that it is told, and a lookup that
+goes to another one gets none of that.
 
 Dies if no host in C<upstreams> is true, because that cache fetches nothing.
 Dies if a host is not a plain DNS name, because the vhost uses it in a regex and
-the certificate names it.  Dies if no resolvers are left.
-
-Loopback is correct on a guest that runs the pdns recursor, and nothing listens
-there on this guest.  nginx rotates through its resolvers, so a loopback
-resolver refuses some of the lookups.  C<bin/new_config> refuses an installation
-that names loopback, and C<nostubresolver> puts it first on the guest that needs
-it.  This strips loopback from a list that was written elsewhere.  For example,
-a runner writes its own, and L<Provisioner::Recipe::trogrunner> defaults its
-resolvers to C<1.1.1.1> and C<8.8.8.8>.
-
-The stub of systemd-resolved fails over correctly, but nginx does not use it,
-because nginx asks the resolvers that it is told.  IPv6 goes
-because nginx is told C<ipv6=off>, as apt is told to use IPv4.
+the certificate names it.
 
 Returns the options, as a list of pairs.
 
-    my %opts = $recipe->enrich( upstreams => { 'archive.test.test' => 1 }, resolvers => ['192.0.2.53'] );
+    my %opts = $recipe->enrich( upstreams => { 'archive.test.test' => 1 } );
 
 =cut
 
@@ -557,10 +554,7 @@ sub enrich {
         } $self->classes
     ];
 
-    my @given = @{ Provisioner::Utils::coerce_arrayref( $opts{resolvers} ) };
-    $opts{resolvers} = [ grep { !m/\A127\./ && index( $_, ':' ) < 0 } @given ];
-    die "fetchcache needs resolvers it can reach to look its upstreams up with, and of '@given' none are left once loopback and IPv6 are taken out.\n"
-      unless @{ $opts{resolvers} };
+    $opts{resolver} = Provisioner::Cookbook->load('unbound')->address_for(%opts);
 
     return %opts;
 }

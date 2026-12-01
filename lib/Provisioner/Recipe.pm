@@ -1139,6 +1139,10 @@ each the names in its C<hostnames> option.  See C<served_names> below.
 =over 4
 
 =item opts - HASH - the configuration of the recipe for the domain, with C<domain>
+and C<modules>.  C<modules> is the list of recipes that the walk of
+C<resolve_dependencies> in L<Provisioner::Cookbook> reached so far.  It starts
+with the recipes named for the domain, and a dependency joins it when the walk
+reaches it.
 
 =back
 

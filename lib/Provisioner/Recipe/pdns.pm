@@ -36,6 +36,16 @@ the domain in the data source.
 The recursor lets you point a resolver at this guest for fast answers.  It also
 reduces the DNS rate limiting that RBLs apply.
 
+=head2 An old answer rather than none
+
+When the authoritative servers of a name fail, the recursor gives the answer
+that it had, for up to three days after it expired.  This is
+C<serve-stale-extensions>, 8640 extensions of 30 seconds each.  A name that it
+never answered still fails.  L<Provisioner::Recipe::mail> and
+L<Provisioner::Recipe::fetchcache> ask the recursor on a guest that runs pdns,
+in place of L<Provisioner::Recipe::unbound>, and the fetch cache needs this.
+See L<Provisioner::Recipe::fetchcache/enrich>.
+
 =head2 Zones of other guests
 
 A guest can name this guest as the C<authority> of its registrar.  See

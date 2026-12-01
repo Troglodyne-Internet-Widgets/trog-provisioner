@@ -167,9 +167,11 @@ C<127.0.0.1> to C<2.0.0.127.multi.uribl.com> then, and SpamAssassin reports
 C<URIBL_BLOCKED> and checks no URI.  A resolver of this guest sends the
 questions from the address of this guest.
 
-The recipe installs C<unbound>, which recurses from the root, and tells
-SpamAssassin to ask it, with C<dns_server 127.0.0.2> in the file above.  It is
-on by default where C<main_ip> is a public address: not in a private, loopback,
+The recipe tells SpamAssassin to ask a resolver on this guest that recurses
+from the root, with C<dns_server> in the file above.  That is the recursor of
+L<Provisioner::Recipe::pdns> where the guest runs pdns, and otherwise
+L<Provisioner::Recipe::unbound>, which the recipe then requires.  It is on by
+default where C<main_ip> is a public address: not in a private, loopback,
 link-local or shared range.  A guest behind NAT keeps the resolvers of the
 installation, because its questions leave from the address of the hypervisor
 anyway.
@@ -181,16 +183,14 @@ the configuration of the domain:
         mail:
             local_resolver: false
 
-Off, C<unbound> is stopped and SpamAssassin asks the first nameserver of
-F</etc/resolv.conf>.
+Off, the recipe requires no resolver, and SpamAssassin asks the first
+nameserver of F</etc/resolv.conf>.
 
 The recipe does not use L<Provisioner::Recipe::nostubresolver>, and does not
 change the C<resolvers> of the installation.  Those name the servers that the
 whole guest asks, and a guest with such a recipe still asks them for everything
-else.  Port 53 does not clash, because the stub of systemd-resolved listens on
-127.0.0.53 and 127.0.0.54, and C<unbound> listens on 127.0.0.2 alone.  A
-C<pdns> on the same guest keeps 127.0.0.1.  C<unbound> recurses over port 53 to
-the authoritative servers, which the C<APT> profile of the firewall opens.
+else.  sa-update is one of those, because it asks the resolvers of
+F</etc/resolv.conf> and not C<dns_server>.
 
 =head3 Trusted clients
 
@@ -541,7 +541,32 @@ sub required_recipes {
             return ( sites => \@sites, public_names => { map { $_ => { vhost => $_ } } @sites } );
         },
         letsencrypt => sub { return ( certificate_readers => [qw{postfix dovecot}] ) },
+        ( $self->local_resolver(%opts) ? Provisioner::Cookbook->load('unbound')->requirement(%opts) : () ),
     );
+}
+
+=head2 $recipe->local_resolver(%opts)
+
+Whether SpamAssassin asks a resolver on this guest, see
+L</Asking blocklists from this guest>.  It is C<local_resolver> where the
+configuration sets it, and otherwise whether C<main_ip> is a public address.
+
+=over 4
+
+=item opts - HASH - the configuration of the recipe, with C<main_ip>
+
+=back
+
+Returns a boolean.
+
+    my $on = $recipe->local_resolver( main_ip => '192.0.2.1' );
+
+=cut
+
+sub local_resolver {
+    my ( $self, %opts ) = @_;
+    return $opts{local_resolver} if defined $opts{local_resolver};
+    return Data::Validate::IP::is_public_ipv4( $opts{main_ip} );
 }
 
 # A value with no colon and no line break in it.
@@ -1019,7 +1044,7 @@ sub grant_terms {
 =head2 $recipe->template_files(@recipes)
 
 The configuration of postfix, dovecot, opendkim, opendmarc, amavis,
-spamassassin and unbound, the files that tell a mail client its settings, and
+spamassassin, the files that tell a mail client its settings, and
 the files for a mail relay.  It ignores C<@recipes>, the loaded recipes.
 
 Returns a map from each template to the file that it renders or copies, as a list.
@@ -1060,7 +1085,6 @@ sub template_files {
         'mail.autodiscover_vhost.tt'     => 'autodiscover_vhost',
         'mail.cron.tt'                   => 'mailcron',
         'mail.spamassassin.tt'           => 'mail_spamassassin.cf',
-        'mail.unbound.tt'                => 'mail_unbound.conf',
         'mail.spamassassin-update.tt'    => 'mail_spamassassin_update.conf',
         'mail.junk.sieve'                => 'junk.sieve',
         'mail.mailrelay_tls_policy.tt'   => 'mailrelay_tls_policy',
@@ -1101,8 +1125,8 @@ sub enrich {
     $opts{default_realm}  = Provisioner::Cookbook->machine_of( $opts{domain} ) eq $opts{domain} ? 1 : 0;
     $opts{proxied_ports}  = { $self->proxied_ports };
 
-    # See "Asking blocklists from this guest" in the POD.
-    $opts{local_resolver} //= Data::Validate::IP::is_public_ipv4( $opts{main_ip} ) ? 1 : 0;
+    $opts{local_resolver}   = $self->local_resolver(%opts) ? 1 : 0;
+    $opts{resolver_address} = Provisioner::Cookbook->load('unbound')->address_for(%opts);
 
     # The templates treat relay.host as a host outside unless mailrelay is set.
     $opts{mailrelay} = mailrelay_of( $opts{domain}, %opts );

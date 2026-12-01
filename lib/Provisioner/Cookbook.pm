@@ -1292,9 +1292,12 @@ sub resolve_dependencies {
 
         # The base class first, then the recipe.  See L</Two sources, on purpose>.
         my %dep_recipes;
+
+        # The recipes reached so far.  A recipe that nothing requires, such as
+        # pdns, is in it from the start.
         my @pairs = (
-            Provisioner::Recipe::required_recipes( $builder, %given, %$pconf ),
-            $builder->required_recipes( %given, %$pconf ),
+            Provisioner::Recipe::required_recipes( $builder, %given, %$pconf, modules => [@modules] ),
+            $builder->required_recipes( %given, %$pconf, modules => [@modules] ),
         );
         while ( my ( $required, $asks ) = splice( @pairs, 0, 2 ) ) {
             my $earlier = $dep_recipes{$required};

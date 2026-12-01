@@ -363,6 +363,22 @@ subtest 'local_resolver is on where the guest has a public address, unless the o
     ok( !$on->(), 'a guest with no address does not' );
     ok( !$on->( main_ip => '8.8.8.8',  local_resolver => 0 ), 'false turns it off on a public guest' );
     ok( $on->( main_ip  => '10.1.2.3', local_resolver => 1 ), 'and true turns it on for a private one' );
+
+    # A domain without pdns, so that the configuration of whoever runs this
+    # cannot decide it.
+    my $cookbook = Test::MockModule->new( 'Provisioner::Cookbook', no_auto => 1 );
+    $cookbook->redefine( configuration => sub { return { 'mail.test.test' => { mail => {} } } } );
+
+    my $requires = sub { return exists { $recipe->required_recipes( domain => 'mail.test.test', @_ ) }->{unbound} };
+    ok( $requires->( main_ip => '8.8.8.8' ),                              'where it is on, mail requires the unbound recipe' );
+    ok( !$requires->( main_ip => '10.1.2.3' ),                            'and where it is off, it does not' );
+    ok( !$requires->( main_ip => '8.8.8.8', local_resolver => 0 ),        'also when the operator turned it off' );
+    ok( $requires->( main_ip => '10.1.2.3', local_resolver => 1 ),        'or requires it when the operator turned it on' );
+    ok( !$requires->( main_ip => '8.8.8.8', modules => [qw{mail pdns}] ), 'but not where the guest runs pdns, whose recursor answers' );
+
+    my $asks = sub { return { $recipe->enrich( $recipe->validate( %BASE, %names, main_ip => '8.8.8.8', @_ ) ) }->{resolver_address} };
+    is( $asks->(),                             '127.0.0.2', 'SpamAssassin is told the address that unbound listens on' );
+    is( $asks->( modules => [qw{mail pdns}] ), '127.0.0.1', 'or that of the recursor of pdns' );
 };
 
 subtest 'the cron job trains each account with its own spam folders' => sub {

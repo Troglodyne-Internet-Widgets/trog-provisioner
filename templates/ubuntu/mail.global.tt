@@ -15,18 +15,6 @@ rm -f /etc/amavis/conf.d/50-user
     amavis is queued by the target of each domain.  Provisioner::Recipe::mail
     has the whole account, under Spam. -%]
 install -m 0644 -o root -g root mail_spamassassin.cf /etc/spamassassin/60-trog-mail.cf
-[%# The recursive resolver, first, so that it answers before anything asks it.
-    The file always goes in, because it names the one interface that unbound
-    listens on.  Off, unbound stops, so that it holds no port. -%]
-install -d -m 0755 -o root -g root /etc/unbound/unbound.conf.d
-install -m 0644 -o root -g root mail_unbound.conf /etc/unbound/unbound.conf.d/trog-mail.conf
-[% IF local_resolver -%]
-unbound-checkconf
-systemctl enable unbound
-systemctl restart unbound
-[% ELSE -%]
-systemctl disable --now unbound; /bin/true
-[% END -%]
 [%# The rules, every day.  The timer is the one that the package ships and
     leaves off.  amavis loads the rules only when it starts, so the drop-in
     restarts it after an update that changed one.  The update runs once here as

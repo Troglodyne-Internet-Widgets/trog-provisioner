@@ -9,6 +9,8 @@ touch /etc/powerdns/forward-zones
 chown root:pdns /etc/powerdns/forward-zones; /bin/true
 chmod 0644 /etc/powerdns/forward-zones
 grep -q '^forward-zones-file=' /etc/powerdns/recursor.conf || echo 'forward-zones-file=/etc/powerdns/forward-zones' >> /etc/powerdns/recursor.conf
+[%# An expired answer rather than none.  See Provisioner::Recipe::pdns. -%]
+grep -q '^serve-stale-extensions=' /etc/powerdns/recursor.conf || echo 'serve-stale-extensions=8640' >> /etc/powerdns/recursor.conf
 [%# The forward_zones of the recipe go in the same file. -%]
 [% FOR zone IN forward_zones.keys().sort() %]
 grep -qxF '[% zone %]=[% forward_zones.$zone %]' /etc/powerdns/forward-zones || echo '[% zone %]=[% forward_zones.$zone %]' >> /etc/powerdns/forward-zones
