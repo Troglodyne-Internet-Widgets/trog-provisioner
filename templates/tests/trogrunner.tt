@@ -216,6 +216,29 @@ diag 'skipped: no checkout here to run it from';
     $tmux->('kill-server');
 }
 
+# The pins of the guests of the installation, which every account trusts.  See
+# THE HOST KEYS OF THE GUESTS in Provisioner::Recipe::trogrunner.
+{
+    my $pins = '/etc/ssh/trog-provisioner_known_hosts';
+    ok( -r $pins, "$pins is there" );
+
+    my $said = `ssh -G pins.test.test 2>&1`;
+    like( $said, qr{^globalknownhostsfile[ ].*\Q$pins\E}m, 'ssh reads it as a global known_hosts file' )
+        or diag $said;
+    like( $said, qr{^globalknownhostsfile[ ]/etc/ssh/ssh_known_hosts[ ]/etc/ssh/ssh_known_hosts2[ ]}m, 'after the two files that it reads by default' );
+
+    open( my $fh, '<', $pins ) or die "Could not open $pins: $!";
+    my ($name) = map { m/\A([^\s#,]+)[,\s]/ ? $1 : () } <$fh>;
+    close $fh;
+[% IF known_hosts -%]
+    ok( defined $name, 'it pins at least one guest, as the file of the installation does' );
+    my $found = `ssh-keygen -F '@{[ $name // q{} ]}' -f '$pins' 2>&1`;
+    is( $? >> 8, 0, 'and ssh-keygen finds that guest in it' ) or diag $found;
+[% ELSE -%]
+    ok( !defined $name, 'it pins nothing, because the installation had no pins' );
+[% END -%]
+}
+
 [% INCLUDE "files/reboot_check.test.tt" WITH name = "trogrunner-" _ domain, reason = "^provisions running: [0-9]+$", may_pass = 1 %]
 
 done_testing;

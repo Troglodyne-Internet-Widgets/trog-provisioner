@@ -27,6 +27,7 @@ use List::Util qw{any};
 use Clone      qw{clone};
 use Trog::Utils();
 use Trog::Patterns();
+use Trog::KnownHosts();
 
 =head1 Provisioner::Recipe::trogrunner
 
@@ -172,6 +173,22 @@ the key.
 F<trogrunner-owner.sh> does this in the postrun, after every target.  A
 recipe such as C<claude> makes the account in a target that can run after this
 one.  The script fails when the account does not exist by then.
+
+=head3 THE HOST KEYS OF THE GUESTS
+
+The runner trusts the host keys of the guests of the installation that
+builds it, as the operator does.  C<enrich> reads F<known_hosts> in the
+configuration directory of this installation, see L<Trog::KnownHosts>, and the
+fragment puts it at F</etc/ssh/trog-provisioner_known_hosts> on the runner.  A
+drop-in in F</etc/ssh/ssh_config.d> names that file in
+C<GlobalKnownHostsFile>, after the two files that ssh reads by default.  So
+every account on the runner trusts the pins, and no file in a home changes.
+
+The fragment replaces the file on each build, because the file is a copy of
+what the store says, not configuration that the operator edits on the runner.
+The guests that the runner builds itself are not in it.  Their pins are in
+F<known_hosts> of the configuration directory of the runner, which its own
+F<bin/new_config> writes.
 
 =head3 THE TRANSFER ACCOUNT
 
@@ -747,6 +764,10 @@ sub enrich {
       ? File::Slurper::read_text( Provisioner::Cookbook->load('fetchcache')->trusted_authority() )
       : q{};
 
+    # The pins of the guests of this installation.  See THE HOST KEYS OF THE GUESTS.
+    my $pins = Trog::KnownHosts->path();
+    $opts{known_hosts} = -e $pins ? File::Slurper::read_binary($pins) : q{};
+
     return %opts;
 }
 
@@ -1096,6 +1117,8 @@ sub template_files {
         'trogrunner.recipes.yaml.tt'          => 'trogrunner.recipes.yaml',
         'trogrunner.hypervisors.conf.tt'      => 'trogrunner.hypervisors.conf',
         'trogrunner.fetchcache-ca.crt.tt'     => 'trogrunner.fetchcache-ca.crt',
+        'trogrunner.known_hosts.tt'           => 'trogrunner.known_hosts',
+        'trogrunner.ssh_config.tt'            => 'trogrunner.ssh_config',
         'trogrunner.profile.tt'               => 'trogrunner.profile',
         'trogrunner.owner.sh.tt'              => 'trogrunner-owner.sh',
         'trogrunner.bwrap.apparmor.tt'        => 'trogrunner.bwrap.apparmor',

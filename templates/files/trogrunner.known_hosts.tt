@@ -1,0 +1,4 @@
+[%# The host keys of the guests of the installation that built this runner,
+    from known_hosts in its configuration directory.  See THE HOST KEYS OF THE
+    GUESTS in Provisioner::Recipe::trogrunner. -%]
+[% known_hosts -%]
