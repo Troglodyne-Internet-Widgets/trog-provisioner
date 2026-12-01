@@ -36,6 +36,7 @@ use Trog::Config();
 use Trog::Credentials();
 use Trog::Secrets();
 use Trog::Guest();
+use Trog::KnownHosts();
 use Trog::Hypervisors();
 use Trog::Utils();
 use Trog::Local();
@@ -1293,6 +1294,7 @@ sub handle_domain {
         %guest_secrets = ( %guest_secrets, $builders{$module}->guest_secrets( $global_config->{install_dir}, $fqdn, %$global_config, %$pconf ), $builders{$module}->granted_secrets( $fqdn, %$pconf ) );
     }
     write_guest_secrets( $cfg_dir, $fqdn, \%guest_secrets, $sfile, $keepass );
+    write_known_hosts( $fqdn, get_recipe_config() );
 
     my @remote_mounts = map { local ($_) = $_; $builders{$_}->remote_mountpoints( $builders{$_}->takes(%$global_config), %{ $rconf->{$domain}{$_} // {} }, modules => \@modules ) } @modules;
 
@@ -1796,6 +1798,33 @@ sub write_guest_secrets {
     print "Wrote $manifest: " . scalar( keys %manifest ) . " file(s) for bin/provision to place on $fqdn\n" . join( q{}, map { "  $_ <- " . ( $manifest{$_}{ref} // "issued by $manifest{$_}{issue}{guest}" ) . "\n" } sort keys %manifest );
 
     return \%held;
+}
+
+=head2 write_known_hosts($fqdn, $conf)
+
+Puts the pin of the guest of C<$fqdn> into F<known_hosts> in the configuration
+directory, when C<write_guest_secrets> read or made its host key.  The line
+names the machine and every domain on it in C<$conf>.  See
+L<Trog::KnownHosts>.  A guest with no host key in this run, because no recipe
+of it places one, changes nothing.
+
+It runs on a dry run as well.  The file is public, and the host key that it
+derives from is in the store already.
+
+Returns the path of the file, or nothing when nothing changed.
+
+=cut
+
+sub write_known_hosts ( $fqdn, $conf ) {
+    my $private = Trog::Secrets->held( Provisioner::Cookbook->load('sshd')->host_key_ref($fqdn) ) // return;
+
+    my $machine = Provisioner::Cookbook->machine_of( $fqdn, $conf );
+    my %names   = Trog::KnownHosts->machines($conf);
+    my $file    = Trog::KnownHosts->path();
+
+    Trog::KnownHosts->update( $file, Trog::KnownHosts->entry( $private, @{ $names{$machine} // [$machine] } ) );
+    print "Pinned the host key of $machine in $file\n";
+    return $file;
 }
 
 =head2 checkout()

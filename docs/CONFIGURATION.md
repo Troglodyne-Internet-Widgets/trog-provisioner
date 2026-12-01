@@ -323,6 +323,21 @@ the root group whatever its reference said. Run it once after upgrading, with
 new code does not look, and a reference that resolves to nothing is one that
 `bin/new_config` generates a fresh value for.
 
+### Host keys of the guests
+
+Each guest keeps its ssh host key in the store, so the key stays the same when
+the guest is rebuilt. `bin/new_config` writes the public half to
+`known_hosts` in the configuration directory each time that it runs for the
+guest. A tenant gets the line of its host. The file holds no secret.
+
+To fill the file for guests that were configured before it existed, run
+`bin/known_hosts` once. It opens the store one time. `--merge FILE` also
+merges the lines into another known_hosts file, and replaces a stale key there.
+To trust the file without a copy, add it to `~/.ssh/config`:
+
+    Host *
+        UserKnownHostsFile ~/.ssh/known_hosts /etc/trog-provisioner/known_hosts
+
 ### Mail accounts of a running guest
 
 The `mail` recipe makes its accounts from `mail.names`. Three tools change an

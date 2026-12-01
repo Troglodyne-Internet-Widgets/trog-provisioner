@@ -284,7 +284,7 @@ that the fetch cache serves it.
 
 =over 4
 
-=item url - Str - the URL, or an scp-style git address
+=item C<url> - Str - the URL, or an scp-style git address
 
 =back
 
@@ -698,11 +698,14 @@ Also dies on an ECDSA curve that is not in that list.
 
 =over 4
 
-=item path - Str - the path of the private key
+=item path - Str|ScalarRef - the path of the private key, or a reference to the
+text of the key.  Use the reference for a key from the secret store, so that the
+key does not go to a disk.  The error names the reference, not the key.
 
 =back
 
     my $public = Provisioner::Utils::ssh_pubkey_from_private('id_ed25519');
+    my $pinned = Provisioner::Utils::ssh_pubkey_from_private( \$private );
 
 =cut
 

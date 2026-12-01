@@ -209,6 +209,56 @@ sub lookup {
     return %values;
 }
 
+=head2 found($file, $password, @refs)
+
+=over 4
+
+=item file - Str - the path of the database
+
+=item password - Str - the password of the database
+
+=item @refs - Str - the references to look for
+
+=back
+
+Opens the database in C<$file> once, and returns what it holds for each
+reference in C<@refs> that names a value.  A reference that names a group, an
+entry or a field that is not there, or a field that is empty, is not in the
+result.  Use it to ask about many guests at once, when some of them were never
+built.  C<lookup> dies on the first reference that is missing, so it suits a
+configuration, where a missing secret is an error.
+
+Returns a hash of each reference that names a value to that value, as a list.
+Returns an empty list if C<@refs> is empty, and opens nothing then.
+
+Dies if the database cannot be opened or unlocked.
+
+    my %held = Trog::Secrets->found( $file, $password, 'secret:ssh/vm.test.test-host-key/password' );
+
+=cut
+
+sub found {
+    my ( $class, $file, $password, @refs ) = @_;
+
+    return () unless @refs;
+
+    my $kdbx = File::KeePass::KDBX->load_db( $file, $password )
+      or die "Could not open $file\n";
+    $kdbx->unlock() or die "Could not unlock $file\n";
+
+    my %values;
+    foreach my $ref (@refs) {
+        my ( $group, $title, $field ) = $class->parse($ref);
+        my $g     = group_named( $kdbx, $group ) or next;
+        my $entry = entry_named( $g, $title )    or next;
+        next if ( $entry->{$field} // q{} ) eq q{};
+        $values{$ref} = $entry->{$field};
+    }
+    $kdbx->lock();
+
+    return %values;
+}
+
 =head2 apply($config, %values)
 
 =over 4

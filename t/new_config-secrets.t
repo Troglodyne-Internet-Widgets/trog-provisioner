@@ -33,6 +33,7 @@ use File::Slurper();
 use YAML::XS();
 use Trog::Secrets();
 use Provisioner::Cookbook();
+use Provisioner::Utils();
 use Test::MockModule qw{strict};
 
 # Deliberately not t/new_config.t: that one runs under Test::MockFile in strict
@@ -105,6 +106,30 @@ subtest 'the same domain provisioned twice gets the same secret' => sub {
 
     is_deeply( $second, $first, 'the second run is answered with what the first one made' );
     is( $calls, 1, 'and nothing was generated twice' );
+};
+
+subtest 'the host key that the run read is pinned for the machine and its tenants' => sub {
+    my %conf    = ( _shared => { 'host.test.test' => ['blog.test.test'] }, 'host.test.test' => { ntp => undef }, 'blog.test.test' => { ntp => undef } );
+    my $private = Provisioner::Utils::new_ssh_private_key( 'Ed25519', 256, 'root@host.test.test' );
+    my $public  = Provisioner::Utils::ssh_pubkey_from_private( \$private );
+
+    my $mock = Test::MockModule->new('Provisioner::Cookbook');
+    $mock->redefine( configuration => sub { return \%conf } );
+    my $ref = Provisioner::Cookbook->load('sshd')->host_key_ref('blog.test.test');
+    is( $ref, Provisioner::Cookbook->load('sshd')->host_key_ref('host.test.test'), 'a tenant names the key of its host' );
+
+    my $file = "$ENV{TROG_PROVISIONER_CONFIG}/known_hosts";
+    unlink $file;
+
+    {
+        local %Trog::Secrets::HELD = ();
+        is( Trog::Provisioner::Config::Generator::write_known_hosts( 'blog.test.test', \%conf ), undef, 'a run that read no host key pins nothing' );
+        ok( !-e $file, 'and writes no file' );
+    }
+
+    local %Trog::Secrets::HELD = ( $ref => $private );
+    is( Trog::Provisioner::Config::Generator::write_known_hosts( 'blog.test.test', \%conf ), $file,                                     'a run that read it pins it' );
+    is( File::Slurper::read_binary($file),                                                   "host.test.test,blog.test.test $public\n", 'on one line for the machine and the domain on it' );
 };
 
 subtest 'a run that wants nothing placed leaves no manifest behind' => sub {
