@@ -56,6 +56,19 @@ subtest 'a database that is not there is refused, unless it is made on purpose' 
     like( exception { Provisioner::IPPool::DB::run( $other, 'drop_everything', {} ) }, qr/no[ ]operation[ ]'drop_everything'/, 'and an operation it does not have is refused' );
 };
 
+subtest 'a database that this makes can be written by the group of its directory, and one that is there keeps its mode' => sub {
+    my $old  = umask oct(22);
+    my $path = new_db();
+    Provisioner::IPPool::DB::run( $path, 'init', {} );
+    is( ( stat $path )[2] & oct(7777), oct(660), 'a new one is 0660, whatever the umask of who made it' );
+
+    chmod oct(600), $path;
+    Trog::SQLite::forget();
+    Provisioner::IPPool::DB::run( $path, 'taken', {} );
+    is( ( stat $path )[2] & oct(7777), oct(600), 'and the mode of one that is there is left as it is' );
+    umask $old;
+};
+
 subtest 'assign: the first free address, once, and the same one again' => sub {
     my $path = new_db();
     Provisioner::IPPool::DB::run( $path, 'init' );

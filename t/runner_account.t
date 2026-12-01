@@ -99,11 +99,14 @@ my @ANSWERS = (
     [ 'zfs list -H -o name'                        => sub ( $s, $arg, @ ) { index( $arg, q{/} ) == 0 ? dataset_holding( $s, $arg ) : exists $s->{datasets}{$arg} ? $arg : undef } ],
     [ 'zfs get -H -o value mountpoint'             => sub ( $s, $arg, @ ) { $s->{datasets}{$arg}{mountpoint} } ],
     [ 'zfs get -H -o value quota'                  => sub ( $s, $arg, @ ) { $s->{datasets}{$arg}{quota} } ],
-    [ 'getent passwd'                              => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? "$arg:x:1001:1001::/home/$arg:/bin/sh"             : undef } ],
-    [ 'id -nG'                                     => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? join( q{ }, $arg, @{ $s->{users}{$arg}{groups} } ) : undef } ],
-    [ 'id -u'                                      => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? 1001                                               : undef } ],
-    [ 'id -g'                                      => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? 1001                                               : undef } ],
-    [ 'sudo -n cat'                                => sub ( $s, $arg, @ ) { $s->{unreadable}{$arg} ? undef                                              : $s->{files}{$arg} } ],
+    [ 'getent passwd'                              => sub ( $s, $arg, @ ) { $s->{users}{$arg} ? "$arg:x:1001:1001::/home/$arg:/bin/sh"             : undef } ],
+    [ 'id -nG'                                     => sub ( $s, $arg, @ ) { $s->{users}{$arg} ? join( q{ }, $arg, @{ $s->{users}{$arg}{groups} } ) : undef } ],
+    [ 'id -un'                                     => sub ( $s, $arg, @ ) { $s->{operator} // 'someadmin' } ],
+    [ 'getent group'                               => sub ( $s, $arg, @ ) { $s->{groups}{$arg} ? "$arg:x:990:" : undef } ],
+    [ 'sudo -n stat -c %G:%a'                      => sub ( $s, $arg, @ ) { $s->{stat}{$arg} } ],
+    [ 'id -u'                                      => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? 1001  : undef } ],
+    [ 'id -g'                                      => sub ( $s, $arg, @ ) { $s->{users}{$arg}      ? 1001  : undef } ],
+    [ 'sudo -n cat'                                => sub ( $s, $arg, @ ) { $s->{unreadable}{$arg} ? undef : $s->{files}{$arg} } ],
     [
         'sudo -n find' => sub ( $s, $arg, $cmd ) {
             my $images = index( $cmd, q{! -name baseimage-*} ) < 0;
@@ -133,6 +136,9 @@ my @ROOT = (
     [ 'useradd'                 => sub ( $s, @a ) { $s->{users}{ $a[-1] } = { groups => [] };        0 } ],
     [ 'usermod'                 => sub ( $s, @a ) { push @{ $s->{users}{ $a[-1] }{groups} }, $a[-2]; 0 } ],
     [ 'chown'                   => sub ( $s, @a ) { $s->{owners}{ $a[-1] }{user} = $a[-2] =~ s/:\z//r; 0 } ],
+    [ 'groupadd'                => sub ( $s, @a ) { $s->{groups}{ $a[-1] } = 1; 0 } ],
+    [ 'chmod 0660'              => sub ( $s, @a ) { $s->{stat}{$_} =~ s/:\d+\z/:660/   for @a[ 2 .. $#a ]; 0 } ],
+    [ 'chgrp'                   => sub ( $s, @a ) { $s->{stat}{$_} =~ s/\A[^:]*/$a[1]/ for @a[ 2 .. $#a ]; 0 } ],
     [ 'chmod -R'                => sub ( $s, @a ) { $s->{readable}{ $a[-1] }     = $a[-2];             0 } ],
     [ 'chmod'                   => sub ( $s, @a ) { $s->{owners}{ $a[-1] }{mode} = $a[-2] =~ s/\A0//r; 0 } ],
     [ 'loginctl enable-linger'  => sub ( $s, @a ) { $s->{files}{$LINGER}         = q{};                0 } ],
@@ -149,15 +155,16 @@ my @ROOT = (
             return 0;
         }
     ],
-    [ 'setcap -r'   => sub ( $s, @a ) { delete $s->{caps}{ $a[-1] }; 0 } ],
-    [ 'setcap'      => sub ( $s, @a ) { $s->{caps}{ $a[-1] }            = 1;                                                                                      0 } ],
-    [ 'zfs create'  => sub ( $s, @a ) { $s->{datasets}{ $a[-1] }        = { mountpoint => '/bogus/vm-disks/runner', quota => substr( $a[-2], length 'quota=' ) }; 0 } ],
-    [ 'zfs set'     => sub ( $s, @a ) { $s->{datasets}{ $a[-1] }{quota} = substr( $a[-2], length 'quota=' );                                                      0 } ],
-    [ 'zfs destroy' => sub ( $s, @a ) { delete $s->{datasets}{ $a[-1] }; 0 } ],
-    [ 'visudo'      => sub ( $s, @a ) { $s->{visudo_refuses} ? 1 : 0 } ],
-    [ 'rmdir'       => sub ( $s, @a ) { $s->{rmdir}{ $a[-1] } = 1; 0 } ],
-    [ 'install -d'  => sub ( $s, @a ) { 0 } ],
-    [ 'install'     => sub ( $s, @a ) { $s->{files}{ $a[-1] } = $s->{files}{ $a[-2] }; 0 } ],
+    [ 'setcap -r'     => sub ( $s, @a ) { delete $s->{caps}{ $a[-1] }; 0 } ],
+    [ 'setcap'        => sub ( $s, @a ) { $s->{caps}{ $a[-1] }            = 1;                                                                                      0 } ],
+    [ 'zfs create'    => sub ( $s, @a ) { $s->{datasets}{ $a[-1] }        = { mountpoint => '/bogus/vm-disks/runner', quota => substr( $a[-2], length 'quota=' ) }; 0 } ],
+    [ 'zfs set'       => sub ( $s, @a ) { $s->{datasets}{ $a[-1] }{quota} = substr( $a[-2], length 'quota=' );                                                      0 } ],
+    [ 'zfs destroy'   => sub ( $s, @a ) { delete $s->{datasets}{ $a[-1] }; 0 } ],
+    [ 'visudo'        => sub ( $s, @a ) { $s->{visudo_refuses} ? 1 : 0 } ],
+    [ 'rmdir'         => sub ( $s, @a ) { $s->{rmdir}{ $a[-1] } = 1;             0 } ],
+    [ 'install -d -g' => sub ( $s, @a ) { $s->{stat}{ $a[-1] }  = "$a[3]:$a[5]"; 0 } ],
+    [ 'install -d'    => sub ( $s, @a ) { 0 } ],
+    [ 'install'       => sub ( $s, @a ) { $s->{files}{ $a[-1] } = $s->{files}{ $a[-2] }; 0 } ],
     [
         'rm -rf' => sub ( $s, @a ) {
             delete @{ $s->{files} }{ grep { index( $_, "$a[-1]/" ) == 0 } keys %{ $s->{files} } };
@@ -445,6 +452,34 @@ subtest 'a grant visudo refuses is not installed' => sub {
     like( exception { run_tool( $state, @create ) }, qr/visudo[ ]refused/, 'it dies' );
     ok( !exists $state->{files}{'/etc/sudoers.d/90-trog-runner-runner'}, 'with nothing in sudoers.d' );
     ok( !exists $state->{files}{'/tmp/staged'},                          'and the staged copy removed' );
+};
+
+subtest 'with an ip_db, the account and the operator both write the database of the hypervisor' => sub {
+    my $conf = "$dir/hypervisors-ip-db.conf";
+    File::Slurper::Temp::write_text( $conf, File::Slurper::read_text($hvconf) . "ip_db = /bogus/ippool/ips.db\n" );
+    my @args  = map { $_ eq $hvconf ? $conf : $_ } @create;
+    my $group = $Trog::HV::Libvirt::IP_DB_GROUP;
+
+    my $state = fresh_state();
+    $state->{users}{someadmin} = { groups => [] };
+    $state->{stat} = { '/bogus/ippool' => 'someadmin:750', '/bogus/ippool/ips.db' => 'someadmin:644', '/bogus/ippool/ips.db-wal' => 'someadmin:644' };
+
+    my ($rc) = run_tool( $state, @args );
+    is( $rc, 0, 'it exits 0' );
+    ok( $state->{groups}{$group}, "the group $group is made" );
+    is_deeply( $state->{users}{runner}{groups},    [ 'kvm', $group ], 'the account is in it' );
+    is_deeply( $state->{users}{someadmin}{groups}, [$group],          'and so is the account that provisions here, which writes the same database' );
+    is( $state->{stat}{'/bogus/ippool'}, "$group:2775", 'the directory gets the group, and a file made in it gets it too' );
+    is_deeply(
+        [ @{ $state->{stat} }{qw{/bogus/ippool/ips.db /bogus/ippool/ips.db-wal}} ],
+        [ "$group:660", "$group:660" ],
+        'the database and its -wal get the group, with a mode that it can write'
+    );
+    ok( !exists $state->{stat}{'/bogus/ippool/ips.db-shm'}, 'and a file that is not there is not made' );
+
+    $state->{root} = [];
+    run_tool( $state, @args );
+    is_deeply( $state->{root}, [], 'a second run finds nothing to do' );
 };
 
 subtest 'remove takes it all away, and not the disks of guests' => sub {

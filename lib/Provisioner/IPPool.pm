@@ -156,7 +156,9 @@ for each hypervisor, with nothing provisioning anywhere:
 pool, which only the hypervisor writes, and which each account that provisions
 there can write.  Name it as C<ip_db> in the block of the hypervisor in
 F<hypervisors.conf>.  This comes first, because every operation of
-F<bin/ippool> refuses a remote hypervisor with a pool and no C<ip_db>.
+F<bin/ippool> refuses a remote hypervisor with a pool and no C<ip_db>.  The
+account of a runner gets the right to write it when F<bin/provision> makes
+that account, see L<Trog::HV::Libvirt/runner_account_steps(\%plan)>.
 
 =item 2. Install what the kit needs on that hypervisor,
 L<Provisioner::IPPool::Remote/What the far side needs>, and see that it runs:

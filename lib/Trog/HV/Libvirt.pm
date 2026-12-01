@@ -97,6 +97,10 @@ our $POOL_BUSY_INTERVAL = 2;
 our $GUESTFS_APPLIANCE = '/var/lib/trog-provisioner/guestfs-appliance';
 my sub has_appliance ($hv) { return $hv->file_exists("$GUESTFS_APPLIANCE/README.fixed") }
 
+# The group of every account that writes the address database at the ip_db of
+# a hypervisor: see runner_account_steps.
+our $IP_DB_GROUP = 'trog-ippool';
+
 # The transports that also give us a shell on the hypervisor.
 my %SSH_TRANSPORT = map { $_ => 1 } qw{ssh libssh libssh2};
 
@@ -5606,6 +5610,18 @@ The actions that make the account of C<\%plan>, in order:
 group, which opens F</dev/kvm>.  Not in the C<libvirt> group: see
 L</RUNNER ACCOUNTS>.
 
+=item 1a. When the block of this hypervisor names an C<ip_db>, the group
+C<$IP_DB_GROUP>, with the user and the account that this connection logs in
+as in it.  Every account that provisions on the hypervisor writes that one
+database, see L<Provisioner::IPPool/ONE DATABASE FOR EACH HYPERVISOR>.  The
+directory of the database gets the group, with mode 2775, so that a new file
+there gets the group too, and every user can still read the fixed appliance
+of item 8 beside it.  The database, and its F<-wal> and F<-shm> where they
+are, get the group, with mode 0660.  A database that a seed makes later gets
+the same, see L<Provisioner::IPPool::DB/dbh($path, %opts)>.  The removal
+leaves the group and the directory, and C<userdel> takes the user out of the
+group.
+
 =item 2. A ZFS dataset at C<pool_path>, with C<quota> set to the C<quota> of the
 plan.  Its parent is the dataset mounted on the parent directory of
 C<pool_path>.  The user owns it, with mode 0700.
@@ -5721,6 +5737,54 @@ sub runner_account_steps {
         },
     };
 
+    # Where the block names an ip_db, the user and the account that this
+    # connection logs in as write that database, through $IP_DB_GROUP.
+    # SQLite makes the -wal and the -shm with the mode of the database, so
+    # each one that is there has to have it already.
+    my @ip_db;
+    if ( defined( my $db = $hv->ip_db ) ) {
+        my $dir      = File::Basename::dirname($db);
+        my $group    = $IP_DB_GROUP;
+        my $operator = said( $hv, qw{id -un} );
+        my $in_group = sub ($who) {
+            List::Util::any { $_ eq $group } split q{ }, said( $hv, qw{id -nG}, $who );
+        };
+        my $wrong = sub {
+            return grep { my $is = said( $hv, qw{sudo -n stat -c %G:%a}, $_ ); $is ne q{} && $is ne "$group:660" } $db, "$db-wal", "$db-shm";
+        };
+        @ip_db = (
+            {
+                what => "make the group $group, whose accounts write $db",
+                done => sub { said( $hv, qw{getent group}, $group ) ne q{} },
+                do   => sub { $hv->run_sudo_or_die( qw{groupadd --system}, $group ) },
+            },
+            (
+                map {
+                    my $who = $_;
+                    +{
+                        what => "put $who in the group $group",
+                        done => sub { $in_group->($who) },
+                        do   => sub { $hv->run_sudo_or_die( qw{usermod -aG}, $group, $who ) },
+                    };
+                } List::Util::uniq( $operator, $user )
+            ),
+            {
+                what => "give $dir to the group $group, with mode 2775",
+                done => sub { said( $hv, qw{sudo -n stat -c %G:%a}, $dir ) eq "$group:2775" },
+                do   => sub { $hv->run_sudo_or_die( qw{install -d -g}, $group, qw{-m 2775}, $dir ) },
+            },
+            {
+                what => "give $db to the group $group, with mode 0660",
+                done => sub { !$wrong->() },
+                do   => sub {
+                    my @files = $wrong->();
+                    $hv->run_sudo_or_die( 'chgrp', $group, @files );
+                    $hv->run_sudo_or_die( qw{chmod 0660}, @files );
+                },
+            },
+        );
+    }
+
     # virsh as $user, in its own systemd manager.  So the session daemon that
     # it starts belongs to the account, and stops when the account stops
     # lingering, and not with the login of the operator.
@@ -5740,6 +5804,7 @@ sub runner_account_steps {
             },
             do => sub { $hv->run_sudo_or_die( qw{usermod -aG kvm}, $user ) },
         },
+        @ip_db,
         {
             what => "make the ZFS dataset $dataset at $path",
             done => sub { said( $hv, qw{zfs list -H -o name}, $dataset ) eq $dataset },
