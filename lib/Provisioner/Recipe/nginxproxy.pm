@@ -11,6 +11,8 @@ no autovivification;
 
 use parent qw{Provisioner::Recipe};
 
+use Trog::Patterns();
+
 =head1 Provisioner::Recipe::nginxproxy
 
 =head2 CONFIGURATION
@@ -99,6 +101,13 @@ buffering off, so long polling requests and other streams also work.
 
 public_dir gives the same directory index as the nginxdirindex recipe.
 
+index_dir lists a directory at the root of the vhost, with the same directory
+index, and makes the vhost a file server with no application behind it.  It is
+an absolute path, or a path under the install directory.  A vhost with an
+index_dir takes no proxy_uri and no static_dir, because each of those claims
+the root as well.  It can still have a public_dir.  deluged uses it for a
+seedbox whose downloads are on a share outside the domain directory.
+
 ipv6 is a top-level setting, and it applies to every vhost.
 
 =head2 USE AS DEPENDENCY
@@ -145,6 +154,7 @@ sub args {
                         auth_statics   => { type => 'string' },
                         auth_uri       => { type => 'string' },
                         public_dir     => { type => 'string' },
+                        index_dir      => { type => 'string', pattern => "$Trog::Patterns::UNQUOTED_PATH", description => 'A directory to list at the root of the vhost, in place of a proxy: an absolute path, or a path under the install directory.' },
                         nocache_prefix => { type => 'string' },
 
                         # No default for this or ssl: a vhost is either the
@@ -195,19 +205,27 @@ in the C<upstreams> hash, name to socket path.
 
 =item *
 
-C<www_data_enters> is 1 if any vhost has a static_dir or a socket upstream, and
-0 if none has.  Either one is under the domain directory, so nginx, as
-C<www-data>, must pass through that directory to reach it.  The directory of a
-socket must let C<www-data> in itself, as F<run> of clod does with its group.
+In each vhost that is not a redirect, C<listings> lists its directory indexes,
+each a hash reference with the C<location> and the absolute C<path> that it
+lists: the root for an index_dir, then the public_dir.
+
+=item *
+
+C<www_data_enters> is 1 if any vhost has a static_dir, a relative index_dir or
+a socket upstream, and 0 if none has.  Each one is under the domain directory,
+so nginx, as C<www-data>, must pass through that directory to reach it.  The
+directory of a socket must let C<www-data> in itself, as F<run> of clod does
+with its group.
 
 =item *
 
 C<traverse_dirs> lists every directory between the domain root and each
-static_dir, without static_dir itself.
+static_dir or relative index_dir, without that directory itself.
 
 =back
 
-Dies if a vhost that is not a redirect has no proxy_uri.
+Dies if a vhost that is not a redirect has neither a proxy_uri nor an
+index_dir, or has an index_dir with a proxy_uri or a static_dir.
 
 nginx refuses a socket inline in proxy_pass in every form.  With the URI part
 that the socket form needs, inside a named location, it says:
@@ -250,7 +268,20 @@ sub enrich {
             my $vopts = $opts{vhosts}{$key};
             next if $vopts->{ssl_redirect};
 
+            # The directory indexes, each a location and the directory that it
+            # lists.  The root takes the trailing slash that alias needs there.
+            my ( $public, $index ) = @{$vopts}{qw{public_dir index_dir}};
+            $vopts->{listings} = [
+                ( $index  ? { location => '/',        path => ( $index =~ m{\A/} ? $index : "$opts{install_dir}/$opts{domain}/$index" ) =~ s{/*\z}{/}r } : () ),
+                ( $public ? { location => "/$public", path => "$opts{install_dir}/$opts{domain}/$public" }                                               : () ),
+            ];
+
             my $uri = $vopts->{proxy_uri};
+            if ($index) {
+                die "The vhost on $key lists index_dir at its root, so it takes no proxy_uri and no static_dir in [nginxproxy]\n"
+                  if $uri || $vopts->{static_dir};
+                next;
+            }
             die "Must set proxy_uri in [nginxproxy] section" if !$uri;
             next                                             if $uri =~ m/^http/;
 
@@ -271,9 +302,13 @@ sub enrich {
         foreach my $vopts ( values %{ $opts{vhosts} } ) {
             $vopts->{ipv6} = $opts{ipv6} && ( $vopts->{ipv6} // 1 ) ? 1 : 0;
             next if $vopts->{ssl_redirect};
-            next unless $vopts->{static_dir};
+
+            # An index_dir under the domain directory is reached the same way.
+            # An absolute one is elsewhere, and its owner opens it.
+            my ($docroot) = grep { defined && !m{\A/} } @{$vopts}{qw{static_dir index_dir}};
+            next unless defined $docroot;
             $serves_static = 1;
-            my @parts = split m{/}, $vopts->{static_dir};
+            my @parts = split m{/}, $docroot;
             pop @parts;
             my $path = '';
             foreach my $part (@parts) {
