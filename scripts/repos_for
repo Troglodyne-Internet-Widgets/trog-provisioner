@@ -38,8 +38,9 @@ runs.  It is JSON, keyed by the api_url, then the entity, then the name of the
 repository, which is also the name of its clone.  Each repository has
 C<clone_url>, C<ssh_url>, C<default_branch>, and C<fork>, which is 1 when the
 API says that the repository is a fork, and 0 when it does not.
-F<scripts/smoke_perl_modules.pl> reads C<fork>.  A cache written before C<fork>
-was recorded has no such key, until C<--reset>.
+F<scripts/smoke_perl_modules.pl> reads C<fork>, and C<mark_fork> copies it into
+each clone.  A cache written before C<fork> was recorded has no such key, until
+C<--reset>.
 
 A repository that the API says is archived does not go into the cache, so it
 is not cloned.  A cache written before this rule can still hold one, until
@@ -106,7 +107,9 @@ sub main {
         foreach my $repo ( sort keys %$repos ) {
             my $failed = clone( $repo, $repos->{$repo} );
             $failures += $failed;
-            install_hooks($repo) unless $failed;
+            next if $failed;
+            install_hooks($repo);
+            mark_fork( $repo, $repos->{$repo} );
         }
     }
 
@@ -253,6 +256,41 @@ sub install_hooks {
     }
     print "Installed the hooks of $repo: @installed\n" if @installed;
     return @installed;
+}
+
+=head2 mark_fork($repo, $robj)
+
+Sets C<admincode.fork> to C<true> in the local git configuration of the clone
+C<$repo> when C<$robj>, its cache entry, says that the repository is a fork.
+When the entry says that it is not, it removes the setting.  It runs for a
+clone that was there already too.  So a repository that stops being a fork
+loses the mark at the next C<--reset>.
+
+The C<claude> function that L<Provisioner::Recipe::admincode> writes reads the
+setting, and does not load the skills of a fork.  An admin can set it by hand on
+a clone that C<repos_for> did not make.  On a clone that C<repos_for> lists, the
+next run puts back what the API says.
+
+An entry with no C<fork> key, from a cache older than the key, changes nothing.
+Neither does a C<$repo> with no F<.git>.  Does not die.  A mark that cannot be
+set is a warning.
+
+=cut
+
+sub mark_fork {
+    my ( $repo, $robj ) = @_;
+
+    return unless exists $robj->{fork} && -e "$repo/.git";
+
+    unless ( $robj->{fork} ) {
+
+        # git exits 5 when the setting is not there, which is the usual case.
+        run( qw{git -C}, $repo, qw{config --local --unset admincode.fork} );
+        return;
+    }
+
+    warn "Cannot mark $repo as a fork\n" unless run( qw{git -C}, $repo, qw{config --local --bool admincode.fork true} );
+    return;
 }
 
 =head2 $ok = run(@cmd)

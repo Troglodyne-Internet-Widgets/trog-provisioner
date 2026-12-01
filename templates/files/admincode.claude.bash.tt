@@ -10,7 +10,10 @@ claude() {
     local args=() base dir
     for base in "${ADMINCODE_BASEDIRS[@]}"; do
         for dir in "$base"/*/ "$base"/.[!.]*/; do
-            [ -e "$dir.git" ] && [ -d "$dir.claude/skills" ] && args+=( --add-dir "${dir%/}" )
+            [ -e "$dir.git" ] && [ -d "$dir.claude/skills" ] || continue
+            # The skills of a fork belong to the project that it came from.
+            [ "$(git -C "$dir" config --bool admincode.fork 2>/dev/null)" = true ] && continue
+            args+=( --add-dir "${dir%/}" )
         done
     done
     command claude "${args[@]}" "$@"
