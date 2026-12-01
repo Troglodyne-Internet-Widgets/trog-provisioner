@@ -79,21 +79,22 @@ SKIP: {
     }
 }
 
-# The plugins that claude itself says are installed and enabled for an account,
-# as plugin@marketplace.  An enabled plugin that is not installed loads nothing,
-# and a claude -p run does not install it.
-sub installed_plugins {
-    my ($account, $home) = @_;
+# The plugins that the settings of an account enable and that claude itself does
+# not list as installed and enabled, as plugin@marketplace.  An enabled plugin
+# that is not installed loads nothing, and a claude -p run does not install it.
+# claude also lists plugins of its own, under @builtin, which no settings name.
+sub missing_plugins {
+    my ($account, $home, $settings) = @_;
     my $json = qx{runuser -u '$account' -- env HOME='$home' claude plugin list --json 2>/dev/null};
     my $list = eval { decode_json($json) } // [];
-    return sort map { $_->{id} } grep { $_->{enabled} } @$list;
+    my %installed = map { $_->{id} => 1 } grep { $_->{enabled} } @$list;
+    return grep { !$installed{$_} } sort keys %{ $settings->{enabledPlugins} // {} };
 }
 
 SKIP: {
     skip 'settings did not parse', 1 unless $conf;
-    my @got = installed_plugins('[% user %]', $home);
-    is_deeply(\@got, [sort keys %{ $conf->{enabledPlugins} // {} }], 'claude says that [% user %] has each enabled plugin installed')
-        or diag 'installed: ' . join(', ', @got);
+    my @missing = missing_plugins('[% user %]', $home, $conf);
+    is_deeply(\@missing, [], 'claude says that [% user %] has each enabled plugin installed');
 }
 
 # The auto mode configuration of the operator, where the domain has one.  A
@@ -190,9 +191,8 @@ SKIP: {
                        grep { ($_->{matcher} // '') eq 'Bash' } @{ $rconf->{hooks}{PreToolUse} // [] };
         ok((grep { m/\brtk\b/ } @commands), 'and its Bash tool goes through rtk');
 
-        my @got = installed_plugins('[% restricted_user %]', $restricted);
-        is_deeply(\@got, [sort keys %{ $rconf->{enabledPlugins} // {} }], 'and claude says that each of its plugins is installed')
-            or diag 'installed: ' . join(', ', @got);
+        my @missing = missing_plugins('[% restricted_user %]', $restricted, $rconf);
+        is_deeply(\@missing, [], 'and claude says that each of its plugins is installed');
     }
 
     SKIP: {
