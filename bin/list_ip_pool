@@ -178,7 +178,7 @@ GUIDANCE
 
 =head2 guest_bins()
 
-The C<guests> bin of each pool of a bridge, as L<Provisioner::IPPool/guest_pools>
+The C<guests> bin of each pool of a bridge, as C<guest_pools()> of L<Provisioner::IPPool>
 finds them, by its label: C<guests:>, the bridge, and the names of the
 hypervisors that share it.
 

@@ -398,7 +398,7 @@ sub remove_rsync_modules {
 
 Takes back from other guests what they granted C<$domain>: each revocation that
 a recipe returns from C<revocations>.  See
-L<Provisioner::Recipe/@grants = $recipe-E<gt>grants($domain, %opts)>.  It asks
+C<grants()> of L<Provisioner::Recipe>.  It asks
 every recipe, because each one reads the configuration of C<$domain> itself,
 and a recipe that holds nothing answers nothing.  Returns the number of
 revocations that succeeded.

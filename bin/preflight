@@ -215,7 +215,7 @@ sub rest_of_fleet {
 
 Returns what can be said about one block, each verdict as C<[name] what>: what
 kind of hypervisor it is, and then the checks it answers about itself, which
-L<Trog::HV/@names = $hv-E<gt>preflight_block_checks()> lists.
+C<preflight_block_checks()> of L<Trog::HV> lists.
 
 None of those asks a hypervisor for anything or reads its credential, so a
 preflight of one machine does not authenticate to every cloud in the fleet, and

@@ -81,7 +81,7 @@ option.  See L<Trog::Config>.
 What the guests of an installation share -- who administers them, how they
 reach the network, where their addresses come from -- is the C<_global> of
 C<_base> in F<recipes.yaml>, and a domain overrides one in its own C<_global>.
-L<Provisioner::Cookbook/global_schema> declares them.  An installation that
+C<global_schema()> of L<Provisioner::Cookbook> declares them.  An installation that
 still has the older F<ipmap.cfg> moves them across with
 F<bin/ipmap_to_globals>.
 
@@ -322,7 +322,7 @@ sub salvage_dir ($global_config) { return $salvage_from // $global_config->{inst
 =head2 salvage_around_mounts($remote, @mountpoints)
 
 Where the salvage of C<$remote> meets the remote mount points of the guest, see
-L<Provisioner::Recipe/remote_mountpoints>.  C<$holder> is the mount point that
+C<remote_mountpoints()> of L<Provisioner::Recipe>.  C<$holder> is the mount point that
 holds C<$remote>, and then the salvage skips it.  Otherwise C<$holder> is undef,
 and C<@exclude> holds a pattern for rsync for each mount point under
 C<$remote>, anchored where the fetch of C<$remote> starts, so that the fetch
@@ -392,7 +392,7 @@ sub main {
 Puts the defaults of the distribution under what C<$global_config> says, in
 place, and returns C<$global_config>.  This is done here, because _global
 reaches every recipe without validation.  See
-L<Provisioner::DistroRecipe/global_defaults>.
+C<global_defaults()> of L<Provisioner::DistroRecipe>.
 
 =cut
 
@@ -481,7 +481,7 @@ sub placement_lines {
 =head2 joined_peers($domain, $rconf)
 
 Each guest whose network a recipe of C<$domain> joins, see
-L<Provisioner::Recipe/joins_network_of>, and the reason, as a phrase for a
+C<joins_network_of()> of L<Provisioner::Recipe>, and the reason, as a phrase for a
 message.
 
     my %how = joined_peers($domain, $rconf);
@@ -532,18 +532,18 @@ sub network_peers {
 =head2 required_network($domain, $rconf, $hvconf)
 
 The network that the guest of C<$domain> must be on, as C<network> and
-C<network_why> for L<Trog::Hypervisors/choose>, or an empty list when it may go
+C<network_why> for C<choose()> of L<Trog::Hypervisors>, or an empty list when it may go
 anywhere.  It is the network of the hypervisor that has each guest that
-C<$domain> names, see L<Provisioner::Cookbook/direct_upstream_domains>, because
+C<$domain> names, see C<direct_upstream_domains()> of L<Provisioner::Cookbook>, because
 a guest reaches only the guests on its own network.  See L<Trog::HV/network>.
 
 A guest on a network that a recipe of C<$domain> joins does not limit the
-choice, see L<Provisioner::Recipe/joins_network_of>, and this says so.  A VPN client
+choice, see C<joins_network_of()> of L<Provisioner::Recipe>, and this says so.  A VPN client
 reaches the guests on the network of its server from anywhere.
 
 The other way round, the guests reach a VPN client at its address in the
 tunnel, and so on the network of its server, not on the network of its
-hypervisor.  See L<Provisioner::IPPool/reached_through>.  So a guest that
+hypervisor.  See C<reached_through()> of L<Provisioner::IPPool>.  So a guest that
 C<$domain> names and that is such a client limits the choice to the network of
 its server.
 
@@ -614,7 +614,7 @@ sub required_network {
 
 The recipes that C<$domain> is built from, as C<recipes_with> in
 L<Provisioner::Cookbook> walks them, whose C<needs_address> is true.  See
-L<Provisioner::Recipe/needs_address>.  Sorted.  It writes nothing, so it can
+C<needs_address()> of L<Provisioner::Recipe>.  Sorted.  It writes nothing, so it can
 answer before the configuration of the domain is written.
 
     my @recipes = recipes_needing_address($domain, $rconf, \%global_config);
@@ -703,7 +703,7 @@ C<modules>, the recipe targets in order, C<order_only>, what C<order_only>
 returns for them, C<ufw>, which is true
 when the guest runs ufw, C<mounts>, which is true when the guest runs the
 mounts recipe, and C<resolver>, which is true when a recipe names a drop-in of
-systemd-resolved.  See L<Provisioner::Recipe/resolver_files>.
+systemd-resolved.  See C<resolver_files()> of L<Provisioner::Recipe>.
 
 The C<resolver> target comes first after C<state>, so that every target after
 it runs with the resolver that the guest keeps.
@@ -1883,7 +1883,7 @@ sub write_rsyncd_conf {
 
 Puts the key of C<$fqdn> that the store holds back into C<$cfg_dir>, as
 F<key.rsa> and F<key.rsa.pub>, so that
-L<Provisioner::Recipe::ubuntu/guest_keypair> finds the pair and keeps it.  It
+C<guest_keypair()> of L<Provisioner::Recipe::ubuntu> finds the pair and keeps it.  It
 makes a new key when either half is missing.  C<seal_key> took the private half
 off the disk, and a teardown purges the public half with the domain directory.
 A new key then locks out every connection in the run that already holds the
