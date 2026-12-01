@@ -1,0 +1,143 @@
+#!/usr/bin/env perl
+
+package Trog::Bin::KnownHosts;
+
+#ABSTRACT: Pin the host keys of the guests, from the secret store.
+
+use 5.041;
+
+use strict;
+use warnings FATAL => 'all';
+use re '/aasx';
+
+use FindBin::libs;
+
+use Getopt::Long qw{GetOptionsFromArray};
+use Pod::Usage   qw{pod2usage};
+
+use Provisioner::Cookbook();
+use Trog::Config();
+use Trog::Credentials();
+use Trog::KnownHosts();
+
+=head1 NAME
+
+known_hosts - pin the host keys of the guests, from the secret store
+
+=head1 SYNOPSIS
+
+    bin/known_hosts
+    bin/known_hosts --merge ~/.ssh/known_hosts
+    bin/known_hosts --print
+
+=head1 DESCRIPTION
+
+Each guest keeps its host key in the secret store, and the key stays the same
+when the guest is rebuilt.  This program opens the store once, and writes the
+public half of the key of each guest of the configuration to F<known_hosts> in
+the configuration directory.  See L<Trog::KnownHosts>.
+
+F<bin/new_config> updates the line of a guest each time that it runs for the
+guest.  So run this program once to fill the file, for the guests that were
+configured before it existed.  Run it again after a change to the store by
+hand.
+
+To trust the file, add it to F<~/.ssh/config>:
+
+    Host *
+        UserKnownHostsFile ~/.ssh/known_hosts /etc/trog-provisioner/known_hosts
+
+A guest that was never built has no host key yet.  The program names each of
+them on standard error, and they get no line.
+
+=head1 OPTIONS
+
+=over 4
+
+=item B<--merge> FILE
+
+Also merge the lines into FILE, for example F<~/.ssh/known_hosts> of an account
+whose ssh configuration you cannot change.  Each name that the program writes
+loses its old lines there first, so a stale key goes.  See
+L<Trog::KnownHosts/What a merge replaces>.  Give it more than once for more
+files.
+
+=item B<--print>
+
+Print the lines, and write no file.
+
+=item B<--secrets> FILE
+
+The secret store.  The default is F<secrets.kdbx> in the configuration
+directory.
+
+=item B<--recipes> FILE
+
+The recipe configuration, as for F<bin/domains>.
+
+=back
+
+The password prompt of the store reads standard input, so you can pipe the
+password in when nobody is at a terminal.
+
+=head1 EXIT STATUS
+
+0 when it wrote or printed the lines, also when some guests have no key.  2 for
+a usage error.  It dies when the store cannot be opened.
+
+=head1 SUBROUTINES
+
+=head2 main(@args)
+
+Does the above.  Returns the exit status.
+
+    my $rc = main(@args);
+
+=cut
+
+sub main {
+    my @args = @_;
+
+    my ( @merge, $print, $store, $recipes, $help );
+    GetOptionsFromArray(
+        \@args,
+        'merge=s'   => \@merge,
+        'print'     => \$print,
+        'secrets=s' => \$store,
+        'recipes=s' => \$recipes,
+        'help'      => \$help,
+    ) or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
+
+    pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $help;
+    pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => 'known_hosts takes no arguments, only options' )           if @args;
+    pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => '--print writes no file, so it does not go with --merge' ) if $print && @merge;
+
+    $store //= Trog::Config->path('secrets.kdbx');
+    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- whether there is a store at all, before the password prompt
+    die "There is no secret store at $store, so there are no host keys to pin.\n" unless -f $store;
+    ## use critic
+
+    my $conf = Provisioner::Cookbook->configuration($recipes);
+    my ( $entries, $missing ) = Trog::KnownHosts->from_store( $store, Trog::Credentials->store_password(), $conf );
+
+    foreach my $machine (@$missing) {
+        warn "No host key in the store for $machine, so it gets no line.  It was probably never built.\n";
+    }
+
+    if ($print) {
+        foreach my $entry (@$entries) {
+            print Trog::KnownHosts->line($entry);
+        }
+        return 0;
+    }
+
+    foreach my $file ( Trog::KnownHosts->path(), @merge ) {
+        Trog::KnownHosts->update( $file, @$entries );
+        print "Pinned " . scalar(@$entries) . " host key(s) in $file\n";
+    }
+    return 0;
+}
+
+exit main(@ARGV) unless caller;
+
+1;

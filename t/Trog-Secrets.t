@@ -156,6 +156,17 @@ subtest 'lookup() says which part it could not find' => sub {
     isnt( exception { Trog::Secrets->lookup( $file, 'wrong password', p => 'secret:a/b/password' ) }, undef, 'and a password that does not open it' );
 };
 
+subtest 'found() answers what is there, and skips what is not' => sub {
+    my $file = tempdir( CLEANUP => 1 ) . '/secrets.kdbx';
+    Trog::Secrets->create( $file, 'pw', 'secret:a/b/password' => 'the password' );
+
+    my %got = Trog::Secrets->found( $file, 'pw', qw{secret:a/b/password secret:nope/b/password secret:a/nope/password secret:a/b/username} );
+    is_deeply( \%got, { 'secret:a/b/password' => 'the password' }, 'a missing group, entry or field is left out' ) or diag explain \%got;
+
+    is_deeply( [ Trog::Secrets->found( '/bogus/nothing.kdbx', 'pw' ) ], [], 'no reference opens nothing, so a store that is not there is no error' );
+    isnt( exception { Trog::Secrets->found( $file, 'wrong password', 'secret:a/b/password' ) }, undef, 'and a password that does not open it dies' );
+};
+
 subtest 'apply() puts them back where the notes were' => sub {
     my $config = {
         _base => { _global => { registrar => { key => 'secret:a/b/password', type => 'easydns' } } },
@@ -398,7 +409,7 @@ subtest 'a writer waits for the lock on the store' => sub {
     {
         # A second open file is a second holder to flock, even in this process.
         open( my $held, '>>', "$file.lock" ) or die "Could not open $file.lock: $!";    ## no critic (InputOutput::RequireBriefOpen) -- held open to the end of the block, which is the lock
-        flock( $held, LOCK_EX )              or die "Could not lock $file.lock: $!";
+        flock( $held, LOCK_EX )              or die "Could not lock $file.lock: $!";    ## no critic (PreferredModules) -- a second holder of the same lock, as Mutex::Flock takes it
         local $Trog::Secrets::LOCK_WAIT = 0.3;
 
         foreach my $name ( sort keys %writers ) {
