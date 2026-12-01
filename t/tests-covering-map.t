@@ -17,6 +17,8 @@ use Test::More;
 use File::Find();
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('.tests-covering-map.pl');
 
 # The map answers with paths relative to the root, as tests-covering runs it.
 chdir "$FindBin::Bin/.." or BAIL_OUT("Cannot enter the root: $!");

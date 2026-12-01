@@ -23,6 +23,9 @@ use Test::More;
 use File::Find ();
 
 use FindBin;
+use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('The POD as it is written, before Pod::Weaver,');
 
 my $root = "$FindBin::Bin/..";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 

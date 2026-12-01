@@ -22,6 +22,8 @@ use File::Slurper::Temp();
 
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('The skill under .claude/');
 
 require_ok("$FindBin::Bin/../.claude/skills/provisioning-recipes/scripts/clean_scratch")
   or BAIL_OUT('the clean_scratch script does not load');

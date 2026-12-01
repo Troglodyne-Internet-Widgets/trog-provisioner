@@ -25,6 +25,9 @@ L<App::Clod::Tasks/declared_rules> is where the bot says what it accepts.
 use Test::More;
 use Cpanel::JSON::XS();
 use FindBin;
+use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('clod.json');
 
 my $root = "$FindBin::Bin/..";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 
