@@ -3,10 +3,10 @@ use strict;
 use warnings;
 use Test::More;
 
-# Neither disks nor fuse is required.  Without a plan, a test with no
+# Neither disks, fuse nor nfs is required.  Without a plan, a test with no
 # assertions exits 255 and fails the build.
-[% IF !disks.size() && !fuse.size() -%]
-plan skip_all => 'no disks or fuse mounts configured for [% domain %]';
+[% IF !disks.size() && !fuse.size() && !nfs.size() -%]
+plan skip_all => 'no disks, fuse or nfs mounts configured for [% domain %]';
 [% END -%]
 
 [% FOREACH mount IN disks %]
@@ -26,6 +26,21 @@ ok(length $[% mount.mountpoint.replace('[^a-zA-Z0-9]', '_') %]_mounted, '[% moun
     like(`systemctl show -P Before '$unit'`, qr/\blocal-fs[.]target\b/, 'and is ordered before local-fs.target, so before the services');
 }
 [% END %]
+[% END %]
+[%# A service of another recipe waits for the export with RequiresMountsFor=,
+    which needs the unit that fstab makes, ordered before remote-fs.target. -%]
+[% FOREACH mount IN nfs %]
+{
+    my $unit = `systemd-escape -p --suffix=mount '[% mount.mountpoint %]'`;
+    chomp $unit;
+
+    # The colon before the export, and not one in an IPv6 address.
+    my ($fstype, $source) = split ' ', `findmnt -no FSTYPE,SOURCE --mountpoint '[% mount.mountpoint %]'`;
+    like($fstype // '', qr/\Anfs4?\z/, '[% mount.mountpoint %] is mounted over nfs');
+    is((split m{:(?=/)}, $source // '', 2)[1], '[% mount.export %]', 'from [% mount.export %]');
+    like(`systemctl show -P Before '$unit'`, qr/\bremote-fs[.]target\b/, "$unit is ordered before remote-fs.target, so before a service that requires the mount");
+    like(`systemctl show -P After '$unit'`, qr/\bnetwork-online[.]target\b/, 'and after the network is up');
+}
 [% END %]
 [% FOREACH mount IN fuse %]
 my $[% mount.servicename.replace('-', '_') %]_status = `systemctl --user is-active [% mount.servicename %] 2>/dev/null`;

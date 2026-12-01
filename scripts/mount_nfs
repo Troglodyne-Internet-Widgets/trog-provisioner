@@ -1,0 +1,61 @@
+#!/bin/bash
+# Mount an NFS export with a line in /etc/fstab:
+#
+#   mount_nfs <server> <export> <mountpoint> <options>
+#
+# Exits 0 only when the export is mounted at the mountpoint.  Otherwise it says
+# why and exits 1, so the build stops.
+set -eu
+
+USAGE='usage: mount_nfs <server> <export> <mountpoint> <options>'
+SERVER=${1:?$USAGE}
+EXPORT=${2:?$USAGE}
+LINK_NAME=${3:?$USAGE}
+OPTIONS=${4:?$USAGE}
+FSTAB=${FSTAB:-/etc/fstab}
+
+# An IPv6 address goes in brackets, because a colon also ends the server.
+case "$SERVER" in
+*:*) WHAT="[$SERVER]:$EXPORT" ;;
+*) WHAT="$SERVER:$EXPORT" ;;
+esac
+
+# The name of a mount unit must be its mountpoint as systemd-escape escapes it.
+UNIT=$(systemd-escape -p --suffix=mount "$LINK_NAME")
+
+# The mountpoint is an empty directory on the root disk, made immutable.  So
+# while the export is not mounted, a write under it fails, and does not land on
+# the root disk where the export hides it once it mounts.
+if ! mountpoint -q "$LINK_NAME"; then
+    mkdir -p "$LINK_NAME"
+    if [ -n "$(ls -A "$LINK_NAME")" ]; then
+        echo "mount_nfs: $LINK_NAME is not mounted, and holds files on the root disk that the export would hide." >&2
+        echo "mount_nfs: move them out of $LINK_NAME, then build again." >&2
+        exit 1
+    fi
+    chattr +i "$LINK_NAME"
+fi
+
+# _netdev, whatever the options say, so that systemd orders the mount after the
+# network and before remote-fs.target.  No nofail: with it, systemd does not
+# order the mount before remote-fs.target.  A failed mount still does not stop
+# the boot, because multi-user.target only wants remote-fs.target.
+LINE="$WHAT $LINK_NAME nfs $OPTIONS,_netdev 0 0"
+
+# One line for each mountpoint.  A line with other options for this mountpoint
+# is an earlier provision, and two lines for one mountpoint mount it twice.
+if ! grep -qxF "$LINE" "$FSTAB"; then
+    cp "$FSTAB" "$FSTAB.bak"
+    awk -v mp="$LINK_NAME" '$1 ~ /^#/ || $2 != mp' "$FSTAB.bak" > "$FSTAB"
+    printf '%s\n' "$LINE" >> "$FSTAB"
+fi
+
+# systemd-fstab-generator writes the unit from fstab, and remote-fs.target
+# requires it on every boot.  There is nothing to enable.
+systemctl daemon-reload
+
+if ! systemctl start "$UNIT" || ! mountpoint -q "$LINK_NAME"; then
+    echo "mount_nfs: could not mount $WHAT at $LINK_NAME:" >&2
+    systemctl status --no-pager --full --lines=20 "$UNIT" >&2 || true
+    exit 1
+fi

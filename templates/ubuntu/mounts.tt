@@ -5,6 +5,9 @@
 [% END %]
 [% script_dir %]/add_to_fstab [% mount.device %] [% mount.mountpoint %] [% mount.type %] [% mount.options %] [% mount.partition %]
 [% END -%]
+[% FOREACH mount IN nfs %]
+[% script_dir %]/mount_nfs '[% mount.server %]' '[% mount.export %]' '[% mount.mountpoint %]' '[% mount.options %]'
+[% END -%]
 [% IF fuse.size() %]
 # mountN matches loop.index because fusemounts.txt has the units in the order of fuse.
 csplit --suppress-matched --quiet --digits 1 --prefix mount -- fusemounts.txt "/--SEPARATOR--/" "{*}"

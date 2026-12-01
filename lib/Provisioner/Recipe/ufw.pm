@@ -37,6 +37,18 @@ it fetches its files from this machine.  The default denies outgoing traffic,
 and the OpenSSH profile allows only port 22, so a hypervisor that names another
 port, such as one forwarded to this machine, needs the rule.
 
+Allows the guest to connect out to each host in C<egress> on the ports named
+for it, with a rule that names the host, so the port opens to that host only.  A recipe that connects to one
+server asks for it in its C<required_recipes>, as
+L<Provisioner::Recipe::mounts> does for an NFS server:
+
+    ufw => sub { return ( egress => { 'nfs.test.test' => { 2049 => 1 } } ) }
+
+An application profile cannot do this, because a profile names ports and no
+address, and setup-ufw-rules allows each profile in as well as out.  A host
+can be a name.  F<scripts/setup-ufw-egress> looks it up on the guest when the
+target of this recipe runs, and allows the addresses that it has then.
+
 Refuses a connection to each address in C<metadata_addresses> from every
 account but root.  The metadata service of a cloud serves the user-data of the
 guest, which holds its private host keys, to any process that asks.  cloud-init
@@ -145,6 +157,9 @@ sub resolve_conflict {
 # A port, and /udp for one that is not tcp.
 my $PORT_KEY = qr/\A [[:digit:]]+ (?: \/udp )? \z/;
 
+# A host, with no = for setup-ufw-egress to split on, and no quote to end its argument.
+my $EGRESS_HOST = qr/\A [^\s='"]+ \z/;
+
 sub args {
     return (
         type       => 'object',
@@ -188,6 +203,22 @@ sub args {
                     propertyNames        => { anyOf => [ { type => 'string', format => 'ipv4' }, { type => 'string', format => 'ipv6' } ] },
                     anyOf                => [ { maxProperties => 1 }, { not => { anyOf => [ { required => [q{::}] }, { required => ['0.0.0.0'] } ] } } ],
                     additionalProperties => { type => 'object', maxProperties => 1 },
+                },
+            },
+
+            # The hosts that a recipe connects out to, each with the ports that
+            # it connects to there, from the required_recipes of that recipe.
+            # A map and not a list, so that two recipes that name one host and
+            # port merge into one rule.  setup-ufw-egress writes them.
+            egress => {
+                type                 => 'object',
+                default              => {},
+                description          => 'The hosts that the guest may connect out to, by name or address, each with the ports that it may connect to there, such as 2049 or 1194/udp.  Each rule names its host, so it opens the port to that host only.',
+                propertyNames        => { pattern => "$EGRESS_HOST" },
+                additionalProperties => {
+                    type                 => 'object',
+                    propertyNames        => { pattern => "$PORT_KEY" },
+                    additionalProperties => { type    => 'boolean' },
                 },
             },
 

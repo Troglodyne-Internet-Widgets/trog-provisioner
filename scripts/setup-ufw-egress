@@ -1,0 +1,72 @@
+#!/usr/bin/perl
+
+use 5.014;
+
+use strict;
+use warnings FATAL => 'all';
+
+use Socket qw{getaddrinfo getnameinfo SOCK_STREAM NI_NUMERICHOST NIx_NOSERV};
+
+=head1 setup-ufw-egress
+
+=head2 SYNOPSIS
+
+    setup-ufw-egress [--dry-run] HOST=PORT ...
+
+=head2 DESCRIPTION
+
+Allow the guest to connect out to each HOST on its PORT, and to no other host
+on that port.  A PORT is a number for tcp, or a number and C</udp>, as a ufw
+application profile writes it.  HOST is a name or an address.
+
+ufw takes only an address in a rule, so this script looks each name up on the
+guest, and allows each address that the name has.  The rule keeps those
+addresses, so a name that later moves to another address needs another
+provision.
+
+Dies, and allows nothing more, when a name has no address.  A rule that cannot
+be written is a connection that the guest cannot make, and the build is the
+place to find out.
+
+Run it after C<setup-ufw-rules>.  Its C<ufw reset> removes these rules.
+
+With C<--dry-run>, every ufw command that changes a rule gets C<--dry-run> too.
+
+=cut
+
+my $DRY_RUN = ( grep { $_ eq '--dry-run' } @ARGV ) ? 1 : 0;
+
+# Every change goes through here, so that --dry-run covers all of them.
+sub ufw {
+    my (@args) = @_;
+    return system( 'ufw', ( $DRY_RUN ? '--dry-run' : () ), @args );
+}
+
+# Each address of $host, once, in the order that the resolver gives them.
+sub addresses_of {
+    my ($host) = @_;
+
+    my ( $err, @found ) = getaddrinfo( $host, undef, { socktype => SOCK_STREAM } );
+    die "setup-ufw-egress: $host has no address: $err\n" if $err || !@found;
+
+    my %seen;
+    my @addresses;
+    foreach my $ai (@found) {
+        my ( $nerr, $address ) = getnameinfo( $ai->{addr}, NI_NUMERICHOST, NIx_NOSERV );
+        die "setup-ufw-egress: cannot write an address of $host: $nerr\n" if $nerr;
+        push( @addresses, $address ) unless $seen{$address}++;
+    }
+    return @addresses;
+}
+
+my @rules;
+foreach my $arg ( grep { $_ ne '--dry-run' } @ARGV ) {
+    my ( $host, $port, $proto ) = $arg =~ m{\A([^=]+)=([[:digit:]]+)(?:/(tcp|udp))?\z}a
+      or die "setup-ufw-egress: '$arg' is not HOST=PORT or HOST=PORT/udp\n";
+    push( @rules, map { [ qw{allow out proto}, $proto // 'tcp', 'to', $_, 'port', $port ] } addresses_of($host) );
+}
+
+# After every lookup, so that a name with no address leaves no half the rules.
+foreach my $rule (@rules) {
+    ufw(@$rule) == 0 or die "setup-ufw-egress: ufw @$rule failed\n";
+}

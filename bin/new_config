@@ -668,10 +668,11 @@ sub order_only {
 
 =head2 share_over($path, $mounts)
 
-Returns the mount point of the first disk in C<$mounts>, the configuration of
-the mounts recipe, that is C<$path> or a directory above it.  Returns nothing
-when no disk is.  A FUSE mount does not count, because its mount point is in
-the directory of the domain, and the account mounts it after the build.
+Returns the mount point of the first disk or NFS mount in C<$mounts>, the
+configuration of the mounts recipe, that is C<$path> or a directory above it.
+Returns nothing when none is.  A FUSE mount does not count, because its mount
+point is in the directory of the domain, and the account mounts it after the
+build.
 
     my $share = share_over($path, $mounts);
 
@@ -680,8 +681,8 @@ the directory of the domain, and the account mounts it after the build.
 sub share_over {
     my ( $path, $mounts ) = @_;
 
-    my $disks = ref $mounts eq 'HASH' ? $mounts->{disks} : undef;
-    foreach my $disk ( @{ Provisioner::Utils::coerce_arrayref($disks) } ) {
+    my @mounts = ref $mounts eq 'HASH' ? map { @{ Provisioner::Utils::coerce_arrayref( $mounts->{$_} ) } } qw{disks nfs} : ();
+    foreach my $disk (@mounts) {
         my $at = ref $disk eq 'HASH' ? $disk->{mountpoint} : undef;
         next unless $at;
         $at =~ s{/+\z}{};
