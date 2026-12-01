@@ -61,7 +61,6 @@ sub generated {
         main_ip     => '192.0.2.9',
         install_dir => '/opt/domains',
         script_dir  => '/root/bin',
-        resolvers   => [ '192.0.2.253', '8.8.8.8' ],
         %extra,
     );
 
@@ -144,10 +143,6 @@ subtest 'what the vhost will not accept' => sub {
 
     my %none = map { $_ => 0 } @{ allowed( ( generated() )[0] ) };
     like( exception { generated( upstreams => \%none ) }, qr/no[ ]upstreams[ ]turned[ ]on/, 'no hosts at all, which would fetch nothing' );
-
-    like( exception { generated( resolvers => [] ) }, qr/needs[ ]resolvers/, 'and no resolvers to look them up with' );
-
-    like( exception { generated( resolvers => [ '127.0.0.1', '::1' ] ) }, qr/needs[ ]resolvers/, 'or none it can reach' );
 };
 
 subtest 'each kind of URL gets its own freshness, and its own redirect handling' => sub {
@@ -232,14 +227,15 @@ subtest 'upstream is trusted as little as possible' => sub {
     like( $vhost, qr/^\s+proxy_set_header[ ]Cookie[ ]"";$/m,                        'nor cookies' );
     like( $vhost, qr/^\s+proxy_ignore_headers[ ][^;]*\bCache-Control\b/m,           'and its caching headers do not decide what is kept' );
     like( $vhost, qr/^\s+proxy_cache_use_stale[ ][^;]*\berror\b[^;]*\bhttp_503\b/m, 'what it had is served when upstream fails' );
-    like( $vhost, qr/^\s+resolver[ ]192\.0\.2\.253[ ]8\.8\.8\.8[ ]ipv6=off;$/m,     'looked up through the resolvers it was given' );
+    like( $vhost, qr/^\s+resolver[ ]127\.0\.0\.2[ ]ipv6=off;$/m,                    'looked up through unbound on the guest, and nothing else' );
 
-    # The fleet's list, as a real installation has it: a loopback for guests that
-    # run the pdns recursor, which this one does not, and an IPv6 address nginx
-    # is told not to use.  Measured on a guest: nginx rotated onto 127.0.0.1
-    # and every few lookups was a refused connection.
-    my ($fleet) = generated( resolvers => [qw{127.0.0.1 192.0.2.254 8.8.8.8 2600:1700::1}] );
-    like( $fleet, qr/^\s+resolver[ ]192\.0\.2\.254[ ]8\.8\.8\.8[ ]ipv6=off;$/m, 'and only the ones it can reach' );
+    # The fleet's list of resolvers, which nginx would rotate through, so that a
+    # lookup that fails there gives a 502 although the cache has a copy.
+    my ($fleet) = generated( resolvers => [qw{192.0.2.254 8.8.8.8}] );
+    unlike( $fleet, qr/192\.0\.2\.254/, 'whatever resolvers the installation has' );
+
+    my ($beside_pdns) = generated( modules => [qw{fetchcache pdns}] );
+    like( $beside_pdns, qr/^\s+resolver[ ]127\.0\.0\.1[ ]ipv6=off;$/m, 'or through the recursor of pdns, where the guest runs it' );
 
     # github.com sends five kilobytes of headers, which the default buffer turned
     # into a 502 before the redirect in them was read.
@@ -457,7 +453,8 @@ subtest 'the classes are the union of what the recipes declare' => sub {
 subtest 'nothing depends on it, and it salvages nothing' => sub {
     my ( undef, $recipe ) = generated();
 
-    is_deeply( [ sort keys %{ { $recipe->required_recipes() } } ], ['nginx'], 'it needs nginx, and nothing else' );
+    is_deeply( [ sort keys %{ { $recipe->required_recipes() } } ],                                                      [qw{nginx unbound}], 'it needs nginx, and unbound to look its upstreams up with' );
+    is_deeply( [ sort keys %{ { $recipe->required_recipes( domain => $DOMAIN, modules => [qw{fetchcache pdns}] ) } } ], ['nginx'],           'and not unbound where pdns answers' );
 
     is_deeply( [ $recipe->remote_files( '/opt/domains', $DOMAIN ) ], [], 'what it keeps is not salvaged off the guest, being re-fetchable' );
     is_deeply( [ $recipe->restores() ],                              [], 'nor put back onto a rebuilt one' );

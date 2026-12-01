@@ -62,9 +62,9 @@ server {
 
 [%# A variable in proxy_pass makes nginx look the upstream up when it fetches.
     It uses real DNS, not the /etc/hosts of a guest.  IPv4 only, as apt is told
-    on every guest.  The servers are the ones that enrich kept, see
+    on every guest.  The server is unbound on this guest, see enrich in
     Provisioner::Recipe::fetchcache. -%]
-    resolver [% resolvers.join(' ') %] ipv6=off;
+    resolver [% resolver %] ipv6=off;
     resolver_timeout 10s;
 
     proxy_cache fetchcache;

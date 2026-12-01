@@ -12,6 +12,11 @@ my $recursor = `systemctl is-active pdns-recursor 2>/dev/null`;
 chomp $recursor;
 is($recursor, 'active', 'pdns-recursor is running');
 
+# What the running recursor uses, not what the file says.  See "An old answer
+# rather than none" in Provisioner::Recipe::pdns.
+my $stale = `rec_control get-parameter serve-stale-extensions 2>&1`;
+like($stale, qr/serve-stale-extensions="8640"/, 'the recursor gives an expired answer when upstream fails, for up to three days') or diag $stale;
+
 # A release train, not a development build from auth-master.
 my $version = `pdns_server --version 2>&1`;
 unlike($version, qr/alpha|beta|rc\d|master/i, 'pdns is a release, not a development build')

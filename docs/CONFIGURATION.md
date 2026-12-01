@@ -71,8 +71,7 @@ that belong to no hypervisor, such as the clients of a VPN.
 running its own DNS server, and for that guest
 `Provisioner::Recipe::nostubresolver` puts `127.0.0.1` in front by itself. Named
 for a hypervisor, it reaches every guest there, and on the rest nothing is
-listening there.  That wastes a lookup each time, and
-`Provisioner::Recipe::fetchcache` strips it back out of the list it hands nginx.
+listening there.  That wastes a lookup each time.
 `bin/new_config` refuses one rather than letting it through.
 
 Three optional settings say how a guest reaches back here for its payload, and

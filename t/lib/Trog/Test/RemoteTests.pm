@@ -47,6 +47,7 @@ It skips unless C<AUTHOR_TESTING> is set.
 BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- every test that uses this reads it after BEGIN returns, which local would undo
 
 use FindBin;
+use List::Util();
 use File::Copy();
 use File::Slurper::Temp();
 use File::Temp();
@@ -200,6 +201,13 @@ sub run {
         # aliases of a real installation look like.
         $config{"$name.$TLD"}{_global} = { aliases => ["data.$TLD"] } unless $name eq 'data';
 
+        # A recipe that cannot share a machine with pdns names the pdns domain
+        # of the run as the authority of its zone, and holds no zone of its own.
+        if ( List::Util::any { $_ eq 'pdns' } Provisioner::Cookbook->load($name)->exclusive_on_machine_with ) {
+            $config{"$name.$TLD"}{registrar} = { authority => "pdns.$TLD" };
+            next;
+        }
+
         # A domain under the reserved TLD holds its own zone, as bin/new_guest
         # writes it.
         my %walk = ( base => $config{_base}, global_config => { %global, %{ $config{"$name.$TLD"}{_global} // {} } } );
@@ -222,6 +230,13 @@ sub run {
     my @tests = $r->tests();
 
     my %files = $r->template_files();
+
+    # The authority that such a recipe names gets its address when its own
+    # domain is configured, so that domain goes first, as in an installation.
+    if ( List::Util::any { $_ eq 'pdns' } $r->exclusive_on_machine_with ) {
+        my $authority = exception { Trog::Provisioner::Config::Generator::main( '--recipes', $recipe_file, '--skip_ssh', "pdns.$TLD" ) };
+        is( $authority, undef, "new_config configured pdns.$TLD, the authority of the zone of $recipe.$TLD" );
+    }
 
     # Run new_config for the domain of the recipe, and check what it wrote.
     my $result = exception {

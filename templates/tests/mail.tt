@@ -751,12 +751,7 @@ subtest 'the resolver that SpamAssassin uses is one that URIBL answers' => sub {
     my $text   = -r $conf ? do { local ( @ARGV, $/ ) = $conf; <> } : q{};
     my ($server) = $text =~ m/^dns_server\s+(\S+)/m;
 [% IF local_resolver -%]
-    is( $server, '127.0.0.2', 'SpamAssassin is told to ask the resolver of this guest' );
-    my $unbound = `systemctl is-active unbound 2>&1`;
-    chomp $unbound;
-    is( $unbound, 'active', 'which runs' );
-    my $listening = `ss -lnu 2>&1`;
-    like( $listening, qr/127[.]0[.]0[.]2:53\b/, 'on 127.0.0.2, port 53' ) or diag $listening;
+    is( $server, '[% resolver_address %]', 'SpamAssassin is told to ask the resolver of this guest' );
 [% ELSE -%]
     is( $server, undef, 'SpamAssassin is not told a resolver, because local_resolver is off for this guest' );
 [% END -%]

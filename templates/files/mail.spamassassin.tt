@@ -12,5 +12,5 @@ score RCVD_IN_VALIDITY_RPBL 0
 # The resolver of this guest, so that a blocklist sees the address of this guest
 # and not that of a large shared resolver.  See Asking blocklists from this
 # guest in the POD.
-dns_server 127.0.0.2
+dns_server [% resolver_address %]
 [% END -%]

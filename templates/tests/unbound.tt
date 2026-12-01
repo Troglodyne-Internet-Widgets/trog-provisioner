@@ -1,0 +1,35 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+my $address = '[% address %]';
+
+my $status = `systemctl is-active unbound 2>&1`;
+chomp $status;
+is( $status, 'active', 'unbound runs' );
+
+foreach my $proto (qw{u t}) {
+    my $listening = `ss -ln$proto 2>&1`;
+    like( $listening, qr/\Q$address\E:53\b/, "on $address, port 53, over " . ( $proto eq 'u' ? 'UDP' : 'TCP' ) ) or diag $listening;
+}
+
+# What unbound read, not what the file says: a second file in conf.d can set
+# the same option again.
+foreach my $option (
+    [ 'serve-expired',                'yes' ],
+    [ 'serve-expired-ttl',            '259200' ],
+    [ 'serve-expired-client-timeout', '1800' ],
+  ) {
+    my ( $name, $want ) = @$option;
+    my $got = `unbound-checkconf -o $name 2>&1`;
+    chomp $got;
+    is( $got, $want, "unbound gives an expired answer when upstream fails: $name is $want" );
+}
+
+# A name that unbound must recurse for, over port 53 through the firewall.
+my $answer = `dig +time=5 +tries=2 \@$address www.cpan.org A 2>&1`;
+like( $answer, qr/status:[ ]NOERROR/, "$address answers for a name on the internet" ) or diag $answer;
+like( $answer, qr/^www[.]cpan[.]org[.].*\bIN\s+(?:A|CNAME)\s/m, 'with its address' ) or diag $answer;
+
+done_testing;
