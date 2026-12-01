@@ -1252,7 +1252,9 @@ sub rewrite_lines ( $self, $path, %opts ) {
 
 =head1 SEE ALSO
 
-L<Trog::HV>, L<Trog::Guest>, L<Trog::Local>
+L<Trog::HV>
+L<Trog::Guest>
+L<Trog::Local>
 
 =cut
 

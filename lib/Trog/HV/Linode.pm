@@ -38,6 +38,9 @@ L<Linode::API>.  It is a L<Trog::HV::Cloud>: Linode creates the guest, assigns
 its addresses, and takes the cloud-init payload as metadata, so there is no
 host to reach, no pool and no seed drive.
 
+L<Trog::HV::Cloud> provisions a guest from what the calls of this backend
+return, and L<Linode::API> is the client.
+
 What makes it unlike the other backends is that a guest costs money.  A block
 names one Linode type, and every guest built on it is that type, at that type's
 price in that region.  So:
@@ -1226,10 +1229,8 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV::Cloud>, which provisions a guest from what this backend's calls
-return.
-
-L<Linode::API>, the client.
+L<Trog::HV::Cloud>
+L<Linode::API>
 
 =cut
 

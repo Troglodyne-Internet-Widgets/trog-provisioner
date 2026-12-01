@@ -525,7 +525,9 @@ sub key_path {
 
 =head1 SEE ALSO
 
-L<Trog::Machine>, L<Trog::HV>, L<Trog::Secrets>
+L<Trog::Machine>
+L<Trog::HV>
+L<Trog::Secrets>
 
 =cut
 

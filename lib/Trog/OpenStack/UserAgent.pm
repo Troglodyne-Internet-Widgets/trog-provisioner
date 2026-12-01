@@ -26,6 +26,8 @@ my ($endpoint);
 
 The constructor of L<OpenStack::Client> makes its user agent with
 
+L<Trog::OpenStack::Auth> uses this class.
+
     ssl_opts => { verify_hostname => 0 }
 
 in its code, and no argument changes it.  But you can choose the class that it
@@ -63,7 +65,7 @@ sub new {
 
 =head1 SEE ALSO
 
-L<Trog::OpenStack::Auth>, which uses this class.
+L<Trog::OpenStack::Auth>
 
 =cut
 

@@ -27,6 +27,9 @@ This tool asks for two passwords that it cannot store.  One is the passphrase
 of the secrets database.  The other is the sudo password on the hypervisor, when
 the login there does not have passwordless sudo.
 
+L<Trog::Secrets> opens the store with the passphrase, and L<Trog::Machine>
+asks for the sudo password.
+
 A prompt works when a person is at the terminal.  It does not work when
 something else drives the run, for example the reprovision button of tCMS, a
 cron job or a CI job.  Those have no terminal.  So the run dies several minutes
@@ -353,9 +356,8 @@ sub forget {
 
 =head1 SEE ALSO
 
-L<Trog::Secrets>, which opens the store with the passphrase.
-
-L<Trog::Machine>, which asks for the sudo password.
+L<Trog::Secrets>
+L<Trog::Machine>
 
 =cut
 

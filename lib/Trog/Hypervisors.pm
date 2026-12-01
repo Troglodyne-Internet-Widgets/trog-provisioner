@@ -40,6 +40,10 @@ F<provision.conf> describes a I<guest>: how much memory it wants, which packages
 go on it, who administers it.  None of that decides which machine runs it.  A
 guest definition that names a hypervisor cannot move.
 
+L<Trog::Hypervisors::Config> reads F<hypervisors.conf>, the file below.  C<load>, C<default_path>,
+C<configured>, C<names> and C<secret_references> are its subs, not this
+module's.
+
 So the fleet has its own file.  F<hypervisors.conf>, in
 F</etc/trog-provisioner>, is an INI file with one block per hypervisor.  Give
 each block any name you like:
@@ -793,8 +797,8 @@ sub offer {
 
 =head1 SEE ALSO
 
-L<Trog::HV>, and L<Trog::Hypervisors::Config>, which reads the file: C<load>,
-C<default_path>, C<configured>, C<names> and C<secret_references> are its.
+L<Trog::HV>
+L<Trog::Hypervisors::Config>
 
 =cut
 

@@ -40,6 +40,9 @@ A SolusVM management node we ask for guests.  L<Trog::HV::Cloud> holds
 everything this answers the same way as any other backend that builds by API;
 what is here is what SolusVM does differently.
 
+L<SolusVM::Client> speaks to the node.  L<Trog::HV::Linode> and
+L<Trog::HV::OpenStack> are the other two backends that build by API.
+
 =over 4
 
 =item * A guest is sized by a B<plan>, which is SolusVM's word for a flavor:
@@ -1141,12 +1144,10 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV::Cloud>, which holds what this shares with every backend that builds
-by API.
-
-L<SolusVM::Client>, which speaks to the node.
-
-L<Trog::HV::Linode> and L<Trog::HV::OpenStack>, the other two.
+L<Trog::HV::Cloud>
+L<SolusVM::Client>
+L<Trog::HV::Linode>
+L<Trog::HV::OpenStack>
 
 =cut
 

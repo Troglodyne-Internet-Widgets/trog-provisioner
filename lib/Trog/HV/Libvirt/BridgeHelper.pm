@@ -40,6 +40,10 @@ of it is about addresses: which bridge a guest is on, and what address it gets
 there, is the business of L<Trog::HV/static_pools> and L<Provisioner::IPPool>.
 This module only decides whether an account may put a guest on a bridge at all.
 
+L<Trog::HV::Libvirt/RUNNER ACCOUNTS> and C<check_bridge_acl()> of
+L<Trog::HV::Libvirt> use this module.  F<qemu-bridge-helper.c>, in the source of QEMU, is the
+helper itself.
+
 =head2 Why there is a qemu-bridge-helper at all
 
 A runner account builds its guests in its own session of libvirt, and not on
@@ -544,8 +548,8 @@ sub has_capability ( $hv, $helper ) {
 
 =head1 SEE ALSO
 
-L<Trog::HV::Libvirt/RUNNER ACCOUNTS>, L<Trog::HV::Libvirt/check_bridge_acl>,
-F<qemu-bridge-helper.c> in the source of QEMU.
+L<Trog::HV::Libvirt/RUNNER ACCOUNTS>
+L<Trog::HV::Libvirt>
 
 =cut
 

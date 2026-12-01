@@ -44,6 +44,12 @@ my ( $cloud_config, $config );
 This backend builds guests on a cloud, through the Nova API.  The libvirt
 backend builds them on a machine, through libvirt.
 
+L<Trog::HV> chooses this backend and does the placement arithmetic.
+L<Trog::HV::Cloud> provisions a guest from what the calls of this backend
+return, and answers what every backend that builds by API answers the same
+way.  L<Trog::OpenStack::Auth> authenticates it, and L<Trog::HV::Libvirt> is
+the other backend.
+
 The terms change with the platform, and each difference changes what the
 backend can do:
 
@@ -1387,14 +1393,10 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV>, which chooses this backend and does the placement arithmetic.
-
-L<Trog::HV::Cloud>, which provisions a guest from what this backend's calls
-return, and answers what every backend that builds by API answers the same way.
-
-L<Trog::OpenStack::Auth>, which authenticates it.
-
-L<Trog::HV::Libvirt>, the other backend.
+L<Trog::HV>
+L<Trog::HV::Cloud>
+L<Trog::OpenStack::Auth>
+L<Trog::HV::Libvirt>
 
 =cut
 

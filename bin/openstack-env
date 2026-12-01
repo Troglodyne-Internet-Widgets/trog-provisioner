@@ -42,6 +42,9 @@ C<python-openstackclient>, Terraform and everything else built on openstacksdk
 read F<clouds.yaml> as it is written, so they send the reference itself to
 Keystone and get a 401 that explains nothing.
 
+L<Trog::OpenStack::Config> reads F<clouds.yaml>, and L<Trog::OpenStack::Auth>
+resolves the credential to ask Keystone with.
+
 There is no way to teach them, because F<clouds.yaml> has no indirection for
 secrets at all -- what it offers is F<secure.yaml>, which is the same plaintext
 in a second file.  So resolve the credential here and hand it over in the
@@ -154,9 +157,8 @@ sub exports {
 
 =head1 SEE ALSO
 
-L<Trog::OpenStack::Config>, which reads F<clouds.yaml>.
-
-L<Trog::OpenStack::Auth>, which resolves the credential to ask Keystone with.
+L<Trog::OpenStack::Config>
+L<Trog::OpenStack::Auth>
 
 =cut
 

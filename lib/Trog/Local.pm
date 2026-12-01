@@ -478,7 +478,9 @@ sub guest_keys_error {
 
 =head1 SEE ALSO
 
-L<Trog::Machine>, L<Trog::HV>, L<Trog::Guest>
+L<Trog::Machine>
+L<Trog::HV>
+L<Trog::Guest>
 
 =cut
 

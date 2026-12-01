@@ -62,6 +62,10 @@ An application credential has no username and no password.  It is an id and a
 secret that Keystone issues, for one project.  So the parent has nothing to
 send.
 
+L<Trog::OpenStack::Config> reads the credential.  L<Trog::OpenStack::UserAgent>
+makes sure that the connection checks the certificate.  C<service> and
+C<services> are inherited from L<OpenStack::Client::Auth::v3>.
+
 This module sends the application credential request instead.  After the token
 arrives, the parent does the work.  C<service> finds a service type in the
 catalog and returns an L<OpenStack::Client> for it.  C<services> lists the
@@ -441,12 +445,9 @@ C<service> and C<services> do not need L<OpenStack::MetaAPI>.
 
 =head1 SEE ALSO
 
-L<Trog::OpenStack::Config>, which reads the credential.
-
-L<Trog::OpenStack::UserAgent>, which makes sure that the connection checks the
-certificate.
-
-L<OpenStack::Client::Auth::v3>, whose C<service> and C<services> this inherits.
+L<Trog::OpenStack::Config>
+L<Trog::OpenStack::UserAgent>
+L<OpenStack::Client::Auth::v3>
 
 =cut
 

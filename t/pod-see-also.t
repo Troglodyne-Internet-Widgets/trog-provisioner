@@ -7,7 +7,7 @@ use re '/aasx';
 
 =head1 NAME
 
-t/pod-see-also.t - nothing but paragraphs under a SEE ALSO
+t/pod-see-also.t - nothing but links, one to a line, under a SEE ALSO
 
 =head1 DESCRIPTION
 
@@ -16,6 +16,12 @@ C<=head1 SEE ALSO> that is not an ordinary paragraph.  And Pod::Elemental nests
 every C<=head2> under the C<=head1> above it, whatever code lies between -- so a
 sub documented anywhere below a SEE ALSO is inside it, and stops C<dzil
 listdeps>, which is how a trogrunner guest learns what its checkout needs.
+
+It also makes each line of those paragraphs an item of a list, and wraps a
+line that is not a whole C<< LE<lt>...E<gt> >> in a link of its own.  So a line
+of prose there comes out as a link to a module named after its words, and a
+line that holds a link and then prose comes out as a link nested in a link,
+which no POD reader accepts.  What a link is for goes in the DESCRIPTION.
 
 =cut
 
@@ -35,28 +41,36 @@ ok( scalar( grep { m{/lib/\N+\.pm\z} } @files ), "found the modules under $root/
 
 foreach my $file ( sort @files ) {
     open( my $fh, '<', $file ) or die "$file: $!";
-    my ( $has, @nested ) = see_also($fh);
+    my ( $has, $nested, $prose ) = see_also($fh);
     close($fh) or die "Could not close $file: $!";
     next unless $has;
 
     ( my $name = $file ) =~ s{\A\Q$root\E/}{};
-    is_deeply( \@nested, [], "$name has only paragraphs under its SEE ALSO, which is all dzil's SeeAlso section will read" )
-      or diag( 'Move SEE ALSO below these, or give them a =head1 of their own:', "\n", @nested );
+    is_deeply( $nested, [], "$name has only paragraphs under its SEE ALSO, which is all dzil's SeeAlso section will read" )
+      or diag( 'Move SEE ALSO below these, or give them a =head1 of their own:', "\n", @$nested );
+    is_deeply( $prose, [], "$name has one link and nothing else on each line under its SEE ALSO, which is how dzil's SeeAlso section makes an item of it" )
+      or diag( 'Put what these say in the DESCRIPTION, and leave the bare link:', "\n", @$prose );
 }
 
 done_testing();
 
-# Whether the POD has a SEE ALSO, and every command paragraph nested inside one.
+# Whether the POD has a SEE ALSO, every command paragraph nested inside one,
+# and every line of POD in one that is not a single link.
 sub see_also {
     my ($fh) = @_;
-    my ( $has, $under, @nested );
+    my ( $has, $under, $pod, @nested, @prose );
     while ( my $line = <$fh> ) {
+        if ( $line =~ /^=(\w+)/ ) {
+            $pod = $1 ne 'cut';
+        }
         if ( $line =~ /^=head1\s+(\N*)/ ) {
             $under = $1 =~ /^SEE\s+ALSO/;
             $has ||= $under;
             next;
         }
-        push @nested, "line $.: $line" if $under && $line =~ /^=(?!cut\b|pod\b)\w/;
+        next unless $under;
+        push @nested, "line $.: $line" if $line =~ /^=(?!cut\b|pod\b)\w/;
+        push @prose, "line $.: $line" if $pod && $line !~ /^=/ && $line =~ /\S/ && $line !~ /\A L<[^<>]+> \s* \z/;
     }
-    return ( $has, @nested );
+    return ( $has, \@nested, \@prose );
 }

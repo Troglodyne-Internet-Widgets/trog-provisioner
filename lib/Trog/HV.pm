@@ -57,6 +57,13 @@ Trog::HV - the hypervisor we are provisioning against, whichever kind it is
 Everything in this toolkit that works with the hypervisor goes through this
 class.  Everything that depends on the kind of hypervisor goes through a backend.
 
+The backends are L<Trog::HV::Libvirt>, which builds guests with libvirt;
+L<Trog::HV::OpenStack>, which asks a cloud; L<Trog::HV::Linode>, which buys a
+Linode for each guest; and L<Trog::HV::SolusVM>, which asks a SolusVM
+management node.  L<Trog::HV::Cloud> holds what every backend that builds by
+API has in common.  A hypervisor is one kind of L<Trog::Machine>, and
+L<Trog::Hypervisors> chooses between several of them.
+
 This class is what the rest of the toolkit talks to.  It owns the singleton, the
 directory for each domain, and the arithmetic that decides which hypervisor a
 guest fits on.  None of these depends on what runs the guests.  A backend owns
@@ -2589,19 +2596,13 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV::Libvirt>, the backend that builds guests with libvirt.
-
-L<Trog::HV::OpenStack>, the one that asks a cloud.
-
-L<Trog::HV::Linode>, the one that buys a Linode for each guest.
-
-L<Trog::HV::SolusVM>, the one that asks a SolusVM management node.
-
-L<Trog::HV::Cloud>, what every backend that builds by API has in common.
-
-L<Trog::Machine>, which this is one of.
-
-L<Trog::Hypervisors>, which chooses between several of these.
+L<Trog::HV::Libvirt>
+L<Trog::HV::OpenStack>
+L<Trog::HV::Linode>
+L<Trog::HV::SolusVM>
+L<Trog::HV::Cloud>
+L<Trog::Machine>
+L<Trog::Hypervisors>
 
 =cut
 
