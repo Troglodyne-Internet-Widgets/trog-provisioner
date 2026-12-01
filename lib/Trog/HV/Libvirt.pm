@@ -5776,10 +5776,14 @@ sub runner_account_steps {
             {
                 what => "give $db to the group $group, with mode 0660",
                 done => sub { !$wrong->() },
-                do   => sub {
-                    my @files = $wrong->();
-                    $hv->run_sudo_or_die( 'chgrp', $group, @files );
-                    $hv->run_sudo_or_die( qw{chmod 0660}, @files );
+
+                # One at a time, because a -wal or a -shm goes when the last
+                # connection closes, and so can be gone by now.
+                do => sub {
+                    foreach my $file ( $wrong->() ) {
+                        next if $hv->run_sudo( 'chgrp', $group, $file ) == 0 && $hv->run_sudo( qw{chmod 0660}, $file ) == 0;
+                        die "Could not give $file to the group $group, with mode 0660, on " . $hv->describe . "\n" unless absent( $hv, $file );
+                    }
                 },
             },
         );

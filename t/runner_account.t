@@ -133,12 +133,23 @@ my @ANSWERS = (
 # What each root command does to the state, by its first words.  Each gets the
 # state and the arguments, and returns the exit status.
 my @ROOT = (
-    [ 'useradd'                 => sub ( $s, @a ) { $s->{users}{ $a[-1] } = { groups => [] };        0 } ],
-    [ 'usermod'                 => sub ( $s, @a ) { push @{ $s->{users}{ $a[-1] }{groups} }, $a[-2]; 0 } ],
-    [ 'chown'                   => sub ( $s, @a ) { $s->{owners}{ $a[-1] }{user} = $a[-2] =~ s/:\z//r; 0 } ],
-    [ 'groupadd'                => sub ( $s, @a ) { $s->{groups}{ $a[-1] } = 1; 0 } ],
-    [ 'chmod 0660'              => sub ( $s, @a ) { $s->{stat}{$_} =~ s/:\d+\z/:660/   for @a[ 2 .. $#a ]; 0 } ],
-    [ 'chgrp'                   => sub ( $s, @a ) { $s->{stat}{$_} =~ s/\A[^:]*/$a[1]/ for @a[ 2 .. $#a ]; 0 } ],
+    [ 'useradd'    => sub ( $s, @a ) { $s->{users}{ $a[-1] } = { groups => [] };        0 } ],
+    [ 'usermod'    => sub ( $s, @a ) { push @{ $s->{users}{ $a[-1] }{groups} }, $a[-2]; 0 } ],
+    [ 'chown'      => sub ( $s, @a ) { $s->{owners}{ $a[-1] }{user} = $a[-2] =~ s/:\z//r; 0 } ],
+    [ 'groupadd'   => sub ( $s, @a ) { $s->{groups}{ $a[-1] } = 1; 0 } ],
+    [ 'chmod 0660' => sub ( $s, @a ) { $s->{stat}{$_} =~ s/:\d+\z/:660/ for @a[ 2 .. $#a ]; 0 } ],
+
+    # A file in gone is there for stat and not for chgrp, as a -wal is when
+    # the last connection to the database closes in between.  chgrp changes
+    # the others, and fails.
+    [
+        'chgrp' => sub ( $s, @a ) {
+            my @gone = grep { $s->{gone}{$_} } @a[ 2 .. $#a ];
+            delete @{ $s->{stat} }{@gone};
+            $s->{stat}{$_} =~ s/\A[^:]*/$a[1]/ for grep { !$s->{gone}{$_} } @a[ 2 .. $#a ];
+            @gone ? 1 : 0;
+        }
+    ],
     [ 'chmod -R'                => sub ( $s, @a ) { $s->{readable}{ $a[-1] }     = $a[-2];             0 } ],
     [ 'chmod'                   => sub ( $s, @a ) { $s->{owners}{ $a[-1] }{mode} = $a[-2] =~ s/\A0//r; 0 } ],
     [ 'loginctl enable-linger'  => sub ( $s, @a ) { $s->{files}{$LINGER}         = q{};                0 } ],
@@ -480,6 +491,21 @@ subtest 'with an ip_db, the account and the operator both write the database of 
     $state->{root} = [];
     run_tool( $state, @args );
     is_deeply( $state->{root}, [], 'a second run finds nothing to do' );
+};
+
+subtest 'a -wal that goes while the step runs does not stop it' => sub {
+    my $conf = "$dir/hypervisors-ip-db-gone.conf";
+    File::Slurper::Temp::write_text( $conf, File::Slurper::read_text($hvconf) . "ip_db = /bogus/ippool/ips.db\n" );
+    my @args = map { $_ eq $hvconf ? $conf : $_ } @create;
+
+    my $state = fresh_state();
+    $state->{users}{someadmin} = { groups                     => [] };
+    $state->{stat}             = { '/bogus/ippool'            => 'someadmin:750', '/bogus/ippool/ips.db' => 'someadmin:644', '/bogus/ippool/ips.db-wal' => 'someadmin:644' };
+    $state->{gone}             = { '/bogus/ippool/ips.db-wal' => 1 };
+
+    my ($rc) = run_tool( $state, @args );
+    is( $rc,                                    0,                                     'it exits 0' );
+    is( $state->{stat}{'/bogus/ippool/ips.db'}, "$Trog::HV::Libvirt::IP_DB_GROUP:660", 'and the database still gets the group and the mode' );
 };
 
 subtest 'remove takes it all away, and not the disks of guests' => sub {
