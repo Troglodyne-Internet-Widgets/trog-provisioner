@@ -26,11 +26,16 @@ use re '/aasx';
                   options: "ro"
                   mountpoint: "/mountpoint_in_installdir"
                   device: "my_bucket_name"
+            nfs:
+                - server: "nfs.test.test"
+                  export: "/srv/export"
+                  mountpoint: "/mountpoint_on_guest"
+                  options: "vers=4.1,hard,noatime"
 
 =head2 DESCRIPTION
 
-Attach a disk to the provisioned VM, or make a FUSE mount as the user of the
-application.
+Attach a disk to the provisioned VM, make a FUSE mount as the user of the
+application, or mount an NFS export from a server.
 
 Use it when you have storage hardware of different capabilities, or a mount that
 needs secrets, such as an AWS bucket.  L<Provisioner::Recipe::backupdestination>
@@ -61,13 +66,59 @@ before the target of every other recipe, so that each recipe writes to what is
 mounted.  C<targets_in_order> in F<bin/new_config> says why it cannot run
 earlier.
 
-The salvage before a rebuild fetches nothing from under a share or a FUSE
-mount, because the files are not on the guest.  Back them up where they live.
-See C<remote_mountpoints()> of L<Provisioner::Recipe>.
+The salvage before a rebuild fetches nothing from under a share, a FUSE mount
+or an NFS mount, because the files are not on the guest.  Back them up where
+they live.  See C<remote_mountpoints()> of L<Provisioner::Recipe>.
+
+=head3 NFS
+
+Each item of C<nfs> mounts C<export> from C<server> at C<mountpoint>.
+C<server> is a name or an address.  C<options> are the mount options of
+L<nfs(5)>, and are C<vers=4.1,hard,noatime> when an item names none.  The guest
+gets the NFS client from the packages of this recipe, only when C<nfs> names a
+mount.
+
+F<scripts/mount_nfs> writes a line for the mount in F</etc/fstab>, with
+C<_netdev> added to the options, and mounts it.  The build fails when the
+export does not mount.  As for a share, the mount point is an empty immutable
+directory, so while the export is not mounted, a write to the mount point fails
+and does not go to the root disk.
+
+On each boot, systemd mounts the export after the network is up and before
+remote-fs.target.  Most services are not ordered after remote-fs.target, so a
+service of another recipe that reads or writes under the mount point must say
+so in its unit:
+
+    [Unit]
+    RequiresMountsFor=/mountpoint_on_guest
+
+That orders the service after the mount and starts it only when the mount
+succeeded.  A failed mount does not stop the boot, but a service with that line
+does not start.
+
+The guest denies outgoing traffic by default.  This recipe asks
+L<Provisioner::Recipe::ufw> to let the guest connect to each server on
+2049/tcp, and to no other host on that port.  See C<egress> there.  That is
+the one port of NFSv4.  An older version of NFS also needs the portmapper and
+the mount daemon, on ports that this recipe does not open.
+
+The server decides which clients may mount an export, by the address of the
+client.  So the server must admit the address of the guest before the guest is
+built, or the build fails.  The server also decides which account owns a file.
+It maps the uid that the guest sends, for example root to nobody, or every
+uid to one account, as some NAS appliances do.  On such an export, C<chown>
+does not take effect, and every file seems to belong to the one account.  A
+recipe that needs its files owned by its own account needs an export that
+keeps the uids of the guest.
 
 =cut
 
 use parent qw{Provisioner::Recipe};
+
+# A server has no brackets, which only the fstab line puts around an IPv6 address.
+my $NFS_SERVER  = qr{\A [^\s/'"\[\]]+ \z};
+my $NFS_PATH    = qr{\A / [^\s'"]* \z};
+my $NFS_OPTIONS = qr{\A [^\s'"]+ \z};
 
 sub args {
     return (
@@ -102,7 +153,58 @@ sub args {
                     },
                 },
             },
+
+            # Each of these is a field of an fstab line, and an argument in
+            # single quotes in the fragment, so none has a space or a quote.
+            nfs => {
+                type  => 'array',
+                items => {
+                    type       => 'object',
+                    required   => [qw{server export mountpoint}],
+                    properties => {
+                        server     => { type => 'string', pattern => "$NFS_SERVER", description => 'The NFS server, by name or address.  It decides by the address of the guest whether the guest may mount the export.' },
+                        export     => { type => 'string', pattern => "$NFS_PATH",   description => 'The path of the export on the server.' },
+                        mountpoint => { type => 'string', pattern => "$NFS_PATH",   description => 'The absolute path on the guest where the export mounts.' },
+                        options    => {
+                            type        => 'string',
+                            pattern     => "$NFS_OPTIONS",
+                            default     => 'vers=4.1,hard,noatime',
+                            description => 'The mount options of nfs(5).  _netdev is added to them.',
+                        },
+                    },
+                },
+            },
         },
+    );
+}
+
+=head2 $recipe->required_recipes(%opts)
+
+For each server in C<nfs>, asks L<Provisioner::Recipe::ufw> to let the guest
+connect out to it on 2049/tcp, the port of NFSv4.  Asks nothing without C<nfs>.
+
+=over 4
+
+=item nfs - ArrayRef[HashRef]|Undef - the NFS mounts, each with C<server>
+
+=back
+
+Returns a list of pairs, from C<ufw> to a CodeRef that returns its options.
+
+    my %required = $recipe->required_recipes( nfs => [ { server => 'nfs.test.test', export => '/srv', mountpoint => '/srv' } ] );
+
+=cut
+
+sub required_recipes {
+    my ( $self, %opts ) = @_;
+
+    my @servers = map { $_->{server} } @{ $opts{nfs} // [] };
+    return () unless @servers;
+
+    return (
+        ufw => sub {
+            return ( egress => { map { $_ => { 2049 => 1 } } @servers } );
+        }
     );
 }
 
@@ -148,7 +250,7 @@ sub enrich {
 sub remote_mountpoints {
     my ( $self, %opts ) = @_;
     my %v = $self->validated(%opts);
-    return map { $_->{mountpoint} } ( grep { $_->{pool} eq 'dir' } @{ $v{disks} // [] } ), @{ $v{fuse} // [] };
+    return map { $_->{mountpoint} } ( grep { $_->{pool} eq 'dir' } @{ $v{disks} // [] } ), @{ $v{fuse} // [] }, @{ $v{nfs} // [] };
 }
 
 =head2 $recipe->template_files(@recipes)

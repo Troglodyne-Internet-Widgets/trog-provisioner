@@ -146,7 +146,8 @@ subtest 'share_over' => sub {
     is( Trog::Provisioner::Config::Generator::share_over( '/srv/share/one.test', $mounts ), '/srv/share', 'and a directory under it' );
     is_deeply( [ Trog::Provisioner::Config::Generator::share_over( '/srv/shared/one.test', $mounts ) ], [], 'but not a directory whose name only begins with the same letters' );
     is_deeply( [ Trog::Provisioner::Config::Generator::share_over( '/opt/hosts/one.test',  $mounts ) ], [], 'and a FUSE mount does not count' );
-    is_deeply( [ Trog::Provisioner::Config::Generator::share_over( '/srv/share',           undef ) ],   [], 'and no mounts at all is no share' );
+    is( Trog::Provisioner::Config::Generator::share_over( '/bogus/nfs/one.test', { nfs => [ { server => 'nfs.test.test', export => '/bogus', mountpoint => '/bogus/nfs' } ] } ), '/bogus/nfs', 'but an NFS mount hides what is under it, as a share does' );
+    is_deeply( [ Trog::Provisioner::Config::Generator::share_over( '/srv/share', undef ) ], [], 'and no mounts at all is no share' );
 };
 
 done_testing;

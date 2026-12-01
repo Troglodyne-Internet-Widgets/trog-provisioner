@@ -82,6 +82,27 @@ subtest 'only root reaches the metadata service of a cloud' => sub {
     like( exception { $ufw->validate( %G, metadata_addresses => ['metadata.test.test'] ) }, qr{/metadata_addresses/0}, 'and an address that is not an IP address is refused before it reaches iptables' );
 };
 
+subtest 'egress: one host on one port, and no other host' => sub {
+    my %bare = recipe('ufw')->validate(%G);
+    is_deeply( $bare{egress}, {}, 'no host by default' );
+    unlike( recipe('ufw')->render( %G, transfer_ip => '192.0.2.1', transfer_port => 22 ), qr{setup-ufw-egress}, 'and no call to setup-ufw-egress' );
+
+    my $ufw      = recipe('ufw');
+    my $fragment = $ufw->render( %G, egress => { 'nfs.test.test' => { 2049 => 1 }, '192.0.2.5' => { 2049 => 1, '1194/udp' => 1 } }, transfer_ip => '192.0.2.1', transfer_port => 22 );
+    my ($call)   = $fragment =~ m{^(/root/bin/setup-ufw-egress\N*)$}m;
+    is( $call, q{/root/bin/setup-ufw-egress '192.0.2.5=1194/udp' '192.0.2.5=2049' 'nfs.test.test=2049'}, 'each host and port goes to setup-ufw-egress, in a stable order' );
+    like( $fragment, qr{setup-ufw-rules.*setup-ufw-egress}s, 'after the reset, which would remove the rules again' );
+
+    like( exception { recipe('ufw')->validate( %G, egress => { 'nfs.test.test'   => { nfs        => 1 } } ) }, qr{/egress/nfs\.test\.test}, 'a port that is not a number is refused' );
+    like( exception { recipe('ufw')->validate( %G, egress => { 'nfs.test.test'   => { '2049/tcp' => 1 } } ) }, qr{/egress/nfs\.test\.test}, 'and so is /tcp, because a bare port is tcp' );
+    like( exception { recipe('ufw')->validate( %G, egress => { "nfs.test.test'x" => { 2049       => 1 } } ) }, qr{/egress},                 'and a host with a quote, which would end the argument' );
+    like( exception { recipe('ufw')->validate( %G, egress => { 'a=b'             => { 2049       => 1 } } ) }, qr{/egress},                 'and a host with =, which setup-ufw-egress splits on' );
+
+    my $test = recipe('ufw')->render_file( 'tests/ufw.tt', %G, egress => { 'nfs.test.test' => { 2049 => 1, '1194/udp' => 1 } }, transfer_ip => '192.0.2.1', transfer_port => 22 );
+    like( $test, qr{/dev/tcp/nfs\.test\.test/2049}, 'the guest test connects to the host on its tcp port' );
+    unlike( $test, qr{/dev/tcp/nfs\.test\.test/1194}, 'and not on a udp port, which a connect cannot test' );
+};
+
 subtest 'an address that two recipes claim is refused, and names them' => sub {
     my $ufw = recipe('ufw');
 

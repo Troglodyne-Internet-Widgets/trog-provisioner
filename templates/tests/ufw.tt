@@ -171,4 +171,11 @@ foreach my $address (@metadata_addresses) {
 my $fetch = system('timeout 5 bash -c "echo > /dev/tcp/[% transfer_ip %]/[% transfer_port %]" 2>/dev/null');
 is($fetch, 0, 'the guest reaches [% transfer_ip %] on port [% transfer_port %], where it fetches its files');
 
+# Each host that a recipe connects out to, on each tcp port that setup-ufw-egress
+# allowed.  A connection, because a rule to the wrong address looks the same in
+# ufw status to a reader who does not know the address.
+[% FOR host IN egress.keys().sort() %][% FOR port IN egress.$host.keys().sort() %][% IF egress.$host.$port && !port.match('/udp') %]
+is(system('timeout 5 bash -c "echo > /dev/tcp/[% host %]/[% port %]" 2>/dev/null'), 0, 'the guest reaches [% host %] on port [% port %] through ufw');
+[% END %][% END %][% END %]
+
 done_testing();
