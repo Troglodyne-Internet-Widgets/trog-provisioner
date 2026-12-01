@@ -1,0 +1,397 @@
+#!/usr/bin/perl
+
+package Trog::DelugedRss;
+
+use 5.014;
+
+use strict;
+use warnings FATAL => 'all';
+
+use Digest::SHA    ();
+use File::Basename ();
+use File::Temp     ();
+use HTTP::Tiny     ();
+use IPC::Open3     ();
+use JSON           ();
+use Mojo::DOM      ();
+use Mojo::Util     ();
+use Time::HiRes    ();
+
+=head1 deluged_rss
+
+=head2 SYNOPSIS
+
+    deluged-rss [CONFIG]
+
+=head2 DESCRIPTION
+
+Feeds the deluged of this guest from RSS and Atom feeds.  The deluged recipe
+installs it as F</usr/local/bin/deluged-rss>, and a systemd timer runs it as
+C<debian-deluged>.  See L<Provisioner::Recipe::deluged>.
+
+CONFIG is F</etc/deluged-rss.json> by default.  It holds a list of feeds, and
+each feed has a C<url>, and optionally a C<match> and a C<name>:
+
+    { "feeds": [ { "url": "https://feeds.test.test/rss", "match": "\\.iso\\.torrent\\z", "name": "isos" } ] }
+
+For each feed, it fetches the feed and takes the items whose title matches
+C<match>, or every item when there is no C<match>.  The torrent of an item is
+its C<enclosure>, or else the first of its C<link> and its C<guid> that is a
+magnet link or a URL whose path ends in F<.torrent>.  An item with none of
+these has no torrent, and it is skipped.
+
+It downloads each torrent file itself and gives the file to the daemon through
+F<deluged-console>.  So a passkey in a URL is never on a command line.  It
+gives a magnet link to the daemon as it is.
+
+=head3 What it remembers
+
+F</var/lib/deluged/rss/state.json> holds the items that it added, keyed on the
+SHA-256 of the C<guid> of each, or of the URL of the torrent when an item has
+no C<guid>.  An item that the daemon says it has already counts as added.  An
+item that fails is tried again on the next run.  The state file also holds the
+C<ETag> and C<Last-Modified> of each feed, keyed on the SHA-256 of its URL, for
+a conditional GET.  It keeps them only after a run that added every item of the
+feed, so that a C<304> never hides an item that failed.  The file holds no URL,
+so the salvage of a rebuild carries no passkey.
+
+A feed added for the first time adds every matching item that is in it now.
+
+=head3 What it says
+
+Each torrent that it adds goes to standard output, with the name of the feed,
+or C<feed N> when the feed has no name.  A failure goes to standard error.  The
+journal of the unit keeps both.  Neither names the URL of a feed.  It exits 1
+when a feed or an item failed, and 0 otherwise.
+
+=cut
+
+our $CONFIG  = '/etc/deluged-rss.json';
+our $STATE   = '/var/lib/deluged/rss/state.json';
+our $CONSOLE = '/usr/local/bin/deluged-console';
+
+# Long enough for a slow tracker, short enough that a dead one does not hold
+# the timer for minutes.
+our $TIMEOUT = 30;
+
+# A torrent file is metadata.  Ten MiB is far above any real one, and far below
+# an ISO served by mistake at a URL that ends in .torrent.
+our $MAX_TORRENT = 10_485_760;
+
+=head2 FUNCTIONS
+
+=head3 items($xml)
+
+The items of an RSS 2.0 or Atom document, in the order of the document.  Each
+is a hash reference with C<title>, C<guid>, C<link> and C<enclosure>, each
+undef when the item has none.  For Atom, C<guid> is the C<id>, C<link> is the
+C<href> of the first link that is not an enclosure, and C<enclosure> is the
+C<href> of the first link with C<rel="enclosure">.
+
+=cut
+
+sub items {
+    my ($xml) = @_;
+    my $dom = Mojo::DOM->new->xml(1)->parse($xml);
+
+    my @items;
+    foreach my $item ( $dom->find('item')->each ) {
+        my $enclosure = $item->children('enclosure')->first;
+        push(
+            @items,
+            {
+                title     => child_text( $item, 'title' ),
+                guid      => child_text( $item, 'guid' ),
+                link      => child_text( $item, 'link' ),
+                enclosure => $enclosure ? $enclosure->attr('url') : undef,
+            }
+        );
+    }
+    foreach my $entry ( $dom->find('entry')->each ) {
+        my @links     = $entry->children('link[href]')->each;
+        my ($enclose) = grep { ( $_->attr('rel') // q{} ) eq 'enclosure' } @links;
+        my ($page)    = grep { ( $_->attr('rel') // q{} ) ne 'enclosure' } @links;
+        push(
+            @items,
+            {
+                title     => child_text( $entry, 'title' ),
+                guid      => child_text( $entry, 'id' ),
+                link      => $page    ? $page->attr('href')    : undef,
+                enclosure => $enclose ? $enclose->attr('href') : undef,
+            }
+        );
+    }
+    return @items;
+}
+
+# The text of the first child of $node named $tag, trimmed, or undef when there
+# is no such child or it holds only space.
+sub child_text {
+    my ( $node, $tag ) = @_;
+    my $child = $node->children($tag)->first;
+    my $text  = $child ? $child->all_text : q{};
+    $text =~ s/\A\s+|\s+\z//g;
+    return $text ne q{} ? $text : undef;
+}
+
+=head3 torrent_url($item)
+
+The URL of the torrent of an item of C<items>, or undef when it has none.  See
+L</DESCRIPTION>.
+
+=cut
+
+sub torrent_url {
+    my ($item) = @_;
+    return $item->{enclosure} if defined $item->{enclosure} && $item->{enclosure} =~ m{\A(?:https?://|magnet:)}i;
+    foreach my $url ( grep { defined } @{$item}{qw{link guid}} ) {
+        return $url if $url =~ m/\Amagnet:/i;
+        return $url if $url =~ m{\Ahttps?://[^/?#]+[^?#]*[.]torrent(?:[?#]|\z)}i;
+    }
+    return;
+}
+
+=head3 fingerprint($text)
+
+The SHA-256 of C<$text>, in hex.  The state file keys on this, so that it holds
+no URL.
+
+=cut
+
+sub fingerprint {
+    my ($text) = @_;
+    return Digest::SHA::sha256_hex($text);
+}
+
+=head3 wanted(\@items, $match, \%seen)
+
+The items of C<@items> to add: each that has a torrent, whose title matches the
+regex C<$match>, or any title when C<$match> is undef, and whose key is not in
+C<%seen>.  An item that appears twice is wanted once.  Returns a list of hash
+references with C<title>, C<url> and C<key>, the fingerprint that C<%seen> is
+keyed on.
+
+=cut
+
+sub wanted {
+    my ( $items, $match, $seen ) = @_;
+    my $re = defined $match ? qr/$match/ : undef;
+
+    my ( @wanted, %taken );
+    foreach my $item (@$items) {
+        my $url   = torrent_url($item) // next;
+        my $title = $item->{title}     // q{};
+        next if $re && $title !~ $re;
+        my $key = fingerprint( $item->{guid} // $url );
+        next if $seen->{$key} || $taken{$key}++;
+        push( @wanted, { title => $title, url => $url, key => $key } );
+    }
+    return @wanted;
+}
+
+=head3 fetch_feed($http, $url, \%validators)
+
+GETs a feed, with C<If-None-Match> and C<If-Modified-Since> from the
+C<etag> and C<last_modified> of C<%validators>.  Returns a hash reference:
+C<unchanged> true on a C<304>, or C<body>, C<etag> and C<last_modified> on a
+success, or C<error> with the status and the reason otherwise.  A status of
+599 means that no answer came back, and the reason says why.
+
+=cut
+
+sub fetch_feed {
+    my ( $http, $url, $validators ) = @_;
+    my %headers;
+    $headers{'If-None-Match'}     = $validators->{etag}          if defined $validators->{etag};
+    $headers{'If-Modified-Since'} = $validators->{last_modified} if defined $validators->{last_modified};
+
+    my $res = $http->get( $url, { headers => \%headers } );
+    return { unchanged => 1 } if $res->{status} == 304;
+    return { error     => failure($res) } unless $res->{success};
+
+    # Characters, as Mojo::DOM wants, so that a title from bytes and one from an
+    # entity are one kind of string.  A feed that is not UTF-8 stays as bytes.
+    return {
+        body          => Mojo::Util::decode( 'UTF-8', $res->{content} ) // $res->{content},
+        etag          => $res->{headers}{etag},
+        last_modified => $res->{headers}{'last-modified'},
+    };
+}
+
+# What went wrong with a response, without its URL.  A 599 carries the reason
+# in its content.
+sub failure {
+    my ($res) = @_;
+    my $why = $res->{status} == 599 ? $res->{content} // q{} : $res->{reason} // q{};
+    $why =~ s/\s+\z//;
+    return "$res->{status} $why";
+}
+
+=head3 console(@args)
+
+Runs F<deluged-console> with C<@args>.  Returns its output, and whether it
+exited 0.
+
+=cut
+
+sub console {
+    my (@args) = @_;
+    my $pid = IPC::Open3::open3( my $in, my $out, undef, $CONSOLE, @args );
+    close $in or die "Could not close the input of $CONSOLE: $!\n";
+    my $output = do { local $/ = undef; <$out> }
+      // q{};
+    waitpid( $pid, 0 );
+    return ( $output, $? == 0 ? 1 : 0 );
+}
+
+=head3 verdict($output, $ok)
+
+What the output of an C<add> of F<deluged-console> says: C<added>,
+C<present> when the daemon has the torrent already, or the last line of the
+output when it failed.
+
+=cut
+
+sub verdict {
+    my ( $output, $ok ) = @_;
+    return 'present' if $output        =~ m/already[ ]in[ ]session/i;
+    return 'added'   if $ok && $output =~ m/Torrent[ ]added/i;
+    my ($last) = grep { m/\S/ } reverse split( m/\n/, $output );
+    return $last // ( $ok ? 'deluged-console said nothing' : 'deluged-console failed and said nothing' );
+}
+
+=head3 add($http, $url, $dir)
+
+Gives the torrent at C<$url> to the daemon, and returns the C<verdict>.  A
+magnet link goes as it is.  A torrent file is downloaded into a temporary file
+in C<$dir> first, and refused when it is not a bencoded dictionary with an
+C<info> in it, such as a login page that a tracker sends instead.
+
+=cut
+
+sub add {
+    my ( $http, $url, $dir ) = @_;
+
+    if ( $url =~ m/\Amagnet:/i ) {
+
+        # deluge-console splits its command line on ";" and on quotes.
+        return 'a magnet link with a quote, a ";" or a space in it' if $url =~ m/[;"'\s]/;
+        return verdict( console( 'add', $url ) );
+    }
+
+    my $res = $http->get($url);
+    return 'could not download the torrent: ' . failure($res) unless $res->{success};
+    my $body = $res->{content};
+    return 'what came back is not a torrent file' if length($body) > $MAX_TORRENT || $body !~ m/\Ad[1-9][[:digit:]]*:/ || index( $body, '4:info' ) < 0;
+
+    my $file = File::Temp->new( DIR => $dir, SUFFIX => '.torrent' );
+    binmode $file;
+    print {$file} $body;
+    close $file or return "could not write the torrent: $!";
+    return verdict( console( 'add', $file->filename ) );
+}
+
+=head3 read_json($path, $default)
+
+The JSON in C<$path>, or C<$default> when there is no such file.  Dies when the
+file cannot be read or parsed.
+
+=cut
+
+sub read_json {
+    my ( $path, $default ) = @_;
+    return $default if !-e $path;
+    open( my $fh, '<', $path ) or die "Cannot read $path: $!\n";
+    my $text = do { local $/ = undef; <$fh> };
+    close $fh or die "Cannot read $path: $!\n";
+    return JSON->new->utf8->decode($text);
+}
+
+=head3 write_json($path, $data)
+
+Writes C<$data> to C<$path> as JSON, through a temporary file in the same
+directory and a rename, so that a run that dies leaves the old file whole.
+
+=cut
+
+sub write_json {
+    my ( $path, $data ) = @_;
+    my $tmp  = File::Temp->new( DIR => File::Basename::dirname($path), UNLINK => 0 );
+    my $json = JSON->new->utf8->canonical;
+    print {$tmp} $json->pretty->encode($data);
+    close $tmp                      or die "Cannot write $tmp: $!\n";
+    rename( $tmp->filename, $path ) or die "Cannot replace $path: $!\n";
+    return;
+}
+
+=head3 run_feed($http, $feed, $name, $state, $dir)
+
+Fetches one feed and adds what it wants, recording each item that it added in
+C<seen> of C<$state>, and the validators of the feed in C<cache> of C<$state>.
+Returns the number of failures.
+
+=cut
+
+sub run_feed {
+    my ( $http, $feed, $name, $state, $dir ) = @_;
+    my $id  = fingerprint( $feed->{url} );
+    my $got = fetch_feed( $http, $feed->{url}, $state->{cache}{$id} // {} );
+    return 0 if $got->{unchanged};
+    if ( $got->{error} ) {
+        print {*STDERR} "$name: could not fetch the feed: $got->{error}\n";
+        return 1;
+    }
+
+    my $failed = 0;
+    foreach my $item ( wanted( [ items( $got->{body} ) ], $feed->{match}, $state->{seen} ) ) {
+        my $said = add( $http, $item->{url}, $dir );
+        if ( $said eq 'added' || $said eq 'present' ) {
+            $state->{seen}{ $item->{key} } = { title => $item->{title}, at => int( Time::HiRes::time() ) };
+            print $said eq 'added' ? "$name: added $item->{title}\n" : "$name: deluged has $item->{title} already\n";
+            next;
+        }
+        print {*STDERR} "$name: could not add $item->{title}: $said\n";
+        $failed++;
+    }
+
+    if ($failed) {
+        delete $state->{cache}{$id};
+    }
+    else {
+        $state->{cache}{$id} = { map { defined $got->{$_} ? ( $_ => $got->{$_} ) : () } qw{etag last_modified} };
+    }
+    return $failed;
+}
+
+sub main {
+    my ($config_file) = @_;
+
+    # A title is characters, and a wide one is fatal on a handle with no layer.
+    binmode( STDOUT, ':encoding(UTF-8)' ) or die "Cannot set the encoding of STDOUT: $!\n";
+    binmode( STDERR, ':encoding(UTF-8)' ) or die "Cannot set the encoding of STDERR: $!\n";
+
+    my $config = read_json( $config_file // $CONFIG, { feeds => [] } );
+    my $state  = read_json( $STATE,                  {} );
+    $state->{seen}  //= {};
+    $state->{cache} //= {};
+    my $dir = File::Basename::dirname($STATE);
+
+    my $http = HTTP::Tiny->new(
+        agent      => 'deluged-rss/1 ',
+        timeout    => $TIMEOUT,
+        verify_SSL => 1,
+    );
+
+    my $failed = 0;
+    my $n      = 0;
+    foreach my $feed ( @{ $config->{feeds} // [] } ) {
+        $n++;
+        $failed += run_feed( $http, $feed, $feed->{name} // "feed $n", $state, $dir );
+    }
+    write_json( $STATE, $state );
+    return $failed ? 1 : 0;
+}
+
+exit main(@ARGV) unless caller;
+
+1;
