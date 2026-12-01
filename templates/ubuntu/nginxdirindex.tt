@@ -5,10 +5,12 @@ mv nginxdirindex.domain.conf /etc/nginx/sites-enabled/[% domain %].conf
 # there yet.
 [% script_dir %]/queue_postrun_task systemctl restart nginx
 # Make the root directory, and let nginx browse it.
-mkdir -p [% install_dir %]/[% domain %]; /bin/true
+mkdir -p [% root %]; /bin/true
 [%# Read access, and not a new owner.  The domain directory belongs to
     user:admin_user, as data and service_user set it, and www-data is neither.
     The dot entries keep their mode, because the domain directory is also the
-    home of the service user, and its .ssh is in it. -%]
-find [% install_dir %]/[% domain %] -mindepth 1 -name '.*' -prune -o -exec chmod o+rX {} +
-chmod o+rx [% install_dir %]/[% domain %]
+    home of the service user, and its .ssh is in it.  Only what lacks the bits
+    gets a chmod, so a share that forces the mode of every file, where a chmod
+    can fail, is walked and left alone. -%]
+find [% root %] -mindepth 1 -name '.*' -prune -o \( ! -perm -o+r -o -type d ! -perm -o+x \) -exec chmod o+rX {} +
+find [% root %] -maxdepth 0 ! -perm -o+rx -exec chmod o+rx {} +

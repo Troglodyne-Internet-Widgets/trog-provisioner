@@ -8,11 +8,11 @@ chomp $status;
 is($status, 'active', 'nginx is running');
 
 ok(-f '/etc/nginx/sites-enabled/[% domain %].conf', 'nginx domain config exists');
-ok(-d '[% install_dir %]/[% domain %]', 'document root directory exists');
+ok(-d '[% root %]', 'document root directory exists');
 
-# nginx reads as www-data, and the domain directory is not its own.  Ask as
-# www-data, because a test that runs as root can read everything.
-my $root = '[% install_dir %]/[% domain %]';
+# nginx reads as www-data, and the root is not its own.  Ask as www-data,
+# because a test that runs as root can read everything.
+my $root = '[% root %]';
 ok(system('runuser', '-u', 'www-data', '--', 'test', '-r', $root, '-a', '-x', $root) == 0,
     'www-data can list the document root');
 opendir(my $dh, $root) or die "Cannot open $root: $!";
@@ -21,7 +21,11 @@ my @unreadable = grep { system('runuser', '-u', 'www-data', '--', 'test', '-r', 
 closedir $dh;
 is("@unreadable", '', 'and read everything in it') or diag "not readable by www-data: @unreadable";
 
-[% IF user -%]
+# The vhost lists the root, whether or not it is the domain directory.
+my $listing = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' 'https://[% domain %]/' 2>/dev/null`;
+like($listing, qr/<title>Index of \/<\/title>/, 'the vhost lists the document root at /') or diag $listing;
+
+[% IF user AND root == install_dir _ '/' _ domain -%]
 # The directory belongs to the service user, as service_user and data set it,
 # and this recipe leaves it so.
 my @st = stat $root;

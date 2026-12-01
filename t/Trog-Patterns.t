@@ -107,7 +107,8 @@ my %CASES = (
     UNQUOTED_PATH => [
         $Trog::Patterns::UNQUOTED_PATH,
         [ '/srv/files',           1, 'an absolute path' ],
-        [ 'pub/files',            1, 'a relative one' ],
+        [ '/',                    1, 'the root' ],
+        [ 'pub/files',            0, 'a relative one' ],
         [ '/srv/a.b-c_d+e',       1, 'with punctuation that needs no quote' ],
         [ q{},                    0, 'nothing' ],
         [ '/srv/with space',      0, 'a space' ],
