@@ -22,6 +22,8 @@ use File::Slurper::Temp();
 
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('The skill under .claude/');
 
 # Never the installation's real /etc/trog-provisioner: what these assert on
 # should not depend on which machine they run on, or on what is deployed there.

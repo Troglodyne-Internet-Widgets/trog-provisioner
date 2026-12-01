@@ -23,7 +23,7 @@ use MIME::Base64();
 
 =head1 Provisioner::Recipe::mail
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         mail:
@@ -698,7 +698,7 @@ sub trusted_clients_arg {
 =head2 $recipe->machine_wide(%opts)
 
 C<trusted_clients>, as one string, because the global half writes the checks
-of port 25 for the whole machine.  See L<Provisioner::Recipe/machine_wide>.
+of port 25 for the whole machine.  See C<machine_wide()> of L<Provisioner::Recipe>.
 
 Returns C<trusted_clients> and the sorted addresses joined with commas, as a
 list of one key and one value.
@@ -1002,7 +1002,7 @@ Returns C<address>, C<upstreams> and C<names>, as a list of key and value pairs.
 =cut
 
 sub grant_terms {
-    my ( $self, $grant, %opts ) = @_;
+    my ( $self, $grant, undef ) = @_;
     my $domain = $grant->{client};
 
     my ( $guest, $address ) = Provisioner::IPPool::guest_address($domain);
@@ -1029,7 +1029,7 @@ Returns a map from each template to the file that it renders or copies, as a lis
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         'mail.aliases.tt'                => 'aliases',
@@ -1121,7 +1121,6 @@ sub enrich {
 }
 
 sub formatters {
-    my ($class) = shift;
     return (
         dovecot_password_hash => Text::Xslate::html_builder( \&Provisioner::Utils::dovecot_password_hash ),
 

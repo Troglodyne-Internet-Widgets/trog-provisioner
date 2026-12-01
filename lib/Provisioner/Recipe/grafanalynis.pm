@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::grafanalynis - the Lynis audits of the fleet, drawn.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector: ~
@@ -128,7 +128,7 @@ The audit runs every day, so it is at least 25.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %args = $recipe->args();
 

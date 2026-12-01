@@ -1239,7 +1239,7 @@ sub holds_line ( $self, $path, $line ) {
 # @throws  when the write fails
 # @example $machine->rewrite_lines( '/etc/hosts', keep => sub ($line) { $line !~ m/test[.]test/ }, add => ['192.0.2.10 vm.test.test'] );
 sub rewrite_lines ( $self, $path, %opts ) {
-    my $keep = $opts{keep} // sub ($line) { 1 };
+    my $keep = $opts{keep} // sub ($) { 1 };
     my $text = $self->root_text($path);
     die "Could not read $path on " . $self->describe . "; refusing to rewrite it blind\n"
       if $text eq q{} && $self->run_cmd( qw{sudo -n test -s}, $path ) == 0;
@@ -1252,7 +1252,9 @@ sub rewrite_lines ( $self, $path, %opts ) {
 
 =head1 SEE ALSO
 
-L<Trog::HV>, L<Trog::Guest>, L<Trog::Local>
+L<Trog::HV>
+L<Trog::Guest>
+L<Trog::Local>
 
 =cut
 

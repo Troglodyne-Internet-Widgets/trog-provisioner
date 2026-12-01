@@ -19,6 +19,8 @@ use IPC::Run3();
 
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('The skill under .claude/');
 
 my $scripts = "$FindBin::Bin/../.claude/skills/provisioning-recipes/scripts";
 

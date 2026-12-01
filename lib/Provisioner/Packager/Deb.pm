@@ -32,13 +32,16 @@ and debconf answers.
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $fqdn, @sources, @conflicts );
+
     my @files = Provisioner::Packager::Deb->first_boot_files( domain => $fqdn, sources => \@sources, conflicts => \@conflicts );
 
 =head1 DESCRIPTION
 
 The packager of L<Provisioner::Packager> for Ubuntu and Debian.  A source is an
 apt archive, as below, and a recipe names it in
-L<Provisioner::Recipe/package_sources>.  This module turns the sources into
+C<package_sources()> of L<Provisioner::Recipe>.  This module turns the sources into
 three kinds of file: the signing key, a F<.sources> file in deb822 form, and a
 pin.  It keeps a conflict out with a pin of its own.  The distro recipe writes
 the files into the user-data of the guest, so cloud-init has the archives
@@ -332,7 +335,7 @@ the files for them.  Each file is a hash reference with C<path>, C<content>,
 C<permissions>, and C<encoding>, which is C<b64> for the key and absent
 otherwise.
 
-The key goes in the keyring as L</$trimmed = trim_key($key)> leaves it:
+The key goes in the keyring as C<trim_key()> leaves it:
 binary, in base64 on one line.  That is its smallest form in the user-data,
 whose size a cloud such as Linode limits.  Armor wraps the same base64 in lines
 with a header, and the user-data indents each line.
@@ -546,7 +549,7 @@ RSA-4096 subkey to encrypt with, which is more than a kilobyte that apt never
 reads.  A subkey that can both sign and encrypt stays.
 
 gpg reads it in a home directory of its own, as
-L</@fingerprints = key_fingerprints($key)> does.
+C<key_fingerprints()> does.
 Dies when there is no gpg to run, and when gpg reads no key in C<$key>.
 
 A function, not a method.

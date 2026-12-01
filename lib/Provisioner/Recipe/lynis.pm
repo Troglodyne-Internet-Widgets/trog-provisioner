@@ -16,7 +16,7 @@ my $TEST_ID = qr/\A [[:upper:]\d]+ - \d+ (?: : [\w.-]+ )? \z/;
 
 Provisioner::Recipe::lynis - audit the guest with Lynis, and send the findings to syslog.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 In recipes.yaml:
 
@@ -67,7 +67,7 @@ test fails on a 3.0, so a guest that got the package of Ubuntu does not pass.
 The schema of the options: C<skip_tests>, a list of distinct Lynis test ids,
 empty by default.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

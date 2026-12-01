@@ -17,7 +17,7 @@ use Provisioner::Recipe::servicesudo();
 
 =head1 Provisioner::Recipe::tpsgi
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         tpsgi:
@@ -41,7 +41,7 @@ the checkout.  It also requires the C<nginxproxy> recipe.  With no overrides,
 C<nginxproxy> sets up the vhost on ports 80 and 443.  And it requires
 C<servicesudo>, which lets the service user restart F<$domain.service>, and
 ask for its status, with sudo, as
-L<Provisioner::Recipe::servicesudo/unit_commands> says.
+C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.
 
 The checkout is the head of the default branch of tPSGI.  You cannot choose a
 commit.
@@ -67,7 +67,6 @@ sub required_recipes {
             return ( commands => [ Provisioner::Recipe::servicesudo::unit_commands("$opts{domain}.service") ] );
         },
         nginxproxy => sub {
-            my (%opts) = @_;
             return (
                 vhosts => {
                     80 => {

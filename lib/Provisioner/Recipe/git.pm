@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 =head1 Provisioner::Recipe::git
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 
@@ -122,7 +122,7 @@ The schema of the options: C<accounts>, an object keyed by the account, whose
 members take C<hosts>, a list of host names, C<ssh_identity>, a boolean, and
 C<user_name> and C<user_email>, strings.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

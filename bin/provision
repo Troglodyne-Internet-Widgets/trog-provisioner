@@ -227,8 +227,8 @@ it.  A run in the background, or one with no terminal, sets nothing.
 
 A guest needs each other guest of the installation that one of its settings
 names, such as the fetch cache that C<cache> names or the host of
-C<logshipper>.  L<Provisioner::Cookbook/named_guests> says what names a guest,
-and L<Provisioner::Cookbook/upstream_domains> works out which guests DOMAIN
+C<logshipper>.  C<named_guests()> of L<Provisioner::Cookbook> says what names a guest,
+and C<upstream_domains()> of L<Provisioner::Cookbook> works out which guests DOMAIN
 needs, and each guest that they need, in order.  Before anything is built,
 provision prints each setting that names a guest that it is about to build,
 and one line that names every guest that it leaves up.  F<docs/CONFIGURATION.md> has
@@ -248,7 +248,7 @@ has resolved itself.  The cache is the other kind: a guest uses it only while
 it builds, so a guest built without it lost time and nothing else.  That is the
 test for marking a setting weak.  A guest that reads the setting only when it is
 built, and so needs a rebuild to work, names the other through a strong
-setting.  L<Provisioner::Cookbook/upstream_domains>
+setting.  C<upstream_domains()> of L<Provisioner::Cookbook>
 says which goes first.
 
 Two guests that each need the other through strong settings are refused before
@@ -313,7 +313,7 @@ Most guests ask for no secret, and F<bin/new_config> writes no manifest for
 them.  With no manifest, this sub places nothing, does the steps, and returns
 an empty list.  It does nothing and returns an empty list on a second call for
 the same domain.  It returns 1 after it places the files, does the steps, and
-writes the file that L<Trog::Guest/secrets_marker> names.  F<setup.sh> waits
+writes the file that C<secrets_marker()> of L<Trog::Guest> names.  F<setup.sh> waits
 for that file before it starts make, so the makefile never runs without the
 secrets, or before the steps are done.
 
@@ -597,7 +597,7 @@ sub main {
 =head2 cycles_left_up($domain, $conf, %args)
 
 The guests of each cycle among the guests that C<$domain> needs, see
-L<Provisioner::Cookbook/upstream_cycle>, when this run can leave every one of
+C<upstream_cycle()> of L<Provisioner::Cookbook>, when this run can leave every one of
 them as it is.  Each key is a guest, and its value is the hypervisor that has
 it, as C<guest_is_up> says.  C<%args> is as for C<guest_is_up>.  Returns an
 empty list when there is no cycle.

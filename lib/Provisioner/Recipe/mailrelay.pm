@@ -17,7 +17,7 @@ use parent qw{Provisioner::RelayRecipe};
 
 =head1 Provisioner::Recipe::mailrelay
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     relay.somedomain:
         mailrelay:
@@ -257,7 +257,7 @@ Adds C<relay_address>, where the guests reach this guest, as C<reachable_address
 in L<Provisioner::IPPool> gives it, and where the relay listens.  Adds
 C<helo_name>, which is C<helo_name_of> in L<Provisioner::Cookbook>, and
 C<client_ports>, the port of each service of the mail clients.  Adds what
-L<Provisioner::RelayRecipe/enrich> adds.
+C<enrich()> of L<Provisioner::RelayRecipe> adds.
 
 Returns the options, as a list of key and value pairs.
 
@@ -351,7 +351,7 @@ sub password_path {
 =head2 $recipe->registration_files($grant, %terms)
 
 What this guest issues to the client of C<$grant> when it registers.
-L<Provisioner::RelayRecipe/issue_grant> adds the host key.
+C<issue_grant()> of L<Provisioner::RelayRecipe> adds the host key.
 
 =over 4
 
@@ -453,7 +453,7 @@ sub template_files {
 
 The drop-in that keeps F</etc/hosts> out of the answers of DNS.  The
 C<resolver> target installs it before any recipe target.  See L</SPF> and
-L<Provisioner::Recipe/resolver_files>.
+C<resolver_files()> of L<Provisioner::Recipe>.
 
 Returns a map from the file in the configuration directory to its name in
 F</etc/systemd/resolved.conf.d>, as a list.

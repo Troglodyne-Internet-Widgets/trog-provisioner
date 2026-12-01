@@ -15,7 +15,7 @@ use List::Util();
 
 =head1 Provisioner::Recipe::ufw
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         ufw:
@@ -50,7 +50,7 @@ Refuses a configuration in which two recipes bind one address on one port,
 before any target runs.  It also refuses a second recipe on a port that one
 recipe binds on every address.  Each recipe claims its ports in C<listeners>,
 from its C<rate_limits> and its C<listens>.  See
-L<Provisioner::Recipe/listens>.  C<bin/new_config> adds the claims of the
+C<listens()> of L<Provisioner::Recipe>.  C<bin/new_config> adds the claims of the
 other domains on the same guest, so the check covers the guest and not only
 the domain.  The error names the port, the addresses and the recipes that
 claim them.  One recipe on 127.0.0.1 and another on an external address of
@@ -110,7 +110,7 @@ sub enrich {
 
 If two recipes name different limits for one port in C<rate_limits>, returns
 the higher limit.  Any other disagreement goes to
-L<Provisioner::Recipe/resolve_conflict>, which dies.
+C<resolve_conflict()> of L<Provisioner::Recipe>, which dies.
 
 =over 4
 

@@ -187,7 +187,7 @@ trog-provisioner/
 4. **Symlinks**: Link configs from install_dir to system locations when feasible, this simplifies backup/restore operations.
 5. **Dependencies**: List all package dependencies explicitly in `deps()`
 6. **Validation**: Declare what the recipe takes in `args()` -- required fields, types, defaults and descriptions -- rather than checking them in perl. Override `enrich()`, never `validate()`, for what a schema cannot express.
-7. **Documentation**: Include POD with SYNOPSIS showing yaml config example
+7. **Documentation**: Include POD with a CONFIGURATION section showing a yaml config example.  Not SYNOPSIS: the release tests compile each SYNOPSIS as perl
 
 ## Common Patterns
 

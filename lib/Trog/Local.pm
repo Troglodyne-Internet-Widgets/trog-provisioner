@@ -25,6 +25,9 @@ Trog::Local - this machine, the one that a guest fetches its payload from
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $domain, $domain_dir, $pubkey, $guest_ip, $hv );
+
     use Trog::Local();
 
     my $this_machine = Trog::Local->new();
@@ -475,7 +478,9 @@ sub guest_keys_error {
 
 =head1 SEE ALSO
 
-L<Trog::Machine>, L<Trog::HV>, L<Trog::Guest>
+L<Trog::Machine>
+L<Trog::HV>
+L<Trog::Guest>
 
 =cut
 

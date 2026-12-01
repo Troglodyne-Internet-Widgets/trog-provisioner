@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::gogs
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         gogs:
@@ -127,7 +127,7 @@ F<app.ini>, it takes the key out of the old one.  It makes a new key only when
 there is no key.  If you set C<secret_key> in F<recipes.yaml>, that value
 replaces the key on the guest.  Use this for a key that you keep somewhere else.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

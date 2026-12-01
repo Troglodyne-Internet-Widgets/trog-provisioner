@@ -29,6 +29,8 @@ use IPC::Run3();
 
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('git-hooks/post-commit');
 
 my $dir  = tempdir( CLEANUP => 1 );
 my $repo = "$dir/repo";

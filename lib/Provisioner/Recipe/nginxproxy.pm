@@ -13,7 +13,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::nginxproxy
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 The flat interface puts proxy_uri and static_dir at the top level:
 
@@ -161,7 +161,7 @@ sub args {
             },
 
             # The flat interface, which enrich turns into the two vhosts in the
-            # SYNOPSIS.  The schema names these so that bin/recipes prints them.
+            # CONFIGURATION.  The schema names these so that bin/recipes prints them.
             proxy_uri  => { type => 'string', description => 'Where to send what this domain does not serve from disk: a socket path under the install directory, or an http:// URI.  Generates a port 80 vhost redirecting to HTTPS and a 443 vhost proxying here, so it is the whole configuration for the usual arrangement.  Use vhosts instead to say anything more.' },
             static_dir => { type => 'string', description => 'Files served straight from disk, as a path under the install directory.  Goes into the generated 443 vhost alongside proxy_uri; see that field for when to use vhosts instead.' },
 
@@ -184,7 +184,7 @@ Returns %opts ready for the templates.
 =item *
 
 If vhosts is not set and proxy_uri or static_dir is, it makes vhosts from them
-as the SYNOPSIS describes.
+as the CONFIGURATION describes.
 
 =item *
 

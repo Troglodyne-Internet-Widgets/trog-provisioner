@@ -18,7 +18,7 @@ use File::Slurper();
 Provisioner::Recipe::vm - the virtual machine itself: its size, what its disks
 take, and the hypervisor XML that defines it.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     _base:
         _global:
@@ -56,7 +56,7 @@ depends on this one.  See L<Provisioner::DistroRecipe>.
 libvirt accepted most of these attributes before qemu implemented them.  So a
 setting that this hypervisor is too old for gives one of two results.  The
 domain is defined and does not start, or it starts and silently does something
-else.  So C<enrich> asks L<Trog::HV/supports> about each setting.  It leaves out
+else.  So C<enrich> asks C<supports()> of L<Trog::HV> about each setting.  It leaves out
 each one that this machine does not take, and prints a message about it.
 
 The throttles are the exception.  Any other setting that fails open only leaves
@@ -84,7 +84,7 @@ PCI NIC after its hotplug slot, and F<templates/files/vm.domain.xml.tt> pins
 those slots so the names are the same on every build.  A q35 guest has no such
 slot, and libvirt places the interfaces itself, so the address is left out and
 the kernel names them after the path.  Either way the guest ends up calling
-them what L<Trog::HV/nic_names> says, because the network configuration matches
+them what C<nic_names()> of L<Trog::HV> says, because the network configuration matches
 on the MAC address and renames the interface.  See
 F<templates/ubuntu/files/ubuntu.network-config.tt>.
 

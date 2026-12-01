@@ -13,7 +13,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::pdns
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         pdns:
@@ -214,7 +214,7 @@ it.  So on the stub, the guest cannot resolve its own name.
 
 A guest that holds its own zone lists this recipe, and
 L<Provisioner::Recipe::registrar> refuses one that does not.  See
-L<Provisioner::Recipe::registrar/authority_of>.
+C<authority_of()> of L<Provisioner::Recipe::registrar>.
 
 =over 4
 
@@ -287,7 +287,7 @@ sub args {
 
 The credentials with which lexicon on this guest writes the zone of
 C<$opts{domain}>, through the API proxy on its unix socket.  See
-L<Provisioner::Recipe::registrar/lexicon_credentials> for the keys that come
+C<lexicon_credentials()> of L<Provisioner::Recipe::registrar> for the keys that come
 back.
 
 The token is in C<key_file>, at C<token_path> of the domain.  The fragment of
@@ -330,7 +330,7 @@ sub socket_credentials {
 =head2 client_credentials(guest, name)
 
 What lexicon needs on another guest to write C<$name> through the proxy on
-C<$guest>, as L<Provisioner::Recipe::registrar/lexicon_credentials> returns it.
+C<$guest>, as C<lexicon_credentials()> of L<Provisioner::Recipe::registrar> returns it.
  The token is in C<key_file>, which C<issue_grant> puts there.
 
 C<opts> is C<--resolve-zone-name>, so that lexicon asks the DNS for the zone.
@@ -623,7 +623,7 @@ sub restores {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         # The sqlite database that holds every zone record of the guest.  After
         # a provision it differs from the zonefile, because lexicon writes the
@@ -642,7 +642,6 @@ sub remote_files {
 }
 
 sub formatters {
-    my ($class) = shift;
     return (
         reverse_ip => Text::Xslate::html_builder(
             sub {

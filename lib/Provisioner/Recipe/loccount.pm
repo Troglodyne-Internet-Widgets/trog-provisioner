@@ -14,7 +14,7 @@ my $RELEASE = qr/\A \d+ [.] \d+ (?: [.] \d+ )? \z/;
 
 =head1 Provisioner::Recipe::loccount
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         loccount:
@@ -56,7 +56,7 @@ L<Provisioner::Recipe::Ubuntu::loccount> lists the packages.
 The schema of the options: C<version>, the tag of loccount to build, such as
 C<2.28>, which is also the default.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

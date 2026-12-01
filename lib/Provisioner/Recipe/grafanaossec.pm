@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::grafanaossec - the alerts of the OSSEC manager, drawn.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector: ~
@@ -91,7 +91,7 @@ alerts and telegraf reads them.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %args = $recipe->args();
 

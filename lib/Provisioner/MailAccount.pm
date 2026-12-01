@@ -28,11 +28,14 @@ Provisioner::MailAccount - the mail accounts of a guest
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $d, $n, $guest, $password, $store );
+
     my $line = Provisioner::MailAccount::passwd_line(
         domain => 'example.test', name => 'someone', gecos => 'Some One', password => 'x',
     );
 
-    Provisioner::MailAccount::add( domain => $d, name => $n, guest => $guest, ... );
+    Provisioner::MailAccount::add( domain => $d, name => $n, guest => $guest, password => $password, secrets => $store );
 
 =head1 DESCRIPTION
 
@@ -182,7 +185,7 @@ sub check_domain ($domain) {
 
 The line of the passwd-file for one account.  Takes C<domain>, C<name>,
 C<gecos>, and either C<password>, which it hashes with
-L<Provisioner::Utils/dovecot_password_hash>, or C<hash>.  Takes C<uid> and
+C<dovecot_password_hash()> of L<Provisioner::Utils>, or C<hash>.  Takes C<uid> and
 C<gid> together, or neither.  Without them, the line holds the placeholders
 that the build replaces with the uid of dovecot and the gid of its group.  Dies
 when only one of the two is given.  Dies on a name, a domain or a gecos that
@@ -587,7 +590,7 @@ effect.
 =back
 
 Returns Str, the path of the file that it wrote, as
-L<Provisioner::Cookbook/record_setting> returns it.
+C<record_setting()> of L<Provisioner::Cookbook> returns it.
 
     Provisioner::MailAccount::add_to_configuration( 'mail.test.test', 'someone', password => $ref, gecos => 'Some One' );
 
@@ -614,7 +617,7 @@ file to edit.
 =back
 
 Returns Str, the path of the file that it wrote, as
-L<Provisioner::Cookbook/record_setting> returns it.
+C<record_setting()> of L<Provisioner::Cookbook> returns it.
 
     Provisioner::MailAccount::remove_from_configuration( 'mail.test.test', 'someone' );
 
@@ -900,7 +903,7 @@ sub kick ( $guest, $address ) {
 
 The password of an account.  With C<stdin>, one line of standard input, which
 follows the credentials block that C<--credentials> reads.  Otherwise it asks at
-the terminal with no echo, two times, through L<Trog::Credentials/typed_twice>.
+the terminal with no echo, two times, through C<typed_twice()> of L<Trog::Credentials>.
 Dies on an empty password, because an empty one lets nobody in or everybody.
 
 =over 4

@@ -17,7 +17,7 @@ use Provisioner::IPPool();
 
 =head1 Provisioner::Recipe::openvpnclient
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 
@@ -195,7 +195,7 @@ Those names do not say which tunnel is which, and the fragment has no name to
 wait on.
 
 The name is a hash, not the domain, because the kernel limits an interface name
-to fifteen characters.  A domain is often longer.  L<Trog::HV::Libvirt/guest_mac>
+to fifteen characters.  A domain is often longer.  C<guest_mac()> of L<Trog::HV::Libvirt>
 makes the same trade for a MAC address, with the same two properties.  One
 domain gets the same interface on every rebuild, and two domains do not collide.
 
@@ -246,7 +246,7 @@ sub enrich {
 
 With C<issue_from>, the certificate and the static address that that server
 issues to C<$domain>, as C<grants> in L<Provisioner::Recipe> says.  See
-L<Provisioner::Recipe::openvpn/issue_grant>.  Without it, nothing.
+C<issue_grant()> of L<Provisioner::Recipe::openvpn>.  Without it, nothing.
 
 Returns the grant as a list of one hash reference, or an empty list.
 
@@ -283,7 +283,7 @@ sub joins_network_of {
 =head2 $recipe->grant_terms($grant, %opts)
 
 The static address of the client of C<$grant> and the C<server> block that it
-connects to, as L<Provisioner::Recipe::openvpn/issue_grant> takes them.  The
+connects to, as C<issue_grant()> of L<Provisioner::Recipe::openvpn> takes them.  The
 address is C<auto>: the server chooses it out of the bin of the C<ip_pool>
 whose C<via> it is, and a client that has one there keeps it.  No address
 database holds it.  See L<Provisioner::Recipe::openvpn/Static addresses>.

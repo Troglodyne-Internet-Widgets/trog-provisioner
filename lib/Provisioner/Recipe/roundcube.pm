@@ -16,7 +16,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::roundcube
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 
@@ -60,7 +60,7 @@ recipe requires mail, so the plugin always has a server.  See
 L<Provisioner::Recipe::mail/Sieve scripts, and ManageSieve>.
 
 TLS uses the certificate provided by the 'letsencrypt' recipe.  The C<webmail>
-name is declared in L<Provisioner::Recipe/subdomains>, not written into the
+name is declared in C<subdomains()> of L<Provisioner::Recipe>, not written into the
 aliases of the domain.
 
 Requires the nginx and mail recipes.
@@ -133,7 +133,7 @@ Returns a map from each template to the file that it renders, as a list.
 =cut
 
 sub template_files {
-    my ( $class, @modules ) = @_;
+    my ( undef, undef ) = @_;
     return (
         'roundcube.config.inc.php.tt' => 'config.inc.php',
         'roundcube.fpm.ini.tt'        => 'fpm.ini',
@@ -191,7 +191,7 @@ sub tests {
 The C<roundcube-auth> jail that fail2ban ships, which bans a host whose logins
 to the webmail fail too often.  Roundcube logs a failed login to the journal
 from php-fpm, which runs as the service user, so the jail reads every journal
-and not only the system one.  See L<Provisioner::Recipe/jails>.
+and not only the system one.  See C<jails()> of L<Provisioner::Recipe>.
 
 Returns the one jail and its settings, as a list of a name and a hash
 reference.

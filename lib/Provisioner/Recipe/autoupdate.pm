@@ -14,7 +14,7 @@ my $ABSOLUTE_PATH = qr{\A / [^'\s]+ \z};
 
 =head1 Provisioner::Recipe::autoupdate
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 
@@ -51,7 +51,7 @@ The schema of the options: C<autorestart>, an absolute path, and
 C<reboot_window>, an object of the hours C<from> and C<to>, from 0 to 23.
 Neither is required.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

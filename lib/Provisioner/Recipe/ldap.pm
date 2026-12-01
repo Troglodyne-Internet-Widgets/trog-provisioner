@@ -16,7 +16,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::ldap
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         ldap:
@@ -158,7 +158,7 @@ The schema of the options: C<admin_password>, which is required and secret,
 C<base_dn>, C<port>, which is 636 by default, C<github>, the organization to
 keep accounts for, and C<users>, the accounts to seed.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -410,7 +410,7 @@ data directory, which the fetch copies back.  It is the same for every domain.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/backups/ldap/' => 'ldap',
     );

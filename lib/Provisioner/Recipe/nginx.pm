@@ -19,7 +19,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::nginx
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         nginx:
@@ -181,7 +181,7 @@ L<Provisioner::Recipe::nginxrelay/Media names> for what the relay does.
 
 =item * C<bin/provision> registers the media names on the relay with the public
 names, and the relay issues a second key, the media key, at
-L<Provisioner::Recipe::nginxrelay/media_key_path>.
+C<media_key_path()> of L<Provisioner::Recipe::nginxrelay>.
 
 =item * The vhost answers for a media name on 8080, where the relay fetches,
 and not on 8443, because nothing passes it through.
@@ -262,7 +262,7 @@ and the relay drops the address.  See L<Provisioner::Recipe::nginxrelay/Bans>.
 The relay also issues its host key, which this guest pins in
 F</etc/fail2ban/nginxrelay/DOMAIN.known_hosts>, so a ban never goes to a guest
 that only claims to be the relay.  The jails never ban the address of the
-relay.  That address is the one in L<Provisioner::IPPool/reachable_address>, and it
+relay.  That address is the one in C<reachable_address()> of L<Provisioner::IPPool>, and it
 goes into C<ignoreip> beside loopback.
 
 The jails of other recipes ban through ufw only, unless the recipe names them
@@ -582,7 +582,7 @@ sub proxied_names {
 With C<relay> and a public name, the registration of the names of C<$domain> on
 the relay, as C<grants> in L<Provisioner::Recipe> says.  The relay issues a key
 for it, and releases the names when the domain goes away.  See
-L<Provisioner::Recipe::nginxrelay/issue_grant> and L</Registration with a relay
+C<issue_grant()> of L<Provisioner::Recipe::nginxrelay> and L</Registration with a relay
 guest>.
 
 =over 4
@@ -619,7 +619,7 @@ of C<$domain> names a C<relay>, also with no public name.  The configuration
 that C<bin/destroy> reads is what the operator wrote, and another recipe can add
 the public names when the build resolves its dependencies, as
 L<Provisioner::Recipe::roundcube> does.  A release of a domain that registered
-nothing changes nothing.  See L<Provisioner::Recipe/revocations>.
+nothing changes nothing.  See C<revocations()> of L<Provisioner::Recipe>.
 
 =over 4
 
@@ -628,7 +628,7 @@ nothing changes nothing.  See L<Provisioner::Recipe/revocations>.
 =back
 
 Returns the revocation, a hash reference with C<guest> and what
-L<Provisioner::Recipe::nginxrelay/revoke_grant> returns, as a list of one, or
+C<revoke_grant()> of L<Provisioner::Recipe::nginxrelay> returns, as a list of one, or
 an empty list when the domain names no relay.
 
     my @revocations = $recipe->revocations('test.test');
@@ -650,7 +650,7 @@ Where the relay sends TLS and plain HTTP for the client of C<$grant>, the names
 that it sends there, the media names and the cached names, as page names,
 that it serves itself, and the ports of its own of the public names, each
 mapped to the names that list it, mapped to the port of the guest, as
-L<Provisioner::Recipe::nginxrelay/issue_grant> takes them.
+C<issue_grant()> of L<Provisioner::Recipe::nginxrelay> takes them.
 
 =over 4
 

@@ -92,10 +92,15 @@ sub do_stuff {
 ```
 
 ## POD Documentation
+
+The example configuration of a recipe goes under `CONFIGURATION`, not
+`SYNOPSIS`.  It is YAML, and the release tests compile every SYNOPSIS as perl.
+A module that perl calls keeps a SYNOPSIS of perl that compiles.
+
 ```perl
 =head1 Provisioner::Recipe::example
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         example:

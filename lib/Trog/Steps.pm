@@ -21,6 +21,9 @@ not its guest, and undo it
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $domain, %by_ref, $ip, $dryrun );
+
     # bin/provision, after the secrets are on the guest
     Trog::Steps->apply( $domain, when => 'secrets', secrets => \%by_ref );
 
@@ -33,7 +36,7 @@ not its guest, and undo it
 =head1 DESCRIPTION
 
 A recipe says what it needs done outside its guest in C<outside_steps>.  See
-L<Provisioner::Recipe/@steps = $recipe-E<gt>outside_steps($domain, %opts)> for
+C<outside_steps()> of L<Provisioner::Recipe> for
 what a step is.  This module finds the machine that each step names, asks the
 step for its actions, and runs each action that is not done yet.
 
@@ -48,7 +51,7 @@ give it.
 
 =item C<'hypervisor'>
 
-The hypervisor of this run, as L<Trog::HV/new> returns it.
+The hypervisor of this run, as C<new()> of L<Trog::HV> returns it.
 
 =item C<< { hypervisor => NAME } >>
 

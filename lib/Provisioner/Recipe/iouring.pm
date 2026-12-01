@@ -16,7 +16,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::iouring
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         iouring:
@@ -156,7 +156,7 @@ the guest, and not the value you gave it.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

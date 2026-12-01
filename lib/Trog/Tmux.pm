@@ -18,6 +18,9 @@ Trog::Tmux - show the state of a long run on the tmux window of its terminal
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $tty, $exit_status );
+
     use Trog::Tmux();
 
     my $badge = Trog::Tmux->badge('provision');

@@ -22,7 +22,7 @@ use Trog::Utils();
 
 =head1 Provisioner::Recipe::registrar
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     _base:
         registrar:
@@ -72,7 +72,7 @@ guest, with a token of its own.  See L<Provisioner::Recipe::pdns/Zones of other
 guests>.  C<bin/provision> makes the zone and the token when it builds this
 guest, and C<bin/destroy> removes them.  The setting names that guest, so
 C<bin/provision> builds that guest first.  See
-L<Provisioner::Cookbook/named_guests>.
+C<named_guests()> of L<Provisioner::Cookbook>.
 
 The guest asks the authority for the names in its own zone, and for the names
 of the authority itself where the authority holds its own zone.  A drop-in of
@@ -363,9 +363,9 @@ C<LEXICON_E<lt>TYPEE<gt>_E<lt>KEYE<gt>>.
 =back
 
 Where the guest holds the zone, it returns what
-L<Provisioner::Recipe::pdns/socket_credentials> returns for the pdns of the
+C<socket_credentials()> of L<Provisioner::Recipe::pdns> returns for the pdns of the
 guest.  Where another guest does, it returns what
-L<Provisioner::Recipe::pdns/client_credentials> returns for that guest.
+C<client_credentials()> of L<Provisioner::Recipe::pdns> returns for that guest.
 Otherwise it returns C<domain_credentials>.
 
 A registrar needs only a credential.  lexicon already knows where each of its
@@ -423,7 +423,7 @@ The answer is 1 where C<%opts> sets C<unmanaged>.  It is 0 where an account
 lists a zone that holds the domain, or where C<%opts> names a C<type>.
 Otherwise it asks at the terminal whether to build the domain anyway.  A yes
 writes C<unmanaged> into the file of the domain with
-L<Provisioner::Cookbook/record_setting>.  So the next run, and every later
+C<record_setting()> of L<Provisioner::Cookbook>.  So the next run, and every later
 caller in this run, gets 1 without a question, because the configuration that
 C<configuration_of> reads sets it now.
 
@@ -693,7 +693,7 @@ sub configured_zones ( $self, $domain ) {
 
 How lexicon writes C<$zone>, for C<%account>, which is what C<account_zones>
 maps C<$zone> to.  For an account with an C<authority>, it is what
-L<Provisioner::Recipe::pdns/client_credentials> returns for that guest.
+C<client_credentials()> of L<Provisioner::Recipe::pdns> returns for that guest.
 Otherwise it is C<configured_credentials>.
 
 Returns the credentials, as a list of key and value pairs, with the keys that
@@ -899,7 +899,7 @@ sub delegated_to {
 =head2 $recipe->grants($domain, %opts)
 
 What the pdns guests that serve C<$domain> grant it, as C<grants> in
-L<Provisioner::Recipe> says.  See L<Provisioner::Recipe::pdns/issue_grant>.
+L<Provisioner::Recipe> says.  See C<issue_grant()> of L<Provisioner::Recipe::pdns>.
 
 For a domain with an C<authority>, where this recipe holds the zone, the zone
 of the domain and its token, on the guest that C<delegated_to> names.  And for
@@ -917,7 +917,7 @@ C<client> and, for a grant of the zones of accounts, C<zones>.
 =cut
 
 sub grants {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     my $client = Provisioner::Utils::dns_name($domain);
     my @grants;
@@ -1206,7 +1206,7 @@ sub template_files {
 
 The drop-in that sends the names of the zone of the authority to it, when the
 registrar names an authority.  The C<resolver> target installs it before any
-recipe target.  See L<Provisioner::Recipe/resolver_files>.
+recipe target.  See C<resolver_files()> of L<Provisioner::Recipe>.
 
 Returns the map from the file to the name of the drop-in, as a list of one pair,
 or an empty list.
@@ -1237,7 +1237,7 @@ holds a zone.
 =cut
 
 sub required_recipes {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         lexicon => sub { return () },

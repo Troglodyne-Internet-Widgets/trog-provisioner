@@ -397,7 +397,7 @@ in the store, and everything that uses a key gets it back out.
 =head2 A domain keeps the key it has
 
 A key lasts as long as the domain does.
-L<Provisioner::Recipe::ubuntu/guest_keypair> makes one only for a domain that
+C<guest_keypair()> of L<Provisioner::Recipe::ubuntu> makes one only for a domain that
 has none, and gives the reasons.  C<seal_key> says why it overwrites the key in
 the store.
 
@@ -436,7 +436,7 @@ my sub store_path () {
 # L</THE KEY>.
 #
 # It overwrites the key in the store, and does not use
-# L<Trog::Secrets/remember>, which keeps the first answer forever.  A domain
+# C<remember()> of L<Trog::Secrets>, which keeps the first answer forever.  A domain
 # rebuilt from nothing, or a key replaced by hand, has a key the store has not
 # seen.  The store must hold that one.  A key that did not change seals to the
 # same bytes.
@@ -525,7 +525,9 @@ sub key_path {
 
 =head1 SEE ALSO
 
-L<Trog::Machine>, L<Trog::HV>, L<Trog::Secrets>
+L<Trog::Machine>
+L<Trog::HV>
+L<Trog::Secrets>
 
 =cut
 

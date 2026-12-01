@@ -29,6 +29,9 @@ Cinder disks
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $cloud_config, $config );
+
     # You do not build one directly.  A hypervisors.conf block that names a cloud makes one.
     my $hv = Trog::HV->new(cloud => 'openstack');
 
@@ -40,6 +43,12 @@ Cinder disks
 
 This backend builds guests on a cloud, through the Nova API.  The libvirt
 backend builds them on a machine, through libvirt.
+
+L<Trog::HV> chooses this backend and does the placement arithmetic.
+L<Trog::HV::Cloud> provisions a guest from what the calls of this backend
+return, and answers what every backend that builds by API answers the same
+way.  L<Trog::OpenStack::Auth> authenticates it, and L<Trog::HV::Libvirt> is
+the other backend.
 
 The terms change with the platform, and each difference changes what the
 backend can do:
@@ -75,7 +84,7 @@ libvirt guest does.  It uses the same source, and the key that F<bin/provision>
 put in the same C<authorized_keys>.
 
 The guest must be able to reach this machine.  That is a routing question, not
-a backend question.  L<Trog::Local/transfer_ips> finds which of our addresses
+a backend question.  C<transfer_ips()> of L<Trog::Local> finds which of our addresses
 the guest can reach, and F<bin/preflight> checks it.
 
 =head1 CLASS METHODS
@@ -251,7 +260,7 @@ names its flavor.
 =head2 client_module
 
 Returns Str, C<OpenStack::MetaAPI>, which
-L<Trog::HV/$module = $hv-E<gt>require_client> loads when a client is first
+C<require_client()> of L<Trog::HV> loads when a client is first
 built.
 
     my $module = $hv->client_module;
@@ -790,7 +799,7 @@ no reachable address, and does not return an address that never connects.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     # The lease is taken and ignored, so bin/provision calls either backend the
     # same way.
@@ -891,7 +900,7 @@ memory, and does not need to stop the guest.
 =cut
 
 sub create_snapshot {
-    my ( $self, $domain, $name, %opts ) = @_;
+    my ( $self, $domain, $name, undef ) = @_;
 
     my $server = $self->server($domain)
       or die "There is no guest called '$domain' to snapshot\n";
@@ -1203,7 +1212,7 @@ match on a cloud.  This says why in OpenStack's own terms.
 
 =head2 refusals
 
-As L<Trog::HV::Cloud/refusals>, with the reasons that Nova, Glance, Cinder and
+As C<refusals()> of L<Trog::HV::Cloud>, with the reasons that Nova, Glance, Cinder and
 Neutron make more precise.
 
 Returns a list of Str, each refused method paired with its reason.
@@ -1384,14 +1393,10 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV>, which chooses this backend and does the placement arithmetic.
-
-L<Trog::HV::Cloud>, which provisions a guest from what this backend's calls
-return, and answers what every backend that builds by API answers the same way.
-
-L<Trog::OpenStack::Auth>, which authenticates it.
-
-L<Trog::HV::Libvirt>, the other backend.
+L<Trog::HV>
+L<Trog::HV::Cloud>
+L<Trog::OpenStack::Auth>
+L<Trog::HV::Libvirt>
 
 =cut
 

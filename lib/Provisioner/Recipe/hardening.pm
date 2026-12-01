@@ -17,10 +17,10 @@ my $MODULE_NAME = qr/\A [\w-]+ \z/;
 Provisioner::Recipe::hardening - the sysctl values and the blocked kernel
 modules of every guest.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 Nobody has to configure this recipe.  Every distro recipe requires it, so every
-guest has it.  See L<Provisioner::DistroRecipe/required_recipes>.  To change a
+guest has it.  See C<required_recipes()> of L<Provisioner::DistroRecipe>.  To change a
 value for a domain, name it:
 
     somedomain:
@@ -104,7 +104,7 @@ The schema of the options: C<sysctl>, a map from each sysctl key to an integer,
 with a default for each key that L</sysctl> names, and C<blocked_modules>, a
 list of names of kernel modules.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

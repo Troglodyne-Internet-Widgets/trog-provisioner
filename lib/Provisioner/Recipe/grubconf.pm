@@ -12,7 +12,7 @@ use re '/aasx';
 
 Provisioner::Recipe::grubconf - set grub variables, such as the kernel command line.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     grubconf:
         grub_vars:
@@ -40,7 +40,7 @@ use parent qw{Provisioner::Recipe};
 The schema of the options: C<grub_vars>, which is required, a map of at least
 one variable name to a string.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::diskqueue
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         diskqueue:
@@ -137,7 +137,7 @@ the rule apply to nothing, and the guest test fails.
 =back
 
 Returns the schema of these options as a list of pairs, for
-L<Provisioner::Recipe/args>.
+C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

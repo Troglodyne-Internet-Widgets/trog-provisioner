@@ -15,7 +15,7 @@ my $SHA256  = qr/\A [\da-f]{64} \z/;
 
 =head1 Provisioner::Recipe::go
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         go:
@@ -64,7 +64,7 @@ The schema of the options: C<version>, the release of Go, and C<sha256>, the
 SHA-256 of its archive.  Each has a default, the release that this recipe was
 last checked against.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

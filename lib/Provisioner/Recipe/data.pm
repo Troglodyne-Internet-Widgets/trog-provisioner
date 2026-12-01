@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::data
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 This recipe takes no configuration.  C<_global> in recipes.yaml says where the
 files of a domain live on the guest, and where they come from:
@@ -102,7 +102,7 @@ The schema of the options: C<restores>, an object from each destination on the
 guest to an object of C<from>, which is required, C<owner> and C<mode>.  The
 C<restores> of each recipe fill it in.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

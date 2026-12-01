@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::deluged
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         deluged:
@@ -147,7 +147,7 @@ sub is_multi_tenant { return 0 }
 The schema of the options: C<web_port>, an integer of 1024 or more, 8112 by
 default, and C<ipv6>, a boolean, true by default.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -223,7 +223,7 @@ Returns one pair, from the path on the guest to the path in the salvage.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         # The torrent state only.  See "What survives a rebuild" above.
         '/var/lib/deluged/config/state/' => 'deluged/state/',

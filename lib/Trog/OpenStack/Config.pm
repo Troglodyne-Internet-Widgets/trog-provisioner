@@ -37,6 +37,8 @@ F<clouds.yaml>.  C<python-openstackclient> reads it, and Horizon gives it to you
 when you ask for credentials.  This module reads the same file, so these facts
 are in one file only.
 
+L<Trog::Config> says which configuration directory this looks in.
+
 A cloud comes back as a flat hash.  The file puts the credential under an
 C<auth> key and the rest at the top level.  No caller needs that difference, so
 the hash has one level.
@@ -91,8 +93,6 @@ not tell you what to fix.
 =cut
 
 sub file {
-    my ($class) = @_;
-
     my @tried = grep { $_ } (
         $ENV{OS_CLIENT_CONFIG_FILE},
         Trog::Config->path('clouds.yaml'),
@@ -211,7 +211,7 @@ sub load {
 
 =head1 SEE ALSO
 
-L<Trog::Config>, for the configuration directory this looks in.
+L<Trog::Config>
 
 =cut
 

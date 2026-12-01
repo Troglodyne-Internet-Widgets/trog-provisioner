@@ -289,21 +289,21 @@ without duplicates.  These go in:
 =over 4
 
 =item * What the configuration writes down, at any depth, which
-L<Trog::Secrets/needed> finds.
+C<needed()> of L<Trog::Secrets> finds.
 
 =item * What each recipe of each domain places from the store, which its
 C<guest_secrets> names.
 
 =item * The key of each configured domain, which opens the guest and which
-L<Trog::Guest/ref_for_key> names.
+C<ref_for_key()> of L<Trog::Guest> names.
 
 =item * The ssh host key of the guest of each configured domain, which
-L<Provisioner::Recipe::sshd/host_key_ref> names.  Every guest has that recipe,
+C<host_key_ref()> of L<Provisioner::Recipe::sshd> names.  Every guest has that recipe,
 and no configuration names it, so the loop over the recipes of a domain does
 not find it.
 
 =item * What a block of F<hypervisors.conf> names, such as a hypervisor's API
-token, which L<Trog::Hypervisors::Config/secret_references> finds.
+token, which C<secret_references()> of L<Trog::Hypervisors::Config> finds.
 
 =back
 
@@ -756,7 +756,7 @@ the value that the recipe uses.
 
 It returns only top-level fields that declare a default.  A nested default
 belongs to the object that declares it, and the validator applies it.  See
-L<Provisioner::Recipe/args>.
+C<args()> of L<Provisioner::Recipe>.
 
 =over 4
 
@@ -1160,14 +1160,14 @@ The configuration of each dependency becomes the merge of what the domain wrote
 and what each dependent gave it.
 
 Dies when two recipes of the list cannot be on one domain, as
-L<Provisioner::Recipe/exclusive_with> or
-L<Provisioner::Recipe/exclusive_on_machine_with> says, and names what required
+C<exclusive_with()> of L<Provisioner::Recipe> or
+C<exclusive_on_machine_with()> of L<Provisioner::Recipe> says, and names what required
 each.
 
 The list comes back in build order.  A dependency is added again each time
 something requires it.  The last mention counts, because the dependency must
 run after everything that requires it.  So the list goes through C<lastuniq>
-before it returns.  L<Provisioner::Recipe/is_module> says which entries are
+before it returns.  C<is_module()> of L<Provisioner::Recipe> says which entries are
 modules, and the caller filters them.
 
 C<domain> is required, and this dies without it.  Do not cover a missing domain
@@ -2149,7 +2149,7 @@ C<record_setting> for the C<_global> of the domain.
 
 It is for a setting that a person agreed to rather than typed: the size an
 operator accepted for a guest that fitted nowhere else.  See
-L<Trog::Hypervisors/select_for($domain, $config)>.
+C<select_for()> of L<Trog::Hypervisors>.
 
 =over 4
 
@@ -2217,7 +2217,7 @@ makes the file when there is none, and leaves everything else in it as it was.
 Returns the path it wrote.
 
 It is for a setting that a person agreed to at a prompt, so that the next run
-does not ask again.  See L<Provisioner::Recipe::registrar/zone_unmanaged>.
+does not ask again.  See C<zone_unmanaged()> of L<Provisioner::Recipe::registrar>.
 
 A file of a domain adds to F<recipes.yaml> and does not override it, so a value
 in F<recipes.yaml> would win over what this writes.  It refuses rather than
@@ -2268,7 +2268,7 @@ F<recipes.yaml>, and a domain overrides one in its own C<_global>.
 It is a schema and not six lines of perl because a schema validates, defaults,
 coerces and documents, and F<bin/recipes> can print it.  These settings were in
 F<ipmap.cfg> until they moved here, where every other setting a guest is built
-from already lived.  See L<Provisioner::Recipe/args> for the same argument
+from already lived.  See C<args()> of L<Provisioner::Recipe> for the same argument
 about a recipe.
 
 C<distro> is declared here and not by a recipe, because it decides which distro

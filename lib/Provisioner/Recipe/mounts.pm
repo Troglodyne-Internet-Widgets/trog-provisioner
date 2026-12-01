@@ -10,7 +10,7 @@ use re '/aasx';
 
 =head1 Provisioner::Recipe::mounts
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         mounts:
@@ -63,7 +63,7 @@ earlier.
 
 The salvage before a rebuild fetches nothing from under a share or a FUSE
 mount, because the files are not on the guest.  Back them up where they live.
-See L<Provisioner::Recipe/remote_mountpoints>.
+See C<remote_mountpoints()> of L<Provisioner::Recipe>.
 
 =cut
 
@@ -163,7 +163,7 @@ Returns a map from each template to the file that it renders, as a list.
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
 
     return (
         'mounts.fuse.service.tt' => 'fusemounts.txt',

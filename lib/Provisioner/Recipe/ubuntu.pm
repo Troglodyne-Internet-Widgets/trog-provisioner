@@ -34,7 +34,7 @@ use YAML::XS();
 
 Provisioner::Recipe::ubuntu - what it means for a guest to be an Ubuntu guest.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     _base:
         _global:
@@ -283,7 +283,7 @@ sub image_for {
 
 Returns the image for the LTS release that Canonical now says is supported.
 Returns undef if the request fails.  See
-L<Provisioner::DistroRecipe/current_image>.
+C<current_image()> of L<Provisioner::DistroRecipe>.
 
     my $url = $recipe->current_image();
 
@@ -417,7 +417,7 @@ The setup script goes I<inside> another file, not beside it.  cloud-init
 carries it by value, in C<write_files>.  So this method renders it, because the
 order of C<template_files> entries does not say which one renders first.
 C<render_raw> renders it without a second pass through C<validate>.  See
-L<Provisioner::Recipe/render_raw>.
+C<render_raw()> of L<Provisioner::Recipe>.
 
 C<users> are the users that cloud-init creates.  The public half of the guest
 key is added to the C<ssh_authorized_keys> of the user named C<admin_user>.
@@ -486,7 +486,7 @@ reboot, rkhunter reports C<systemd-logind> as a process that uses a deleted
 file every night.
 
 C<ssh_host_key> is the private host key of the guest, which
-L<Provisioner::Recipe::sshd/host_key_ref> names, as C<held> in
+C<host_key_ref()> of L<Provisioner::Recipe::sshd> names, as C<held> in
 L<Trog::Secrets> has it after F<bin/new_config> read the store.  The seed gives
 it to cloud-init, so that sshd offers that key from its first start, and not a
 key that cloud-init made up for the minutes before F<bin/provision> places it.
@@ -644,7 +644,7 @@ public half on the machine that holds the payload.  That is a change to a
 machine, not to a domain directory, so this recipe does not make it.
 C<bin/destroy> takes it back out.
 
-L<Provisioner::Utils/write_ssh_keypair> writes the pair in perl, not with
+C<write_ssh_keypair()> of L<Provisioner::Utils> writes the pair in perl, not with
 C<ssh-keygen>.  It also has the one fact about writing these that is not
 obvious.
 

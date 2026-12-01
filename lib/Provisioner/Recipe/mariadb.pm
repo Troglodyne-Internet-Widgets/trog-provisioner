@@ -13,7 +13,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::mariadb
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         mariadb:
@@ -207,7 +207,7 @@ directory, as a list of pairs.  It ignores both arguments.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/backups/mysql/' => 'mysql/',
     );

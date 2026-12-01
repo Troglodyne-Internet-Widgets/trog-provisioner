@@ -21,6 +21,7 @@ BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir(
 use File::Temp qw{tempdir};
 use Cwd();
 use File::Spec();
+use File::Path();
 use FindBin();
 use Time::HiRes();
 use Test::More;
@@ -711,9 +712,15 @@ subtest 'the compiled templates are kept in the checkout, and not in the home of
     open my $fh, '>', "$tdir/c.tt" or die $!;
     print {$fh} "c\n";
     close($fh) or die "Could not close $tdir/c.tt: $!";
+    my $cache   = "$root/.xslate_cache";
+    my $existed = -d $cache;
+    my %kept    = map { $_ => 1 } glob("$cache/*");
     Provisioner::Cookbook->load( 'ntp', distro => 'ubuntu' )->new( template_dirs => [$tdir], cache => 1 )->{tt}->render('c.tt');
-    ok( -d "$root/.xslate_cache", 'a recipe with the default options creates the directory in the checkout' );
+    ok( -d $cache, 'a recipe with the default options creates the directory in the checkout' );
     is( ( -d $home ? scalar( () = glob("$home/*") ) : 0 ), $before, 'and adds nothing to the home of the user' );
+
+    File::Path::remove_tree( grep { !$kept{$_} } glob("$cache/*") );
+    rmdir $cache or die "Could not remove $cache: $!" unless $existed;
 };
 
 done_testing();

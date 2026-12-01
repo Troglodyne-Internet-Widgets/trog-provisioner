@@ -29,7 +29,7 @@ use Trog::Config();
 Provisioner::Recipe::fetchcache - a pull-through cache for what guests download
 while they provision, so an upstream outage does not fail a build.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     fetchcache.test:
         fetchcache: {}
@@ -279,7 +279,7 @@ values use the units of nginx, for example C<10m>, C<1h> and C<365d>.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -466,7 +466,7 @@ Writes the vhost and the certificate that it presents, see C<certify>.
 
 =back
 
-C<%vars> are the template variables, as for L<Provisioner::Recipe/generate_files>.
+C<%vars> are the template variables, as for C<generate_files()> of L<Provisioner::Recipe>.
 
 Returns the names of the files that it wrote, as a list.  Dies as C<certify>
 dies.
@@ -585,8 +585,6 @@ Readonly my $AUTHORITY_DAYS   => 3650;
 Readonly my $CERTIFICATE_DAYS => 397;
 
 sub authority {
-    my ($class) = @_;
-
     my %paths = ( cert => Trog::Config->path('fetchcache-ca.crt'), key => Trog::Config->path('fetchcache-ca.key') );
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
@@ -611,7 +609,6 @@ there.
 =cut
 
 sub trusted_authority {
-    my ($class) = @_;
     my $cert = Trog::Config->path('fetchcache-ca.crt');
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_f)

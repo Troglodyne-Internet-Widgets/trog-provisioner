@@ -13,7 +13,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::claude
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         claude:
@@ -259,7 +259,7 @@ C<pr_assignee>; C<tui>, C<default> or C<fullscreen>; the status line in
 C<statusline_clocks>, a list of objects of C<zone> and C<label>, and
 C<compact_warn_at>; and C<restricted_user>.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -475,7 +475,7 @@ sub fetch_hosts {
 The classes for a GitHub release, so that a cache keeps the C<.deb> rather than
 fetching it once per guest.
 
-Returns the classes, as L<Provisioner::Recipe/github_release_classes> returns
+Returns the classes, as C<github_release_classes()> of L<Provisioner::Recipe> returns
 them.
 
     my @classes = $recipe->cache_classes();

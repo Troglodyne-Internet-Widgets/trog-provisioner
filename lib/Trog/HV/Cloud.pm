@@ -34,6 +34,9 @@ A backend under this class builds its guests by asking an API, as
 L<Trog::HV::OpenStack> asks Nova.  It is not a backend itself, and
 L<Trog::HV/backend_for(%opts)> never chooses it.
 
+L<Trog::HV> is the contract that every backend answers, and
+L<Trog::HV::OpenStack> is a backend built on this one.
+
 What a backend like that answers the same way whichever service it asks is
 here: that there is no machine to reach, no host to prepare, no seed drive, no
 address pool and no libvirt noun.  So is the way a guest gets provisioned: the
@@ -266,7 +269,7 @@ the snapshot lives in the disk.
 =cut
 
 sub rollback_possible {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     return eval { $self->domain_exists($domain) && !$self->is_reservation($domain) } ? 1 : 0;
 }
@@ -549,9 +552,8 @@ sub domain_exists ( $self, $name ) { return defined $self->server($name) ? 1 : 0
 
 =head1 SEE ALSO
 
-L<Trog::HV>, the contract every backend answers.
-
-L<Trog::HV::OpenStack>, a backend built on this one.
+L<Trog::HV>
+L<Trog::HV::OpenStack>
 
 =cut
 

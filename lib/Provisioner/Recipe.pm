@@ -382,7 +382,7 @@ gets C<modules> as the list of what is on this guest, and neither of these two
 is on it.
 
 They are also the only two that talk to a L<Trog::HV>.  Each one receives it
-from its caller and does not create it, see L<Provisioner::Recipe::vm/hv>.
+from its caller and does not create it, see C<hv()> of L<Provisioner::Recipe::vm>.
 Neither loads L<Trog::HV>, and this class has no accessor for it.  That keeps
 L<Sys::Virt> out of an ordinary recipe, so C<bin/recipes> does not need libvirt
 installed to print a schema.
@@ -430,7 +430,7 @@ sub is_multi_tenant { return 1 }
 
 The recipes that cannot be on one domain with this one, because both write the
 same thing, such as the vhost of the domain.  One of them would silently
-replace the other.  L<Provisioner::Cookbook/resolve_dependencies> refuses a
+replace the other.  C<resolve_dependencies()> of L<Provisioner::Cookbook> refuses a
 domain whose recipes, dependencies included, have both.  One side says it, and
 the check reads both.
 
@@ -450,7 +450,7 @@ sub exclusive_with { return () }
 
 The recipes that cannot be on one machine with this one, because both run a
 service that owns something of the machine, such as port 25.  So they cannot
-be on one domain either, and L<Provisioner::Cookbook/resolve_dependencies>
+be on one domain either, and C<resolve_dependencies()> of L<Provisioner::Cookbook>
 refuses that as it refuses C<exclusive_with>.  F<bin/new_config> also refuses a
 domain layered onto a host that has the other recipe.  Like the check of
 C<is_multi_tenant>, it compares a tenant with its host, not with the other
@@ -508,13 +508,13 @@ Three keys of a field are ours, and the validator ignores them.
 C<'x-secret' =E<gt> 1> marks a password, a token or a key; see C<secrets_in>.
 C<'x-not-guest' =E<gt> 1> marks a field whose value is a host name that is not
 a guest, such as a DNS zone, which can have the name of a domain of the
-installation.  L<Provisioner::Cookbook/named_guests> then does not take it for
+installation.  C<named_guests()> of L<Provisioner::Cookbook> then does not take it for
 a reference to that guest.
 C<'x-weak' =E<gt> 1> marks a field that can name another guest of the
 installation, when the guest builds and runs without that guest, as through a
 fetch cache that is down, and starts to use it on its own once it is up, or
 needs it only to save time while it builds.
-L<Provisioner::Cookbook/named_guests> reads it, and F<bin/provision> then
+C<named_guests()> of L<Provisioner::Cookbook> reads it, and F<bin/provision> then
 ignores a loop of guests that has such a field in it, because the loop resolves
 itself once all of them are up.  Leave it off a field whose guest a build needs,
 such as a repository to clone, and off one that the guest reads only when it is
@@ -590,14 +590,14 @@ bytes.  For L<Provisioner::Recipe::tmpfs>, it is a sizing string like C<50%>.
 One word has two meanings, and neither is a setting that every recipe receives.
 C<vm> already declares its own, and C<bin/recipes vm> prints it.  C<cpus> and
 C<memory> stay out for the same reason.  C<distro>, C<mirror> and C<cache> stay
-out because L<Provisioner::DistroRecipe/args> declares them.
+out because C<args()> of L<Provisioner::DistroRecipe> declares them.
 
 C<libdir> travels in the same hash and is not declared here either.  It lists
 the extra library directories that an operator names in C<_global>, so that
 recipes outside this checkout are found.  L<Provisioner::Cookbook> uses it
 when it reads the configuration, before any recipe exists.  See
-L<Provisioner::Cookbook/use_libdirs>.  C<bin/new_config> also gives it to
-L<Provisioner::Cookbook/template_dirs>.
+C<use_libdirs()> of L<Provisioner::Cookbook>.  C<bin/new_config> also gives it to
+C<template_dirs()> of L<Provisioner::Cookbook>.
 
 No recipe receives a setting that it does not declare.  C<takes> gives each
 recipe only the keys that its own C<schema> names, so that schema can refuse
@@ -715,11 +715,11 @@ hash it validates, so recipes do not have to declare them all.
 
 The global settings are not folded into C<args()>, on purpose.
 L<Provisioner::Cookbook/spec> calls C<args()>.  C<bin/recipes>,
-C<bin/new_guest --scaffold>, L<Provisioner::Cookbook/defaults>,
-L<Provisioner::DistroRecipe/global_defaults> and the C<hv_settings> of
+C<bin/new_guest --scaffold>, C<defaults()> of L<Provisioner::Cookbook>,
+C<global_defaults()> of L<Provisioner::DistroRecipe> and the C<hv_settings> of
 C<bin/new_config> all read what it returns.  A global declared there appears as
 a field of every recipe to scaffold.  Two of those callers read it directly and
-not through L<Provisioner::Cookbook/properties>, so hiding global settings at
+not through C<properties()> of L<Provisioner::Cookbook>, so hiding global settings at
 display time does not work either.
 
 Takes no arguments.
@@ -1119,7 +1119,7 @@ the configuration leaves out.  In some cases, you can then leave the dependency
 out of the configuration entirely.
 
 An override is not expected to append to the list of the base class.
-L<Provisioner::Cookbook/resolve_dependencies>, which C<bin/new_config> and
+C<resolve_dependencies()> of L<Provisioner::Cookbook>, which C<bin/new_config> and
 C<bin/new_guest> use, calls this version directly as a function on each recipe,
 not as a method.  Then it calls the method of the recipe, and merges the two
 lists.  So an override returns what its own recipe requires, and the base class
@@ -2417,7 +2417,7 @@ Returns a list of pairs, from each destination on the guest to a HashRef as abov
 =cut
 
 sub restores {
-    my ( $self, %opts ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 
@@ -2485,7 +2485,7 @@ lands.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return ();
 }
 
@@ -2518,7 +2518,7 @@ Returns a list of pairs of Str.
 =cut
 
 sub template_files {
-    my ( $self, @recipes ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 
@@ -2615,7 +2615,7 @@ Returns a list of Str, the names of the modules.
 =cut
 
 sub testdeps {
-    my ( $self, @modules ) = @_;
+    my ( $self, undef ) = @_;
     return ();
 }
 
@@ -2794,7 +2794,7 @@ sub quiet_secrets ( $class, $fragment, @secrets ) {
 
 Returns a pair C<[ $path, $value ]> for each value in C<%config> that the
 C<schema> of this recipe marks C<'x-secret' =E<gt> 1>, and that is a string
-with something in it.  C<$path> is spelled as L<Trog::Utils/slots_in> spells
+with something in it.  C<$path> is spelled as C<slots_in()> of L<Trog::Utils> spells
 it, such as C<repos_from[0].token>.  The config is raw: nothing is validated or
 defaulted, so this works on a configuration as it is written.
 
@@ -2982,7 +2982,7 @@ user owns the files of the domain and runs the application.  Most recipes
 expect a user that is not the admin.  So set it, on a test guest as on a
 production host.
 
-C<admin_home> defaults here too, to what L<Provisioner::Cookbook/admin_home>
+C<admin_home> defaults here too, to what C<admin_home()> of L<Provisioner::Cookbook>
 returns.  So a template that writes into the home of the admin names
 C<admin_home>, and never F</home/>C<admin_user>.
 

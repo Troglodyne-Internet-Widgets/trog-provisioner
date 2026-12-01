@@ -62,6 +62,10 @@ An application credential has no username and no password.  It is an id and a
 secret that Keystone issues, for one project.  So the parent has nothing to
 send.
 
+L<Trog::OpenStack::Config> reads the credential.  L<Trog::OpenStack::UserAgent>
+makes sure that the connection checks the certificate.  C<service> and
+C<services> are inherited from L<OpenStack::Client::Auth::v3>.
+
 This module sends the application credential request instead.  After the token
 arrives, the parent does the work.  C<service> finds a service type in the
 catalog and returns an L<OpenStack::Client> for it.  C<services> lists the
@@ -102,7 +106,7 @@ our $EXPIRY_MARGIN = 300;
 =back
 
 Authenticates against a cloud from F<clouds.yaml>, and returns a new object.
-C<$name> goes to L<Trog::OpenStack::Config/load>, so the default is
+C<$name> goes to C<load()> of L<Trog::OpenStack::Config>, so the default is
 C<$OS_CLOUD>, or the only cloud in the file.  C<%args> goes to C<new>, after
 the values from the file, so it overrides them.
 
@@ -343,12 +347,12 @@ sub new {
 
 =over 4
 
-=item cloud - HashRef - a cloud as L<Trog::OpenStack::Config/load> returns it
+=item cloud - HashRef - a cloud as C<load()> of L<Trog::OpenStack::Config> returns it
 
 =back
 
 Returns the application credential secret of C<$cloud>, which is a cloud as
-L<Trog::OpenStack::Config/load> returns one.  A secret written out is itself.
+C<load()> of L<Trog::OpenStack::Config> returns one.  A secret written out is itself.
 A C<secret:> reference comes back as a code reference that fetches it from
 F<secrets.kdbx> when it is called, so a run that never asks Keystone for a
 token never opens the store.  Dies at once when the reference is malformed.
@@ -441,12 +445,9 @@ C<service> and C<services> do not need L<OpenStack::MetaAPI>.
 
 =head1 SEE ALSO
 
-L<Trog::OpenStack::Config>, which reads the credential.
-
-L<Trog::OpenStack::UserAgent>, which makes sure that the connection checks the
-certificate.
-
-L<OpenStack::Client::Auth::v3>, whose C<service> and C<services> this inherits.
+L<Trog::OpenStack::Config>
+L<Trog::OpenStack::UserAgent>
+L<OpenStack::Client::Auth::v3>
 
 =cut
 

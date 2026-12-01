@@ -110,9 +110,9 @@ backend can talk to the machine it runs on.
 
 =head2 client_module
 
-Returns L<Sys::Virt>, which L<Trog::HV/$module = $hv-E<gt>require_client> loads
+Returns L<Sys::Virt>, which C<require_client()> of L<Trog::HV> loads
 when the connection is first opened.  It is not installed on an installation
-whose fleet is all clouds, and L<< /$result = $hv->check_sys_virt_in_step() >> is where a
+whose fleet is all clouds, and C<check_sys_virt_in_step()> is where a
 fleet with a libvirt hypervisor finds out that it has the wrong one.
 
     my $module = $hv->client_module;
@@ -145,7 +145,7 @@ L</config_keys>
 
 =back
 
-Returns Trog::HV::Libvirt, a new object for this backend.  L<Trog::HV/candidate> calls it after it
+Returns Trog::HV::Libvirt, a new object for this backend.  C<candidate()> of L<Trog::HV> calls it after it
 selects this backend for the options.
 
 C<uri> defaults to C<qemu:///system>.  See L</explicit> for what the default
@@ -2152,7 +2152,7 @@ C<build> dies when a list names something that is not a bridge, when a bridge
 is named twice, when a static adapter has no pool, when the first has no
 gateway, and when a pool or a gateway is for a bridge that C<static_nics> does
 not name.  L<Trog::Hypervisors> refuses a block that still names the keys that
-these replaced: see L<Trog::HV/replaced_keys>.
+these replaced: see C<replaced_keys()> of L<Trog::HV>.
 
 =head1 GUEST IDENTITY
 
@@ -3432,7 +3432,7 @@ sub guest_network_xml ( $, $plan, $uuid = undef ) {
 =back
 
 The actions that make the network of C<\%plan> on the system daemon of this
-hypervisor, for L<Trog::Steps/run>, in order:
+hypervisor, for C<run()> of L<Trog::Steps>, in order:
 
 =over 4
 
@@ -3871,7 +3871,7 @@ it runs for every guest, and most guests have no share.  The guest that has one
 asks: see L</virtiofsd_version>.
 
 On a session URI it does not install the program, because a guest there has no
-virtiofs share: see L<Provisioner::Recipe::vm/enrich>.
+virtiofs share: see C<enrich()> of L<Provisioner::Recipe::vm>.
 
     $hv->prepare_host('/usr/local/libexec/virtiofs-better');
 
@@ -4024,7 +4024,7 @@ result is the first address in C<ips> in the configuration, the bridged static
 address of the guest.
 
 A guest with no C<ips> has only its lease, which
-L<Provisioner::IPPool/offers> explains.  This machine reaches that lease when
+C<offers()> of L<Provisioner::IPPool> explains.  This machine reaches that lease when
 it is a guest of the same hypervisor, on the same NAT network: see
 C<on_nat_network>.  Then the result is C<$lease_ip>.  Dies if neither is so.
 
@@ -4367,7 +4367,7 @@ of a domain later, in C<bin/new_config>, so preflight cannot know whether a
 guest with a share will be built here.  The program is the evidence that one
 can be: L</prepare_host($virtiofs)> installs it before the first guest of the
 system daemon.  Without it, this hypervisor has built no guest yet, and the
-build of a guest with a share asks again, in L<Provisioner::Recipe::vm/enrich>.
+build of a guest with a share asks again, in C<enrich()> of L<Provisioner::Recipe::vm>.
 
 Returns HashRef, with C<ok>, C<what> and C<fix>.
 
@@ -5394,7 +5394,7 @@ none.
 =cut
 
 sub would_provision {
-    my ( $self, $config, %opts ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $domain = $config->param('domain');
     my $plan   = q{};
@@ -5410,7 +5410,7 @@ sub would_provision {
 A runner is a guest that builds guests: see L<Provisioner::Recipe::trogrunner>.
 It can have an account of its own on a hypervisor, with a pool that has a quota
 and sudo for only what a build runs.  The methods here make that account and
-take it away.  Each returns actions for L<Trog::Steps/run>, so each change asks
+take it away.  Each returns actions for C<run()> of L<Trog::Steps>, so each change asks
 first whether it is there, and a second run changes nothing.
 
 They run as the account of this object, which needs sudo for everything.  That
@@ -5481,7 +5481,7 @@ need root are left out on purpose, and the account cannot run them:
 
 =over 4
 
-=item * The address sweep of L<Provisioner::IPPool/ensure_seeded>, which runs
+=item * The address sweep of C<ensure_seeded()> of L<Provisioner::IPPool>, which runs
 C<sudo sh -c>.  That is root for any command, and cannot be narrowed.  Without
 it, the sweep finds nothing, and the pool of the runner starts empty.  A
 runner that takes DHCP addresses for its guests does not need it.

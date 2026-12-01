@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 =head1 Provisioner::Recipe::admincode
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 
@@ -176,7 +176,7 @@ objects that each have an C<api_url>, a secret C<token> and C<repos_for>, a
 list of the users and organizations to clone.  Both are required.
 C<extra_pkgs> is an optional list of packages.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 

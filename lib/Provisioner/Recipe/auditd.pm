@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::auditd - log changes to system files and domain files with auditd.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 In recipes.yaml:
 

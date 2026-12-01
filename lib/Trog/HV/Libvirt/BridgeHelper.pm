@@ -19,6 +19,10 @@ Trog::HV::Libvirt::BridgeHelper - qemu-bridge-helper, its ACL in
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+use v5.36;
+my ( $hv, $helper );
+
     use Trog::HV::Libvirt::BridgeHelper();
 
     my @steps = (
@@ -35,6 +39,10 @@ Everything here is about one program of QEMU and the file that it reads.  None
 of it is about addresses: which bridge a guest is on, and what address it gets
 there, is the business of L<Trog::HV/static_pools> and L<Provisioner::IPPool>.
 This module only decides whether an account may put a guest on a bridge at all.
+
+L<Trog::HV::Libvirt/RUNNER ACCOUNTS> and C<check_bridge_acl()> of
+L<Trog::HV::Libvirt> use this module.  F<qemu-bridge-helper.c>, in the source of QEMU, is the
+helper itself.
 
 =head2 Why there is a qemu-bridge-helper at all
 
@@ -91,7 +99,7 @@ which this module owns whole, and one C<include> line for it in
 F<bridge.conf>.  That line is the only change to the file that the
 distribution and the administrator own.  This module writes only plain
 C<allow> and C<include> lines, and it rewrites F<bridge.conf> through
-L<Trog::Machine/rewrite_lines>, which refuses to write from a read that failed.
+C<rewrite_lines()> of L<Trog::Machine>, which refuses to write from a read that failed.
 
 configd, which gives a file without a F<conf.d> one, does not fit here.  It
 builds the file when a service starts, and no service reads this file: qemu
@@ -242,7 +250,7 @@ sub refused ( $rules, @bridges ) {
 
 =back
 
-Returns a list of HashRef: the actions, for L<Trog::Steps/run>, that let C<$user> put the guests of its
+Returns a list of HashRef: the actions, for C<run()> of L<Trog::Steps>, that let C<$user> put the guests of its
 session on each of C<@bridges>, in order:
 
 =over 4
@@ -338,7 +346,7 @@ sub allow_only_steps ( $hv, $user, @bridges ) {
             },
             do => sub {
                 $hv->run_sudo_or_die( qw{install -d -m 0755}, File::Basename::dirname($acl) );
-                $hv->rewrite_lines( $acl, keep => sub ($line) { 0 }, add => [ map { "allow $_" } @bridges ] );
+                $hv->rewrite_lines( $acl, keep => sub ($) { 0 }, add => [ map { "allow $_" } @bridges ] );
             },
         },
         include_step( $hv, $user ),
@@ -540,8 +548,8 @@ sub has_capability ( $hv, $helper ) {
 
 =head1 SEE ALSO
 
-L<Trog::HV::Libvirt/RUNNER ACCOUNTS>, L<Trog::HV::Libvirt/check_bridge_acl>,
-F<qemu-bridge-helper.c> in the source of QEMU.
+L<Trog::HV::Libvirt/RUNNER ACCOUNTS>
+L<Trog::HV::Libvirt>
 
 =cut
 

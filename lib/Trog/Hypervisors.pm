@@ -40,6 +40,10 @@ F<provision.conf> describes a I<guest>: how much memory it wants, which packages
 go on it, who administers it.  None of that decides which machine runs it.  A
 guest definition that names a hypervisor cannot move.
 
+L<Trog::Hypervisors::Config> reads F<hypervisors.conf>, the file below.  C<load>, C<default_path>,
+C<configured>, C<names> and C<secret_references> are its subs, not this
+module's.
+
 So the fleet has its own file.  F<hypervisors.conf>, in
 F</etc/trog-provisioner>, is an INI file with one block per hypervisor.  Give
 each block any name you like:
@@ -158,7 +162,7 @@ my sub check_network ( $domain, $hv, %opts ) {
 =back
 
 Returns the hypervisor that runs a guest, made current.  I<Made current> means
-that L<Trog::HV/new> returns it from then on.  Every tool that acts on an
+that C<new()> of L<Trog::HV> returns it from then on.  Every tool that acts on an
 existing guest, and does not create one, uses this.  Takes C<hypervisor>,
 C<hvconf>, C<domain_dir> and C<config>, all optional, and C<missing_ok> and
 C<must_answer>.
@@ -275,7 +279,7 @@ Returns one hypervisor by name, built but not made current.  Dies if the file
 does not name it, because a typo in C<hypervisor=> must not put a guest
 somewhere else.  Also dies if its block has the key of more than one kind of
 hypervisor, C<libvirt_uri>, C<cloud> or C<linode_token>, or of none, which
-L</$class = $fleet-E<gt>backend_of($name)> is where it finds out.
+C<backend_of()> is where it finds out.
 
 Returns a Trog::HV.
 
@@ -305,7 +309,7 @@ sub hypervisor {
 Returns the backend class that a block describes, without building it.  Dies if
 the file does not name the block, if the block has the key of more than one kind
 of hypervisor, or if it has none of them.  Also dies if it has a key of
-L<Trog::HV/replaced_keys>, with what to name instead.
+C<replaced_keys()> of L<Trog::HV>, with what to name instead.
 
 F<bin/preflight> asks this of every block, so a file that cannot be built on is
 reported before a run rather than when something reaches that block.  Which is
@@ -413,10 +417,10 @@ sub hosting {
 # A L<Trog::Guest> for the guest of C<$domain> that is up, as its admin user,
 # with its key from the store.  A class method: it loads the fleet that
 # C<default_path> names.  Without a fleet, it asks the hypervisor that
-# L<Trog::HV/new> returns.
+# C<new()> of L<Trog::HV> returns.
 #
 # The guest of a domain in C<_shared> is the guest of its host, which
-# L<Provisioner::Cookbook/host_of> names.
+# C<host_of()> of L<Provisioner::Cookbook> names.
 #
 # It takes the options of C<locate_guest>.
 # @param   domain  Str  the domain of the guest
@@ -460,7 +464,7 @@ sub guest_of_with_agent {
 # Where the guest of C<$domain> is, for C<guest_of> and C<guest_of_with_agent>.
 #
 # The guest of a domain in C<_shared> is the guest of its host, which
-# L<Provisioner::Cookbook/host_of> names.  The admin user comes from the
+# C<host_of()> of L<Provisioner::Cookbook> names.  The admin user comes from the
 # F<provision.conf> of the guest, and is C<root> without one.  The address is the
 # guest itself, also for a domain behind a relay, whose public names reach the
 # relay.  Without a hypervisor that has the guest, the directory is under
@@ -793,8 +797,8 @@ sub offer {
 
 =head1 SEE ALSO
 
-L<Trog::HV>, and L<Trog::Hypervisors::Config>, which reads the file: C<load>,
-C<default_path>, C<configured>, C<names> and C<secret_references> are its.
+L<Trog::HV>
+L<Trog::Hypervisors::Config>
 
 =cut
 

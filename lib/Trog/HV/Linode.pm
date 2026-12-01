@@ -22,7 +22,7 @@ use Provisioner::Vars();
 
 Trog::HV::Linode - the Linode backend: a guest is a Linode, bought by the month
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     ; hypervisors.conf
     [linode]
@@ -37,6 +37,9 @@ This backend builds each guest as a Linode, through the Linode API, with
 L<Linode::API>.  It is a L<Trog::HV::Cloud>: Linode creates the guest, assigns
 its addresses, and takes the cloud-init payload as metadata, so there is no
 host to reach, no pool and no seed drive.
+
+L<Trog::HV::Cloud> provisions a guest from what the calls of this backend
+return, and L<Linode::API> is the client.
 
 What makes it unlike the other backends is that a guest costs money.  A block
 names one Linode type, and every guest built on it is that type, at that type's
@@ -104,12 +107,12 @@ its Linode type.
 =head2 client_module
 
 Returns a list of two Str: C<Linode::API> and the version of it that this
-backend needs, which L<Trog::HV/$module = $hv-E<gt>require_client> loads when a
+backend needs, which C<require_client()> of L<Trog::HV> loads when a
 client is first built.  0.004 is the first release with C<encode_user_data>, which compresses
 the cloud-init payload under the 16384 bytes that Linode takes, and the first
 that refuses a longer one before it is sent.
 0.003 is the first release that has a rule for the C<ip> format, without
-which every call of L</$address = $hv-E<gt>set_reverse_dns($domain, $name)> warns.
+which every call of C<set_reverse_dns()> warns.
 0.002 is the first that reads a path Linode writes a slash into as a path rather
 than as one escaped segment, without which every call about a type is a 404.
 
@@ -588,7 +591,7 @@ Dies when there is no such guest, or it has no public IPv4 address.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $name = ref $config ? $config->param('domain') : $config;
 
@@ -774,7 +777,7 @@ C<offline>.  Linode gives a Linode its addresses when it makes it, so the
 address of the guest is known before its configuration is written.
 C<bin/new_config> calls this for C<bin/provision>, and C<provision_guest> then
 rebuilds the Linode from the image, with the seed.  See
-L<Trog::HV/reserve_guest>.
+C<reserve_guest()> of L<Trog::HV>.
 
 C<name>, C<size> and C<region> are as C<create_guest> takes them.  The Linode
 runs nothing until the rebuild, and Linode bills it from now.
@@ -1065,7 +1068,7 @@ which is an ssh login of its own.
 
 =head2 refusals
 
-As L<Trog::HV::Cloud/refusals>, in Linode's terms.
+As C<refusals()> of L<Trog::HV::Cloud>, in Linode's terms.
 
 Returns a list of Str, each refused method paired with its reason.
 
@@ -1226,10 +1229,8 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV::Cloud>, which provisions a guest from what this backend's calls
-return.
-
-L<Linode::API>, the client.
+L<Trog::HV::Cloud>
+L<Linode::API>
 
 =cut
 

@@ -17,11 +17,16 @@ was given
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ($endpoint);
+
     OpenStack::Client->new($endpoint, package_ua => 'Trog::OpenStack::UserAgent');
 
 =head1 DESCRIPTION
 
 The constructor of L<OpenStack::Client> makes its user agent with
+
+L<Trog::OpenStack::Auth> uses this class.
 
     ssl_opts => { verify_hostname => 0 }
 
@@ -60,7 +65,7 @@ sub new {
 
 =head1 SEE ALSO
 
-L<Trog::OpenStack::Auth>, which uses this class.
+L<Trog::OpenStack::Auth>
 
 =cut
 

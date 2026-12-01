@@ -25,6 +25,8 @@ use YAML::XS();
 
 use FindBin;
 use FindBin::libs;
+use Trog::Test::Checkout();
+Trog::Test::Checkout::only_in_checkout('The skill under .claude/');
 
 use Trog::Hypervisors();
 use Trog::Hypervisors::Config();

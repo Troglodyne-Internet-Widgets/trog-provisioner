@@ -16,7 +16,7 @@ use Provisioner::Cookbook();
 
 Provisioner::Recipe::ossec - intrusion detection over the logs that the collector already receives.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector: ~

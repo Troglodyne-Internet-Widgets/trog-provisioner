@@ -3,11 +3,12 @@
 # against the path from the root, with / between directories, so ^ anchors a
 # line at the root, and a line that ends with / takes the whole directory.
 #
-# The dotfiles, .claude/ and .build/ need no line: [GatherDir] gathers no path
+# What .gitignore names needs no line: [Git::GatherDir] does not gather it.
+# Nor do the dotfiles, .claude/ and .build/: [Git::GatherDir] gathers no path
 # with a part that starts with a dot, and [PruneCruft] drops such a path at
 # the root if another plugin adds it.
-# LICENSE needs none either: [GatherDir] leaves it out, so that the copy that
-# [License] writes is the only one.
+# LICENSE needs none either: [Git::GatherDir] leaves it out, so that the copy
+# that [License] writes is the only one.
 
 # This file.  Shipped, it replaces the default list of the release test of the
 # MANIFEST, and that default covers what make leaves in the build.
@@ -15,7 +16,22 @@
 
 # For the people who work on the distribution, not for anyone who installs it.
 ^CLAUDE\.md$
+^AGENTS\.md$
+^STYLE\.md$
+^VISION\.md$
+^MAINTENANCE\.md$
+^clod\.json$
+^docs/
 ^git-hooks/
+
+# The configuration of an installation, under the names that it had in the
+# checkout before /etc/trog-provisioner.  .gitignore keeps them out already.
+# These lines keep them out of a tarball as well when one is added by force.
+^ipmap\.cfg$
+^recipes\.yaml$
+^recipes\.d/
+^secrets\.kdbx$
+^hypervisors\.conf$
 
 # Read by dzil at the build, which writes what they say into META.json,
 # Makefile.PL and the POD.

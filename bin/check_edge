@@ -155,7 +155,7 @@ sub main {
 
 =head2 machine($domain)
 
-The guest of C<$domain>, as L<Trog::Hypervisors/guest_of> finds it.  Dies when
+The guest of C<$domain>, as C<guest_of()> of L<Trog::Hypervisors> finds it.  Dies when
 no hypervisor of the fleet runs it at an address.
 
     my $machine = machine($domain);
@@ -189,7 +189,7 @@ sub as_root {
 Whether the edge routes the address of the guest of C<$guest_domain> through a
 tunnel, and the guest accepts a connection there on the port of
 L<Provisioner::Recipe::nginx/proxy_ports> for 443.  That address is the one in
-L<Provisioner::IPPool/guest_address>, where the edge sends what it proxies.  It
+C<guest_address()> of L<Provisioner::IPPool>, where the edge sends what it proxies.  It
 fails when the guest has none.
 
 =cut

@@ -16,7 +16,7 @@ use Trog::Patterns();
 
 Provisioner::Recipe::grafana - dashboards, and the metrics store behind them.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     dash.example.test:
         grafana:
@@ -204,7 +204,7 @@ one dashboard can be the home page.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %args = $recipe->args();
 

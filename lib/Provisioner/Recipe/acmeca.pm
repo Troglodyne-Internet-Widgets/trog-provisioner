@@ -24,7 +24,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::acmeca
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         acmeca:
@@ -36,7 +36,7 @@ use Trog::Patterns();
 
 An ACME server on the guest.  It issues from the same authority that signs the
 certificate of the fetch cache, where this installation holds the key of that
-authority.  See L<Provisioner::Recipe::fetchcache/authority>, and
+authority.  See C<authority()> of L<Provisioner::Recipe::fetchcache>, and
 C<issuing_authority> below for an installation that holds only its
 certificate.
 
@@ -172,7 +172,7 @@ The schema of the options: C<steppath>, C<port>, C<version>,
 C<constrain_to>, C<default_duration> and C<max_duration>, each with the
 description that C<bin/recipes acmeca> prints.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -428,7 +428,7 @@ C<key>, the paths of the two files:
 =item * The authority of the fetch cache, where this installation holds its key
 or holds nothing yet.  The first of the cache and this CA to ask makes it, and
 both keep it.  So a fleet with a cache and a CA has one root.  See
-L<Provisioner::Recipe::fetchcache/authority>.
+C<authority()> of L<Provisioner::Recipe::fetchcache>.
 
 =item * An authority of its own, in F<acmeca-ca.crt> and F<acmeca-ca.key>
 beside F<ips.db>, where this installation holds the certificate of the cache
@@ -442,7 +442,7 @@ other issuer.  This makes the pair the first time, and keeps it.
 Returns a HashRef of C<cert> and C<key>.
 
 Dies if F<acmeca-ca.crt> is there without its key, for the reason that
-L<Provisioner::Recipe::fetchcache/authority> dies.
+C<authority()> of L<Provisioner::Recipe::fetchcache> dies.
 
     my $paths = Provisioner::Recipe::acmeca->issuing_authority();
 
@@ -451,8 +451,6 @@ L<Provisioner::Recipe::fetchcache/authority> dies.
 Readonly my $AUTHORITY_DAYS => 3650;
 
 sub issuing_authority {
-    my ($class) = @_;
-
     my %own   = ( cert => Trog::Config->path('acmeca-ca.crt'),     key => Trog::Config->path('acmeca-ca.key') );
     my %cache = ( cert => Trog::Config->path('fetchcache-ca.crt'), key => Trog::Config->path('fetchcache-ca.key') );
 
@@ -471,7 +469,7 @@ sub issuing_authority {
 The certificate of the authority that this CA issues from, as
 C<issuing_authority> chooses it, but never made: F<acmeca-ca.crt> where this installation made one,
 or else the certificate of the fetch cache, from
-L<Provisioner::Recipe::fetchcache/trusted_authority>, which dies when there is
+C<trusted_authority()> of L<Provisioner::Recipe::fetchcache>, which dies when there is
 none.
 
 Returns Str, the path of the certificate.
@@ -481,8 +479,6 @@ Returns Str, the path of the certificate.
 =cut
 
 sub trusted_root {
-    my ($class) = @_;
-
     my $own = Trog::Config->path('acmeca-ca.crt');
     return $own if -f $own;    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- whether this installation made one
     return Provisioner::Cookbook->load('fetchcache')->trusted_authority();

@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 =head1 Provisioner::Recipe::letsencrypt
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         letsencrypt:
@@ -162,20 +162,20 @@ guest under a reserved TLD holds its own zone unless it names an authority, so
 L<Provisioner::Recipe::registrar> pulls in L<Provisioner::Recipe::pdns>, which
 answers the C<dns-01> challenge on loopback.  lexicon writes the challenge
 with a token for the zone of the domain, which the guest makes for itself.  See
-L<Provisioner::Recipe::pdns/socket_credentials>.
+C<socket_credentials()> of L<Provisioner::Recipe::pdns>.
 
 A guest whose C<registrar> names an C<authority> is different.  The authority
 holds the zone of the guest, so lexicon writes the challenge there, and the
 guest gets no pdns.  Where the authority is under the same reserved TLD, the
 default is the CA on the authority, which reads the challenge from its own
 zone.  So the guest also gets no acmeca.  See
-L<Provisioner::Recipe::acmeca/fleet_ca_of>.
+C<fleet_ca_of()> of L<Provisioner::Recipe::acmeca>.
 
 =head2 Which server answers the challenge
 
 L<Provisioner::Recipe::registrar> says which server holds the zone of the
 domain, and gives lexicon its credentials.  This recipe writes the challenge
-there.  See L<Provisioner::Recipe::registrar/authority_of>.
+there.  See C<authority_of()> of L<Provisioner::Recipe::registrar>.
 
 A name of the certificate in a zone that an account of the registrar lists
 is the exception.  The hook writes its challenge through the shortcut of that zone,
@@ -186,7 +186,7 @@ L<Provisioner::Recipe::registrar/Accounts, and the zones that they hold>.
 
 dehydrated answers only a C<dns-01> challenge, and that needs a server that
 can write the zone of the domain.  So the recipe does not set up dehydrated for
-a domain that L<Provisioner::Recipe::registrar/unmanaged> says nothing here
+a domain that C<unmanaged()> of L<Provisioner::Recipe::registrar> says nothing here
 writes.  It renews nothing for that domain, and the guest keeps the self-signed
 certificate that the C<ssl> target makes.  See
 L<Provisioner::Recipe::registrar/A zone that nothing here can write>.
@@ -265,7 +265,7 @@ The schema of the options: C<ca>, C<hostnames>, C<certificate_readers>,
 C<own_certificates> and C<certificate_deployers>.  C<ca> has no default in the
 schema, because its default depends on the domain; see C<enrich>.
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -311,7 +311,7 @@ sub args {
 =head2 $recipe->enrich(%params)
 
 Sets C<ca>: the directory of the CA of the fleet, from
-L<Provisioner::Recipe::acmeca/directory_for>, where the domain names no CA and
+C<directory_for()> of L<Provisioner::Recipe::acmeca>, where the domain names no CA and
 is under a reserved TLD, and else C<letsencrypt>.  Sets C<unmanaged> and
 C<lexicon> from L<Provisioner::Recipe::registrar>, and C<lexicon_socket>, the
 socket of the server on the guest that answers the challenge, or an empty

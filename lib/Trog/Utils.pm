@@ -42,7 +42,7 @@ The directory of the guest keys that sshd lets in on such a machine, when the
 installation names no other as C<guest_keys>:
 F</var/lib/trog-provisioner/guest-keys>.  F<scripts/guest_authorized_keys>
 reads it for sshd, and C<authorize_guest_key> in L<Trog::Local> writes it.
-L<Trog::Local/guest_keys> says which directory is in use.
+C<guest_keys()> of L<Trog::Local> says which directory is in use.
 
 =cut
 
@@ -114,7 +114,7 @@ nor the masked echo, and the program waits with nothing on the screen.  A
 C<-out> from the caller is used as given.
 
 While it waits for the answer, the tmux badge of the run shows that it asks.
-See L<Trog::Tmux/asking>.
+See C<asking()> of L<Trog::Tmux>.
 
 Returns what the user typed, as L<IO::Prompter> returns it.  Dies when the
 handle of F</dev/tty> that it opened does not close.

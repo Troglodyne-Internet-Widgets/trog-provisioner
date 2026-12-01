@@ -30,7 +30,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::trogrunner
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     runner.test.test:
         trogrunner:
@@ -991,10 +991,10 @@ sub outside_steps {
                 id      => "trogrunner:networks:$name",
                 machine => { hypervisor => $name },
                 when    => 'secrets',
-                apply   => sub ( $hv, %context ) {
+                apply   => sub ( $hv, % ) {
                     return map { local ($_) = $_; $hv->runner_network_steps($_) } @{ $adapters->($hv)->{networks} };
                 },
-                revert => sub ( $hv, %context ) {
+                revert => sub ( $hv, % ) {
                     return map { local ($_) = $_; $hv->runner_network_removal_steps( $_, $user ) } @{ $adapters->($hv)->{networks} };
                 },
               },
@@ -1002,8 +1002,8 @@ sub outside_steps {
                 id      => "trogrunner:account:$name",
                 machine => { hypervisor => $name },
                 when    => 'secrets',
-                apply   => sub ( $hv, %context ) { return $hv->runner_account_steps( $hv->runner_account_plan( %plan, bridges => $adapters->($hv)->{bridges} ) ) },
-                revert  => sub ( $hv, %context ) { return $hv->runner_removal_steps( $hv->runner_account_plan(%plan) ) },
+                apply   => sub ( $hv, % ) { return $hv->runner_account_steps( $hv->runner_account_plan( %plan, bridges => $adapters->($hv)->{bridges} ) ) },
+                revert  => sub ( $hv, % ) { return $hv->runner_removal_steps( $hv->runner_account_plan(%plan) ) },
               },
               {
                 id      => "trogrunner:key:$name",
@@ -1115,7 +1115,7 @@ rebuild gets the same key, and the line that the hypervisor has still matches.
 The key is ed25519, which keeps an F<authorized_keys> line short enough to
 read, and is also why F<bin/preflight> suggests it.  The secret is the private
 key as text, without the last newline.
-L<Provisioner::Utils/new_ssh_private_key> makes it so that OpenSSH and CryptX
+C<new_ssh_private_key()> of L<Provisioner::Utils> makes it so that OpenSSH and CryptX
 can both read it.
 
 The owner is the account that provisions: C<provision_user>, else C<user>,

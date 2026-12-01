@@ -24,6 +24,9 @@ snapshots
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $cloud_config, $config );
+
     # Not built directly.  A hypervisors.conf block naming a node gets you one.
     my $hv = Trog::HV->new( solusvm => 'solus.example.test' );
 
@@ -36,6 +39,9 @@ snapshots
 A SolusVM management node we ask for guests.  L<Trog::HV::Cloud> holds
 everything this answers the same way as any other backend that builds by API;
 what is here is what SolusVM does differently.
+
+L<SolusVM::Client> speaks to the node.  L<Trog::HV::Linode> and
+L<Trog::HV::OpenStack> are the other two backends that build by API.
 
 =over 4
 
@@ -98,7 +104,7 @@ wants is the guest's business.
 =head2 client_module
 
 Returns a list of Str: L<SolusVM::Client> and the version this backend needs,
-which L<Trog::HV/require_client> loads when the client is first built.
+which C<require_client()> of L<Trog::HV> loads when the client is first built.
 
     my ( $module, $version ) = Trog::HV::SolusVM->client_module;
 
@@ -243,7 +249,7 @@ sub location_id {
 
 Returns the L<SolusVM::Client>, and keeps it for later calls.  Built at first
 use, so an object that never asks the node anything never opens the store.
-Dies as L<Trog::HV/require_client> does when the client is not installed.
+Dies as C<require_client()> of L<Trog::HV> does when the client is not installed.
 
     my $client = $hv->api;
 
@@ -672,7 +678,7 @@ Dies when there is no such guest, and when the guest has no IPv4 address yet.
 =cut
 
 sub guest_ssh_ip {
-    my ( $self, $config, $_lease ) = @_;
+    my ( $self, $config, undef ) = @_;
 
     my $name = ref $config ? $config->param('domain') : $config;
 
@@ -779,7 +785,7 @@ node cannot be asked, since that is not an answer about the guest.
 =cut
 
 sub rollback_possible {
-    my ( $self, $domain, %opts ) = @_;
+    my ( $self, $domain, undef ) = @_;
 
     my $server = detail( $self, $domain ) or return 0;
     return $server->{plan}{is_snapshots_enabled} ? 1 : 0;
@@ -1138,12 +1144,10 @@ FIX
 
 =head1 SEE ALSO
 
-L<Trog::HV::Cloud>, which holds what this shares with every backend that builds
-by API.
-
-L<SolusVM::Client>, which speaks to the node.
-
-L<Trog::HV::Linode> and L<Trog::HV::OpenStack>, the other two.
+L<Trog::HV::Cloud>
+L<SolusVM::Client>
+L<Trog::HV::Linode>
+L<Trog::HV::OpenStack>
 
 =cut
 

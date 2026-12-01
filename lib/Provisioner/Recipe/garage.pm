@@ -26,7 +26,7 @@ my $TAGS = 'https://api.github.com/repos/deuxfleurs-org/garage/tags';
 
 =head1 Provisioner::Recipe::garage
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         garage:
@@ -278,7 +278,7 @@ download, or C<latest> for the newest stable one.  C<enrich> looks that up.
 
 =back
 
-Returns the schema as a list of pairs, for L<Provisioner::Recipe/args>.
+Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
     my %schema = $recipe->args();
 
@@ -406,7 +406,7 @@ Returns two pairs, from each path on the guest to its path in the salvage.
 =cut
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
 
     # The objects, and a snapshot of the metadata.  A snapshot, not the metadata
     # itself, because a copy of a live LMDB database has torn pages and

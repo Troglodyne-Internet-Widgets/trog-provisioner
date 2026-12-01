@@ -89,7 +89,7 @@ sub schema_path {
 =head2 dbh($path, %opts)
 
 The handle on the database at C<$path>, with its schema and updates applied, as
-L<Trog::SQLite/dbh> gives it, which checks the integrity of the database the
+C<dbh()> of L<Trog::SQLite> gives it, which checks the integrity of the database the
 first time a process opens it.
 
 Dies when there is no file at C<$path>, unless C<create> is true.  A database
@@ -432,7 +432,7 @@ has an address keeps it.  Otherwise it gets the first candidate that nothing
 holds.  See L<Provisioner::IPPool/assign($domain, $pool, $bin, $nic)>.
 
 All of it is one transaction, which takes the write lock before it reads: see
-L<Trog::SQLite/transaction>, and C<sqlite_use_immediate_transaction> of
+C<transaction()> of L<Trog::SQLite>, and C<sqlite_use_immediate_transaction> of
 L<DBD::SQLite>.  So two of these at once on one hypervisor cannot give out one
 address twice.
 

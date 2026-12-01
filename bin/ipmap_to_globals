@@ -57,7 +57,7 @@ An installation used to describe a guest in two files.  F<recipes.yaml> held
 what recipes share, in the C<_global> of C<_base>, and F<ipmap.cfg> held who
 administers a guest, how it reaches the network, and where its addresses come
 from.  Nothing distinguished the two lists.  They are one list now, in
-F<recipes.yaml>, and L<Provisioner::Cookbook/global_schema> declares it.
+F<recipes.yaml>, and C<global_schema()> of L<Provisioner::Cookbook> declares it.
 
 This program does that move, once, for an installation that has the older file.
 It reads these blocks:
@@ -67,7 +67,7 @@ It reads these blocks:
 =item * C<[global]> becomes the C<_global> of C<_base>, key for key.  A key that
 nothing declares stays behind, and the report names it.  C<resolvers> and
 C<gateway> are two: the block of each hypervisor in F<hypervisors.conf> names
-them now.  See L<Provisioner::Cookbook/declared_globals>.
+them now.  See C<declared_globals()> of L<Provisioner::Cookbook>.
 
 =item * C<[ip_pool]> stays behind, and the report names it.  It is the pool of
 the guests of a network, and the block of each hypervisor on that network names
