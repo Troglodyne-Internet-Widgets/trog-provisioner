@@ -44,6 +44,12 @@ ln -sfn '[% install_dir %]/[% domain %]/etc/trog-provisioner' /etc/trog-provisio
 # Every guest that the runner built uses the old ones.
 [ -e '[% install_dir %]/[% domain %]/etc/trog-provisioner/secrets.kdbx' ] || install -o '[% user %]' -g '[% user %]' -m 0600 '[% install_dir %]/[% domain %]/[% store %]' '[% install_dir %]/[% domain %]/etc/trog-provisioner/secrets.kdbx'
 [% END %]
+# The host keys of the guests of the installation that built this runner, on
+# each build, for every account.  See THE HOST KEYS OF THE GUESTS in
+# Provisioner::Recipe::trogrunner.
+install -o root -g root -m 0644 trogrunner.known_hosts /etc/ssh/trog-provisioner_known_hosts
+install -o root -g root -m 0644 trogrunner.ssh_config /etc/ssh/ssh_config.d/trog-provisioner.conf
+
 # /etc/profile.d, not a dotfile in the domain directory.  That directory is a
 # home only if the domain names a service user, and a runner does not have to.
 # Every login shell sources this, so each user gets the checkout on the PATH.

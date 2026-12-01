@@ -280,6 +280,25 @@ subtest 'a block with a cache gives the runner the cache and the certificate of 
     is( slurp( $dir, 'trogrunner.fetchcache-ca.crt' ) =~ s/\n+\z/\n/r, File::Slurper::read_text( $authority->{cert} ), 'and the certificate of the authority of this installation' );
 };
 
+subtest 'the runner gets the pins of this installation, and ssh reads them' => sub {
+    my $pins = "$ENV{TROG_PROVISIONER_CONFIG}/known_hosts";
+    unlink $pins;
+
+    my ($dir) = built();
+    is( slurp( $dir, 'trogrunner.known_hosts' ) =~ s/\A\s+\z//r, q{}, 'no pins here gives the runner an empty file' );
+
+    my $line = "guest.test.test,tenant.test.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAthepin\n";
+    File::Slurper::Temp::write_text( $pins, $line );
+    ($dir) = built();
+    unlink $pins;
+    is( slurp( $dir, 'trogrunner.known_hosts' ), $line, 'the file of this installation reaches the runner as it is' );
+
+    my $said = q{};
+    IPC::Run3::run3( [ qw{ssh -G -F}, "$dir/trogrunner.ssh_config", 'guest.test.test' ], \undef, \$said, \$said );
+    my ($files) = $said =~ m{^globalknownhostsfile[ ]([^\n]*)$}m;
+    is( $files, '/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2 /etc/ssh/trog-provisioner_known_hosts', 'ssh reads the pins after its own two files' ) or diag $said;
+};
+
 subtest 'a hypervisor we could not get a shell on is refused here, not on the guest' => sub {
 
     # Trog::HV's rule: a remote hypervisor whose transport gives no shell is
