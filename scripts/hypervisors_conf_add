@@ -1,0 +1,94 @@
+#!/usr/bin/perl
+
+# Adds keys that a hypervisors.conf lacks, from a rendered copy of it:
+#
+#   hypervisors_conf_add CONF RENDERED KEY...
+#
+# For each block of CONF that RENDERED has too, each KEY that the block of
+# RENDERED sets and the block of CONF does not goes at the end of the block of
+# CONF, as RENDERED writes it.  Nothing else changes: not a key that CONF
+# already has, not a block that only one of the two has, and not a comment.
+# The fragment of Provisioner::Recipe::trogrunner runs it on the configuration
+# that a rebuild salvaged, which the operator owns, so a key that a later
+# release needs still reaches it.
+#
+# It writes CONF only when it adds something, through a file beside it that
+# takes the place of CONF, with its mode and owner.  It prints one line for
+# each key that it adds.  The system perl of the guest runs it, so it loads
+# nothing outside the core.
+
+use 5.014;
+
+use strict;
+use warnings FATAL => 'all';
+
+use File::Basename ();
+use File::Temp     ();
+
+my ( $conf, $rendered, @keys ) = @ARGV;
+die "usage: $0 CONF RENDERED KEY...\n" unless defined $rendered && @keys;
+
+# The same lines that Config::Simple reads as a header and as a key, which is
+# what Trog::Hypervisors::Config reads the file with.
+my $header_re = qr/\A\s*\[([^\]]+)\]/;
+my $key_re    = qr/\A\s*([^\s=;#]+)\s*=/;
+
+sub lines_of {
+    my ($path) = @_;
+    open( my $fh, '<', $path ) or die "hypervisors_conf_add: cannot read $path: $!\n";
+    my @lines = <$fh>;
+    close($fh) or die "hypervisors_conf_add: cannot read $path: $!\n";
+    return @lines;
+}
+
+# The line of each key of each block of RENDERED.
+my ( %line_of, $block );
+foreach my $line ( lines_of($rendered) ) {
+    if ( $line =~ $header_re ) { $block = $1; next }
+    $line_of{$block}{$1} = $line if defined $block && $line =~ $key_re;
+}
+
+# Each block of CONF, its keys, and the index of the line after which a new
+# key goes: its last key, or its header when it has none.
+my @lines = lines_of($conf);
+my ( %has, %last, @order );
+undef $block;
+foreach my $i ( 0 .. $#lines ) {
+    if ( $lines[$i] =~ $header_re ) {
+        $block = $1;
+        push @order, $block unless exists $last{$block};
+        $last{$block} = $i;
+        next;
+    }
+    next unless defined $block && $lines[$i] =~ $key_re;
+    $has{$block}{$1} = 1;
+    $last{$block} = $i;
+}
+
+# What goes after each line, by its index.
+my ( %after, @said );
+foreach my $name (@order) {
+    foreach my $key (@keys) {
+        my $line = $line_of{$name}{$key} // next;
+        next if $has{$name}{$key};
+        $line .= "\n" unless $line =~ m/\n\z/;
+        push @{ $after{ $last{$name} } }, $line;
+        push @said,                       "hypervisors_conf_add: added $key to [$name] of $conf\n";
+    }
+}
+exit 0 unless @said;
+
+# A key that goes after the last line of a file with no newline at its end
+# would join that line.
+$lines[-1] .= "\n" unless $lines[-1] =~ m/\n\z/;
+
+my @mode = ( stat $conf )[ 2, 4, 5 ] or die "hypervisors_conf_add: cannot stat $conf: $!\n";
+my $tmp  = File::Temp->new( DIR => File::Basename::dirname($conf), UNLINK => 1 );
+print {$tmp} map { ( $lines[$_], @{ $after{$_} // [] } ) } 0 .. $#lines;
+close($tmp)                           or die "hypervisors_conf_add: cannot write $tmp: $!\n";
+chmod( $mode[0] & oct(7777), "$tmp" ) or die "hypervisors_conf_add: cannot chmod $tmp: $!\n";
+chown( $mode[1], $mode[2], "$tmp" )   or die "hypervisors_conf_add: cannot chown $tmp: $!\n";
+rename( "$tmp", $conf )               or die "hypervisors_conf_add: cannot replace $conf: $!\n";
+$tmp->unlink_on_destroy(0);
+
+print @said;

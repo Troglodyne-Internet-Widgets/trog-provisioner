@@ -1018,6 +1018,32 @@ subtest 'a remote hypervisor with a pool keeps its database at its ip_db, and ha
     is_deeply( Provisioner::IPPool::databases()->{list}, [], 'and one without a pool keeps none' );
 };
 
+subtest 'seed makes the database at an ip_db that has none, and nothing else does' => sub {
+    my $faked = with_fleet(
+        hv1 => FakeHV->new(
+            pool    => { cidr => ['192.0.2.0/28'] },
+            gateway => '192.0.2.1',
+            names   => ['one.test'],
+            guests  => "one.test\t192.0.2.5\n",
+            sweep   => q{},
+            remote  => 1,
+            ip_db   => '/bogus/hv1/ips.db',
+        ),
+    );
+
+    # The far side of with_fleet makes any database that it is asked about.
+    # This one does what bin/ippool --db does, and makes one only on --create.
+    my $dir = File::Temp::tempdir( CLEANUP => 1 );
+    $faked->{mocks}[1]->redefine( call => sub ( $hv, $path, $op, $args, %opts ) { return Provisioner::IPPool::DB::run( "$dir/ips.db", $op, $args, %opts ) } );
+
+    like( exception { Provisioner::IPPool::taken() }, qr/There[ ]is[ ]no[ ]address[ ]database/, 'a read does not make the database' );
+    ok( !-e "$dir/ips.db", 'and leaves none behind' );
+
+    Provisioner::IPPool::ensure_seeded();
+    ok( -e "$dir/ips.db", 'the seed makes it' );
+    is_deeply( Provisioner::IPPool::taken(), { '192.0.2.1' => 'gateway:192.0.2.1', '192.0.2.5' => 'one.test' }, 'and fills it with what the hypervisor runs before anything asks it for an address' );
+};
+
 subtest 'migrate: each hypervisor takes the rows of its own networks out of the old database' => sub {
 
     # The old database, as one ips.db of the configuration directory had it.

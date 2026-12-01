@@ -70,6 +70,16 @@ ok( -r '/etc/profile.d/trogrunner.sh', 'and a login shell is told the same thing
 is( system( "runuser -u $user -- test -w '$confdir'" ), 0, "$user can write there, which is where ips.db goes" );
 [% IF hypervisors.keys().size() %]
 ok( -r "$confdir/hypervisors.conf", 'the fleet is configured' );
+my $fleet = do { local ( @ARGV, $/ ) = "$confdir/hypervisors.conf"; <> } // q{};
+[% FOR name IN hypervisors.keys().sort() -%]
+[% SET hv = hypervisors.$name -%]
+[% IF hv.ip_db -%]
+{
+    my ($block) = $fleet =~ m{^\[[% name %]\]\n(.*?)(?=^\[|\z)}ms;
+    like( $block // q{}, qr{^ip_db\s*=\s*\Q[% hv.ip_db %]\E$}m, '[% name %] names its address database, also in a configuration that a rebuild restored' );
+}
+[% END -%]
+[% END -%]
 [% ELSE %]
 my $fleet = do { local ( @ARGV, $/ ) = "$confdir/hypervisors.conf"; <> } // q{};
 like( $fleet, qr{^libvirt_uri\s*=\s*qemu:///system$}m, 'no hypervisor named, so the fleet is the libvirt of the runner itself' );

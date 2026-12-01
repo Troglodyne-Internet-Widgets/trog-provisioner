@@ -59,6 +59,11 @@ use Trog::Patterns();
                     prefix_virbr1:    24
                     ip_addresses_virbr1: ["10.0.0.180", "10.0.0.181"]
                     ip_pool_virbr1:   ["10.0.0.192/28"]
+
+                    # Where the hypervisor keeps the addresses of its pools.
+                    # A remote one with a static adapter needs it.  See ONE
+                    # DATABASE FOR EACH HYPERVISOR in Provisioner::IPPool.
+                    ip_db:       "/var/lib/trog-provisioner/ips.db"
                     pool_path:   "/srv/vm-disks/runner"
                     pool_name:   "runner_disks"
                     max_memory:  65536
@@ -132,6 +137,16 @@ fragment, so the share holds the configuration of the fleet already.
 
 That also keeps what the rendered files cannot say, such as a block of
 F<hypervisors.conf> for a cloud, which names a token and no C<libvirt_uri>.
+
+C<ip_db> and C<ip_perl> are the one exception.  A block of F<hypervisors.conf>
+that has a static adapter and no C<ip_db> is refused by every address, see
+L<Provisioner::IPPool/ONE DATABASE FOR EACH HYPERVISOR>.  So for each block of
+the file that is there, F<scripts/hypervisors_conf_add> adds each of the two
+keys that the block lacks and the rendered block of the same name has.  It
+changes no key that the block has, and no other block.  A configuration
+directory that is a share of the hypervisor gets the same keys, because the
+path of the database is a fact of the hypervisor.  The first build of a guest
+then makes the database, see L<Provisioner::IPPool/seed()>.
 
 =head3 THE PROVISIONING ACCOUNT
 
@@ -496,6 +511,14 @@ sub args {
                         # configured_cache in Trog::HV.
                         cache => { type => 'string' },
 
+                        # The address database of this hypervisor, on the
+                        # hypervisor, and the perl that opens it there.  A
+                        # remote one with a static pool must name ip_db, see
+                        # enrich.  See ONE DATABASE FOR EACH HYPERVISOR in
+                        # Provisioner::IPPool.
+                        ip_db   => { type => 'string' },
+                        ip_perl => { type => 'string' },
+
                         # The adapters of a guest, and the pool and the
                         # gateway of each static one.  See ADAPTERS in
                         # Trog::HV::Libvirt.
@@ -691,6 +714,11 @@ sub enrich {
           if $block->{max_memory} && !$block->{partition} && !$session;
         die "trogrunner: hypervisor '$name' gives a partition, and $block->{libvirt_uri} is a session, whose guests run in the user slice of its account\n"
           if $block->{partition} && $session;
+
+        # Provisioner::IPPool refuses the same block on the runner, at its
+        # first address.  guest_pools there counts every static adapter.
+        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor\n"
+          if $block->{ssh_host} && !$block->{ip_db} && @{ $block->{static_nics} // [] };
 
         next unless $block->{account};
 

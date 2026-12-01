@@ -155,14 +155,18 @@ for each hypervisor, with nothing provisioning anywhere:
 
 =over 4
 
-=item 1. Install what the kit needs on each libvirt hypervisor that has a pool,
+=item 1. Choose a path for its database on each libvirt hypervisor that has a
+pool, which only the hypervisor writes, and which each account that provisions
+there can write.  Name it as C<ip_db> in the block of the hypervisor in
+F<hypervisors.conf>.  This comes first, because every operation of
+F<bin/ippool> refuses a remote hypervisor with a pool and no C<ip_db>.  The
+account of a runner gets the right to write it when F<bin/provision> makes
+that account, see L<Trog::HV::Libvirt/runner_account_steps(\%plan)>.
+
+=item 2. Install what the kit needs on that hypervisor,
 L<Provisioner::IPPool::Remote/What the far side needs>, and see that it runs:
 
     bin/ippool --hypervisor=hv1 check
-
-=item 2. Choose a path for its database on that hypervisor, which only the
-hypervisor writes, and which each account that provisions there can write.
-Name it as C<ip_db> in the block of the hypervisor in F<hypervisors.conf>.
 
 =item 3. Make the database:
 
@@ -187,6 +191,9 @@ missed and makes the reservations again:
 configuration directory, so that nothing opens it again.
 
 =back
+
+A hypervisor that has no rows in the old database needs only steps 1 and 2.
+The first C<seed> makes its database and fills it, see L</seed()>.
 
 =head1 SUBROUTINES
 
@@ -325,7 +332,9 @@ the fleet of F<hypervisors.conf>.  A hash reference of:
 is a hash reference of C<name>, the block of the hypervisor, C<hv>, the
 hypervisor, C<path>, the path of F<ips.db> there, and C<create>, true for the
 database of the configuration directory of this machine, which the first use
-makes.  Without a fleet, the one database is that one, with no C<hv>.
+makes.  The database at an C<ip_db> is made by C<seed>, and by nothing else
+that reads or writes it.  Without a fleet, the one database is that one, with
+no C<hv>.
 
 =item * C<of>: the database of each hypervisor that keeps one, by name.  Two
 blocks for one machine and one path share it.
@@ -1301,6 +1310,16 @@ What it found on one hypervisor goes into its database in one operation, so a
 hypervisor that does not answer, or a database that cannot be written, leaves
 that hypervisor unmarked, and the next seed asks it again.
 
+It makes the database at the C<ip_db> of a hypervisor that has none yet, in
+the directory that must already be there.  Every other read and write refuses a
+database that is not there, see L<Provisioner::IPPool::DB/dbh($path, %opts)>.
+A seed is the one operation that may make one, because it fills the new
+database from what the hypervisor runs and what answers on its bridges before
+anything asks it for an address.  A new hypervisor, or a new pool, then needs
+no C<init> of F<bin/ippool>.  A database that holds rows of the old F<ips.db>
+of the configuration directory still needs the C<migrate> of L</MIGRATION>,
+because a seed sees only what runs.
+
 Takes no arguments.
 
 Returns Int, the number.  Dies also when a hypervisor cannot be asked.
@@ -1315,7 +1334,7 @@ sub seed {
 
     my $recorded = 0;
     foreach my $name ( sort keys %{ $databases->{pools} } ) {
-        my $database = $databases->{of}{$name};
+        my $database = { %{ $databases->{of}{$name} }, create => 1 };
         my %seeded   = map { $_ => 1 } @{ call( $database, 'seeded' ) };
         my $done     = $seeded{"hv:$name"};
         my @rows     = discover( $fleet->hypervisor($name), $name, $databases->{pools}{$name}, !$done );

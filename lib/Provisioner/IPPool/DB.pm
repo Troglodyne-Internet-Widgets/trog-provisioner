@@ -94,8 +94,11 @@ first time a process opens it.
 
 Dies when there is no file at C<$path>, unless C<create> is true.  A database
 that a typo in C<ip_db> made would be empty, and an empty database gives out
-addresses that guests already use.  So only C<init>, and the database of a
-machine with no fleet, make one.
+addresses that guests already use.  So only C<init>, the database of a
+machine with no fleet, and L<Provisioner::IPPool/seed()>, which fills the new
+database before anything asks it for an address, make one.  A database that
+this makes has mode 0660, so that each account in the group of its directory
+can write it, see L<Trog::HV::Libvirt/runner_account_steps(\%plan)>.
 
 F<schema/ips.v1.update.sql> adds bins, and puts every row of a database from
 before them in the C<guests> bin.  F<schema/ips.v2.update.sql> adds the bridge
@@ -129,7 +132,10 @@ Returns DBI::db, the handle.
 sub dbh ( $path, %opts ) {
     die "There is no address database at $path.  Make it with the init of bin/ippool, then fill it with its migrate, or with bin/reseed_ips.\n"
       unless $opts{create} || -e $path;
-    return Trog::SQLite::dbh( schema_path(), $path, { integrity_check => 1 } );
+    my $new = !-e $path;
+    my $db  = Trog::SQLite::dbh( schema_path(), $path, { integrity_check => 1 } );
+    chmod( 0660, $path ) or die "Could not give $path the mode 0660: $!\n" if $new;
+    return $db;
 }
 
 # The number of rows of addresses that $sql, a write to the view ips with
