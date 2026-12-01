@@ -44,10 +44,10 @@ available" on the strength of one being absent here. Run preflight and read what
 it says. If the fleet genuinely is not configured it falls back to this machine
 and the checks fail against it, which is a different message and a real one.
 
-(`TROG_PROVISIONER_CONFIG` moves where it looks, which is what the scratch
-configuration below sets. The fleet is copied into the scratch directory with
-everything else, so a scratch run builds on the same hypervisor a real one
-would.)
+(`TROG_PROVISIONER_CONFIG` moves where it looks, and `--config DIR` does the
+same for the scripts of the scratch configuration below. The fleet is copied
+into the scratch directory with everything else, so a scratch run builds on the
+same hypervisor a real one would.)
 
 **If it reports no passwordless sudo, stop.** Print its guidance to the user and
 go no further. Provisioning writes to the storage pool and defines domains, all
@@ -62,9 +62,7 @@ them for the password. Say what preflight said and stop.
 ## Set up a scratch configuration
 
 ```
-scratch=.claude/skills/provisioning-recipes/scripts/scratch_config
-env=$($scratch --fleet-cache) || env=$($scratch)
-eval "$env"
+.claude/skills/provisioning-recipes/scripts/scratch_config --fleet-cache
 ```
 
 Try the fleet's fetch cache first.  With `--fleet-cache`, a scratch guest gets
@@ -76,9 +74,8 @@ minute.
 
 `--fleet-cache` asks the cache for `fetchcache-status` the way that a guest
 does.  If the installation names no cache, or the cache does not answer, it
-prints why and builds nothing, and the second command builds without a cache.
-Capture the output before the `eval`, as above: `eval "$(command)"` returns 0
-when the command fails, so it cannot choose between the two.
+prints why and builds nothing.  Then run `scratch_config` again without the
+option, to build without a cache.
 
 The option copies the certificate of the authority of the cache into the
 scratch directory, and never its key, which can sign for any host.  The
@@ -86,47 +83,49 @@ teardown of the last scratch domain removes the directory.  Do not
 use it when you test the `fetchcache` recipe itself: see *Through a fetch
 cache*.
 
-The `eval` sets `TROG_PROVISIONER_CONFIG` and `TROG_SCRATCH_PASS` for the shell. Every
-command after it must run with that variable set.  Each `Bash` call starts a
-new shell, so export the two again in each call.
+`scratch_config` prints two lines:
 
-Without the variable, every tool falls back to `/etc/trog-provisioner`, and it
-says nothing.  So run `new_guest`, `new_config`, `provision` and `destroy`
-through the links of the same names in `scripts/`, never from `bin/`.  Each
-link dies unless the variable is set, and then runs the tool in `bin/`.
-The mail tools `add_mail_user`, `reset_mail_password` and
-`remove_mail_user` have links there too, for the same reason.
-`teardown`, `collect_artifacts` and `ask_guest` make the same check.  A run
-against the real configuration sets the variable to that path explicitly.
+```
+export TROG_PROVISIONER_CONFIG=/tmp/...
+export TROG_SCRATCH_PASS=...
+```
 
-### When the session cannot set a variable
+Do not `eval` them.  The perl-slop hook refuses a shell variable, a command
+substitution and a loop in a Bash call, because a value that is empty when a
+command runs changes what the command does.  So read the directory and the
+password out of the two lines, and write them out in each call that follows.
+Below, `DIR` is the directory, `PASSWORD` is the password, and `DOMAIN` is the
+name of the guest.  The password is throwaway, as the scratch store is.
+
+Give `--config DIR` to each script in `scripts/`, as its first argument:
+
+```
+printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials DOMAIN
+.claude/skills/provisioning-recipes/scripts/teardown --config DIR DOMAIN
+```
+
+Without `--config`, and without `TROG_PROVISIONER_CONFIG`, every tool falls
+back to `/etc/trog-provisioner`, and it says nothing.  So run `new_guest`,
+`new_config`, `provision` and `destroy` through the links of the same names in
+`scripts/`, never from `bin/`.  Each link dies unless the configuration is
+named, and then runs the tool in `bin/`.  The mail tools `add_mail_user`,
+`reset_mail_password` and `remove_mail_user` have links there too, for the same
+reason.  `teardown`, `collect_artifacts` and `ask_guest` make the same check.
+A run against the real configuration names that path explicitly.
+
+`--config` must come first, because a link passes every argument after it to
+its tool unread.  A tool in `bin/`, such as `bin/debug_boot`, takes no
+`--config`.  Name the configuration for it with an assignment in front of it,
+with the directory written out: `TROG_PROVISIONER_CONFIG=DIR bin/debug_boot ...`.
+The hook allows an assignment, because it expands nothing.
 
 A session that runs under permission rules, such as a run of the App-Clod bot,
-cannot use `eval`, `export` or `VAR=value command`.  Claude Code refuses each
-of them, because no rule allows a command that begins with one.  `clod.json`
-at the top of this repository allows the scripts in `scripts/` and three tools
-in `bin/`, and nothing else.  So name the configuration with `--config DIR`
-instead, as the first argument of each script after `scratch_config`:
-
-```
-.claude/skills/provisioning-recipes/scripts/scratch_config --fleet-cache
-```
-
-Read the directory and the password out of its two `export` lines, and write
-them out in each call that follows.  The password is throwaway, as the
-scratch store is:
-
-```
-printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials "$DOMAIN"
-.claude/skills/provisioning-recipes/scripts/teardown --config DIR "$DOMAIN"
-```
-
-If `--fleet-cache` prints why it built nothing, run `scratch_config` again
-without it.  A pipe from `printf` or `echo` into a script is allowed, because
-Claude Code checks each command of a pipe on its own.  `--config` must come
-first, because a link passes every argument after it to its tool unread.  A
-`TROG_SETUP_TIMEOUT=3h` in front of `provision` is refused in the same way, so
-such a session builds with the default timeout.
+can use only what its rules allow.  `clod.json` at the top of this repository
+allows the scripts in `scripts/` and three tools in `bin/`, and nothing else.
+A command that begins with an assignment, such as `TROG_SETUP_TIMEOUT=3h` in
+front of `provision`, matches no rule, so such a session builds with the default
+timeout.  A pipe from `printf` or `echo` into a script is allowed, because
+Claude Code checks each command of a pipe on its own.
 
 Tear down each guest yourself, as for any other run.  If the session is a run
 of App::Clod, App::Clod also cleans up after you.  It sets `TMPDIR` to the
@@ -159,13 +158,27 @@ scratch guest must go to a hypervisor that needs a credential:
    echo, so the token is not in the transcript:
 
    ```
-   read -rsp 'temporary token: ' T; echo; printf '%s\n' "$T" | .claude/skills/provisioning-recipes/scripts/scratch_config --keep NAME > "$SCRATCHPAD/scratch.env"; unset T
+   read -rsp 'temporary token: ' T; echo; printf '%s\n' "$T" | .claude/skills/provisioning-recipes/scripts/scratch_config --keep NAME > SCRATCHPAD/scratch.env; unset T
    ```
 
    `NAME` is the block in `hypervisors.conf`.  Write out the path of your
-   scratchpad in place of `$SCRATCHPAD`, because the shell of the user does not
-   have that variable.  Then `eval "$(cat "$SCRATCHPAD/scratch.env")"` as usual.
-3. After the teardown, ask the user to revoke the token, and say so in the
+   scratchpad in place of `SCRATCHPAD`.  The user runs this command in their
+   own shell, so its variable `T` is not yours to avoid.
+3. This store holds a real token, so do not print its password.  Read only
+   the directory out of the file:
+
+   ```
+   grep '^export TROG_PROVISIONER_CONFIG=' SCRATCHPAD/scratch.env
+   ```
+
+   Then let `sed` hand the password to each script that needs it, in place
+   of `printf`:
+
+   ```
+   sed -n 's/^export TROG_SCRATCH_PASS=/keepass: /p' SCRATCHPAD/scratch.env | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials DOMAIN
+   sed -n 's/^export TROG_SCRATCH_PASS=//p' SCRATCHPAD/scratch.env | .claude/skills/provisioning-recipes/scripts/ask_guest --config DIR DOMAIN 'ss -lnt'
+   ```
+4. After the teardown, ask the user to revoke the token, and say so in the
    report.
 
 Three things about it worth understanding:
@@ -178,7 +191,7 @@ Three things about it worth understanding:
   so a throwaway guest and a real one built at the same time cannot get one
   address. A scratch guest has a row there until its teardown releases it.
 
-  `bin/assign_ip --hypervisor $NAME $DOMAIN` says what a domain holds, assigning
+  `bin/assign_ip --hypervisor NAME DOMAIN` says what a domain holds, assigning
   one from the pool of that hypervisor if it has none;
   `bin/list_ip_pool` shows what is taken and what is free. Neither is something
   you have to run before provisioning.
@@ -196,16 +209,13 @@ Three things about it worth understanding:
   tell the user about, not to solve by opening the real store.  A temporary
   token for a hypervisor, as above, is the one exception.
 
-The password is printed because `new_config` prompts for it. Feed it on stdin:
-
-```
-echo "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/provision "$DOMAIN"
-```
+The password is printed because `new_config` prompts for it. Feed it on stdin,
+as the credentials block of *Build the guest* shows.
 
 ## Build the guest
 
 ```
-.claude/skills/provisioning-recipes/scripts/new_guest --user scratch <recipe> [<recipe> ...]
+.claude/skills/provisioning-recipes/scripts/new_guest --config DIR --user scratch <recipe> [<recipe> ...]
 ```
 
 With no `--hostname` you get a UUID under `.test`. Take the name out of its
@@ -251,7 +261,7 @@ configuration step `provision` starts with, it takes a second or two, and it is
 where a refusal like that one comes from -- so it costs nothing to find out now
 rather than ten minutes into a build that was never going to finish:
 
-    printf 'keepass: %s\n\n' "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/new_config --credentials --dryrun "$DOMAIN"
+    printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/new_config --config DIR --credentials --dryrun DOMAIN
 
 **The `--dryrun` is not optional, and neither is doing it only once.**
 `bin/provision` runs the generator itself, in process, before it waits for ssh.
@@ -265,7 +275,7 @@ replaced.
 Then, and note the credentials block rather than a bare password:
 
 ```
-printf 'keepass: %s\n\n' "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/provision --credentials "$DOMAIN"
+printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials DOMAIN
 ```
 
 **A bare password is not a slower `--credentials`.** Piping one answers
@@ -292,7 +302,7 @@ recipe hands the `perl` recipe, that recipe itself, or anything whose
 correctness depends on a module actually working under the perl a guest builds.
 Then a failing suite is the finding.
 
-    eval "$(.claude/skills/provisioning-recipes/scripts/scratch_config --cpan-tests)"
+    .claude/skills/provisioning-recipes/scripts/scratch_config --cpan-tests
 
 That writes `cpan_notest: 0` into the scratch `_base._global`, which reaches the
 `perl` recipe on every guest. It costs time: a
@@ -300,7 +310,7 @@ recipe that installs a lot from CPAN -- `trogrunner`, with Dist::Zilla and
 everything under it -- does not fit `bin/provision`'s default ninety minutes
 with its suites on, so give it more:
 
-    echo "$TROG_SCRATCH_PASS" | TROG_SETUP_TIMEOUT=3h .claude/skills/provisioning-recipes/scripts/provision "$DOMAIN"
+    printf 'keepass: %s\n\n' 'PASSWORD' | TROG_SETUP_TIMEOUT=3h .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials DOMAIN
 
 A failing suite stops the makefile in the `perl` recipe's target, and shows in
 `setup.log` as the `cpan_install` line it stopped on. cpm prints the build log of
@@ -313,9 +323,9 @@ A scratch guest can provision through a fetch cache as a real one does, which
 is how to check the `fetchcache` recipe, or a recipe's `fetch_hosts`. Build the
 cache from the same scratch configuration, first, and name it there:
 
-    eval "$(.claude/skills/provisioning-recipes/scripts/scratch_config --cache fetchcache.test)"
-    .claude/skills/provisioning-recipes/scripts/new_guest --hostname fetchcache.test --user scratch fetchcache
-    echo "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/provision fetchcache.test
+    .claude/skills/provisioning-recipes/scripts/scratch_config --cache fetchcache.test
+    .claude/skills/provisioning-recipes/scripts/new_guest --config DIR --hostname fetchcache.test --user scratch fetchcache
+    printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials fetchcache.test
 
 and then build the guest under test as usual. The same configuration because a
 scratch configuration has an authority of its own, made the first time the
@@ -333,7 +343,7 @@ the cache did about it: `MISS`, `HIT`, `STALE`. Tear both guests down at the end
 ## Read what happened
 
 ```
-echo "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/collect_artifacts "$DOMAIN"
+echo 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/collect_artifacts --config DIR DOMAIN
 ```
 
 The password opens the store for the key of the guest.  To log in with your ssh
@@ -345,7 +355,7 @@ the last domain removes it with the rest:
 
 | file | what it answers |
 |---|---|
-| `$DOMAIN.setup.log` | the Makefile: every target, in order, and which one failed |
+| `DOMAIN.setup.log` | the Makefile: every target, in order, and which one failed |
 | `cloud-init.log`, `cloud-init-output.log` | everything before the Makefile — seed, packages, users, network |
 | `new-outblocked.log` | egress the firewall stopped, as `SPT=`/`DPT=` pairs |
 | `post_install.sh` | deferred work still waiting — empty unless the build stopped before `post_install` ran |
@@ -370,7 +380,7 @@ exactly what did not happen.
 
 **Then ask whether the build finished, before you read anything else into what
 the guest looks like.** The guest records what make exited with in
-`/var/log/$domain.setup.status`, which `collect_artifacts` brings back beside
+`/var/log/DOMAIN.setup.status`, which `collect_artifacts` brings back beside
 the log: anything but `0` is a build that failed, however complete the log
 looks. Guests built before that file existed answer the same question with two
 lines in `setup.log` -- `prove -vm`, where their own tests run, and `touch
@@ -406,7 +416,7 @@ an unrelated network problem.
 ## Ask the guest, while you still have one
 
 ```
-echo "$TROG_SCRATCH_PASS" | .claude/skills/provisioning-recipes/scripts/ask_guest "$DOMAIN" 'postconf -h mydestination'
+echo 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/ask_guest --config DIR DOMAIN 'postconf -h mydestination'
 ```
 
 The password goes on stdin because the key of the guest is in the store.
@@ -417,8 +427,8 @@ trusts the keys of `admin_authorized_keys`.  If one of those keys is in your ssh
 agent, give both scripts `--agent`, and pipe nothing in:
 
 ```
-.claude/skills/provisioning-recipes/scripts/ask_guest --agent "$DOMAIN" 'ss -lnt'
-.claude/skills/provisioning-recipes/scripts/collect_artifacts --agent "$DOMAIN"
+.claude/skills/provisioning-recipes/scripts/ask_guest --config DIR --agent DOMAIN 'ss -lnt'
+.claude/skills/provisioning-recipes/scripts/collect_artifacts --config DIR --agent DOMAIN
 ```
 
 You choose `--agent`.  A missing key never switches to the agent, and `--agent`
@@ -475,7 +485,7 @@ hypervisor, restarts it, and hands back every line the kernel and systemd
 printed — as text, greppable, from the first line of firmware:
 
 ```
-bin/debug_boot --console "$DOMAIN"
+TROG_PROVISIONER_CONFIG=DIR bin/debug_boot --console DOMAIN
 ```
 
 A hang is the last line before the silence. This beats screenshots, which show
@@ -486,8 +496,8 @@ capture without another restart; `--shot` grabs the screen as it is now.
 or even be running:
 
 ```
-bin/debug_boot --cat "$DOMAIN" /var/log/cloud-init.log
-bin/debug_boot --ls  "$DOMAIN" /etc/netplan
+TROG_PROVISIONER_CONFIG=DIR bin/debug_boot --cat DOMAIN /var/log/cloud-init.log
+TROG_PROVISIONER_CONFIG=DIR bin/debug_boot --ls  DOMAIN /etc/netplan
 ```
 
 **To get a shell on a guest that will not finish booting**, `--single` writes
@@ -512,8 +522,8 @@ two rungs above it and they are the ones that give reasons:
 
 - `--cat` the configuration and the logs off the disk. The guest does not have
   to boot for this, so it works on the one that never will:
-  `--cat "$DOMAIN" /etc/netplan/50-cloud-init.yaml`,
-  `--cat "$DOMAIN" /var/log/cloud-init.log`, `--ls "$DOMAIN" /etc/netplan`.
+  `--cat DOMAIN /etc/netplan/50-cloud-init.yaml`,
+  `--cat DOMAIN /var/log/cloud-init.log`, `--ls DOMAIN /etc/netplan`.
 - `--single` for a shell on it, and then **bring the network up by hand**:
   `netplan apply`, `networkctl status`, `journalctl -u systemd-networkd`. A
   netplan that will not apply says why in one line — a duplicate address, an
@@ -827,7 +837,7 @@ is a regression test you are guessing about.
 ## Clean up
 
 ```
-.claude/skills/provisioning-recipes/scripts/teardown "$DOMAIN"
+.claude/skills/provisioning-recipes/scripts/teardown --config DIR DOMAIN
 ```
 
 **Always, including after a failure.** A half-built guest still holds an address
