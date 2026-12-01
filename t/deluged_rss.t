@@ -22,6 +22,7 @@ use Capture::Tiny    qw{capture};
 use Test::MockModule qw{strict};
 use File::Temp       qw{tempdir};
 use Cpanel::JSON::XS();
+use Digest::SHA();
 use Encode();
 
 use FindBin;
@@ -40,8 +41,43 @@ sub link_feed {
     return qq{<?xml version="1.0"?><rss version="2.0"><channel><title>bogus</title>$items</channel></rss>};
 }
 
-# A bencoded dictionary with an info key, which is all the script checks.
-my $TORRENT = 'd8:announce30:https://tracker.test.test/ann4:infod4:name5:bogusee';
+# A bencoded dictionary with an info key, which is all that add checks.  The
+# info-hash is the SHA-1 of the bencoded value of that key, as it is written.
+my $INFO    = 'd4:name5:bogus6:lengthi1ee';
+my $TORRENT = "d8:announce29:https://tracker.test.test/ann4:info${INFO}e";
+
+subtest 'info_hash finds the info-hash of a torrent file, or nothing' => sub {
+    my $hash = \&Trog::DelugedRss::info_hash;
+    is( $hash->($TORRENT),                                                   Digest::SHA::sha1_hex($INFO),                                              'the SHA-1 of the info dictionary, as the file spells it' );
+    is( $hash->("d4:info${INFO}8:announce3:urle"),                           Digest::SHA::sha1_hex($INFO),                                              'wherever it is among the keys' );
+    is( $hash->("d4:infod5:filesld6:lengthi-3e4:pathl1:a1:beee4:name1:xee"), Digest::SHA::sha1_hex('d5:filesld6:lengthi-3e4:pathl1:a1:beee4:name1:xe'), 'with lists and dictionaries nested in it' );
+    is( $hash->('d8:announce3:urle'),                                        undef,                                                                     'nothing when there is no info' );
+    is( $hash->("d4:info${INFO}"),                                           undef,                                                                     'nor when the outer dictionary does not end' );
+    is( $hash->('d4:infod4:name99:shorte'),                                  undef,                                                                     'nor when a string is longer than what is left' );
+    is( $hash->('<html>log in</html>'),                                      undef,                                                                     'nor for something that is not bencoded' );
+    is( $hash->('d4:infoi1e'),                                               undef,                                                                     'nor for an info that is not a dictionary' );
+};
+
+subtest 'added_by gives what a feed added, by info-hash' => sub {
+    my %state = (
+        seen => {
+            k1 => { title => 'old',   at => 1 },
+            k2 => { title => 'new',   at => 2, feed => 'isos',  hash => 'aa' },
+            k3 => { title => 'other', at => 3, feed => 'other', hash => 'bb' },
+        }
+    );
+    is_deeply( Trog::DelugedRss::added_by( \%state, 'isos' ), { aa => $state{seen}{k2} }, 'only the items of that feed, and not one from a state file written before the info-hash was kept' );
+    is_deeply( Trog::DelugedRss::added_by( {},      'isos' ), {},                         'and nothing from an empty state' );
+};
+
+subtest 'magnet_hash reads the info-hash of a magnet link, or nothing' => sub {
+    my $hash = \&Trog::DelugedRss::magnet_hash;
+    my $hex  = '0123456789ABCDEF0123456789abcdef01234567';
+    is( $hash->("magnet:?xt=urn:btih:$hex&dn=x"),                        lc $hex, 'a hex info-hash, in lower case as deluged names it' );
+    is( $hash->("magnet:?dn=x&xt=urn:btih:$hex"),                        lc $hex, 'wherever it is in the query' );
+    is( $hash->('magnet:?xt=urn:btih:CEBSNZ4G3PXDXKZXMIUCCXXE7AEFA5DD'), undef,   'nothing for a base32 hash, which nothing here decodes' );
+    is( $hash->('magnet:?xt=urn:btih:bogus'),                            undef,   'nor for one that is not a hash' );
+};
 
 subtest 'items reads RSS and Atom' => sub {
     my @rss = Trog::DelugedRss::items( link_feed('one.iso.torrent') );
@@ -136,17 +172,21 @@ subtest 'add hands the daemon a torrent, and refuses what is not one' => sub {
         'https://files.test.test/login.torrent' => { success => 1, status => 200, content => '<html>log in</html>' },
     );
     @console = ();
-    is( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/good.torrent', $dir ), 'added', 'a torrent file is added' );
+    my ( $said, $hash ) = Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/good.torrent', $dir );
+    is( $said, 'added',                      'a torrent file is added' );
+    is( $hash, Digest::SHA::sha1_hex($INFO), 'and add gives its info-hash' );
     like( $console[0][1], qr{\A\Q$dir\E/\w+[.]torrent\z}, 'from a temporary file in the state directory' );
     ok( !-e $console[0][1], 'which is gone afterwards' );
 
-    is( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/login.torrent', $dir ), 'what came back is not a torrent file',          'a page is not a torrent' );
-    is( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/gone.torrent',  $dir ), 'could not download the torrent: 404 Not Found', 'a 404 says so' );
+    is( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/login.torrent', $dir ) )[0], 'what came back is not a torrent file',          'a page is not a torrent' );
+    is( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/gone.torrent',  $dir ) )[0], 'could not download the torrent: 404 Not Found', 'a 404 says so' );
     is( scalar @console, 1, 'and neither reached the daemon' );
 
-    is( Trog::DelugedRss::add( HTTP::Tiny->new, 'magnet:?xt=urn:btih:bogus&dn=x', $dir ), 'added', 'a magnet link goes as it is' );
+    ( $said, $hash ) = Trog::DelugedRss::add( HTTP::Tiny->new, 'magnet:?xt=urn:btih:bogus&dn=x', $dir );
+    is( $said, 'added', 'a magnet link goes as it is' );
+    is( $hash, undef,   'with no info-hash when its link has none' );
     is_deeply( $console[-1], [ 'add', 'magnet:?xt=urn:btih:bogus&dn=x' ], 'to deluge-console add' );
-    like( Trog::DelugedRss::add( HTTP::Tiny->new, 'magnet:?xt=urn:btih:bogus;rm x', $dir ), qr/\Aa[ ]magnet[ ]link[ ]with/, 'but not one that the console would split' );
+    like( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'magnet:?xt=urn:btih:bogus;rm x', $dir ) )[0], qr/\Aa[ ]magnet[ ]link[ ]with/, 'but not one that the console would split' );
 };
 
 subtest 'main adds each new item once, remembers it, and asks for the feed conditionally' => sub {
@@ -174,6 +214,14 @@ subtest 'main adds each new item once, remembers it, and asks for the feed condi
         do { local ( @ARGV, $/ ) = $Trog::DelugedRss::STATE; <> }
     );
     is( scalar keys %{ $state->{seen} }, 2, 'the state remembers both' );
+    my @hashes = sort( Digest::SHA::sha1_hex('d4:name1:ae'), Digest::SHA::sha1_hex('d4:name1:ce') );
+    is_deeply(
+        [ sort map { "$_->{feed} $_->{hash}" } values %{ $state->{seen} } ],
+        [ map { "feed 1 $_" } @hashes ],
+        'each under the name of its feed, with the info-hash by which deluged knows it'
+    );
+    is_deeply( [ sort keys %{ Trog::DelugedRss::added_by( $state, 'feed 1' ) } ], \@hashes, 'and added_by gives both by their info-hash' );
+    is_deeply( Trog::DelugedRss::added_by( $state, 'isos' ),                      {},       'and nothing for another feed' );
     my $raw = do { local ( @ARGV, $/ ) = $Trog::DelugedRss::STATE; <> };
     unlike( $raw, qr/passkey/, 'and holds no URL of a feed' );
 
@@ -204,8 +252,12 @@ subtest 'a failure is retried, and keeps the feed from being skipped by a 304' =
     );
 
     my ( $out, $err, $rc ) = capture { Trog::DelugedRss::main($config) };
-    is( $rc,  1,                                                                                    'a run with a failure exits 1' );
-    is( $out, "isos: deluged has a.iso.torrent already\n",                                          'a torrent that the daemon has counts as added' );
+    is( $rc,  1,                                           'a run with a failure exits 1' );
+    is( $out, "isos: deluged has a.iso.torrent already\n", 'a torrent that the daemon has counts as added' );
+    my $state = Cpanel::JSON::XS->new->decode(
+        do { local ( @ARGV, $/ ) = $Trog::DelugedRss::STATE; <> }
+    );
+    is_deeply( Trog::DelugedRss::added_by( $state, 'isos' ), {}, 'but not as added by the feed, because somebody else put it in the session' );
     is( $err, "isos: could not add b.iso.torrent: could not download the torrent: 404 Not Found\n", 'and the failure names the item and why, and not the URL' );
 
     capture { Trog::DelugedRss::main($config) };

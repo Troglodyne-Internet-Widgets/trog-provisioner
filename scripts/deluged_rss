@@ -55,6 +55,14 @@ a conditional GET.  It keeps them only after a run that added every item of the
 feed, so that a C<304> never hides an item that failed.  The file holds no URL,
 so the salvage of a rebuild carries no passkey.
 
+Each item that it put in the session itself also holds the name of its feed and
+the info-hash of its torrent, by which deluged knows it.  So a program that
+removes torrents, such as F<scripts/distrowatch_reaper>, can tell what a feed
+added from what somebody added by hand: see C<added_by>.  An item that the
+daemon had already holds neither, because somebody else put it there.  Nor
+does an item from a state file written before this was kept, or a magnet link
+with no hex info-hash.
+
 A feed added for the first time adds every matching item that is in it now.
 
 =head3 What it says
@@ -244,6 +252,90 @@ sub console {
     return ( $output, $? == 0 ? 1 : 0 );
 }
 
+=head3 info_hash($torrent)
+
+The info-hash of the bytes of a torrent file, in lower-case hex, as deluged
+names the torrent: the SHA-1 of the bencoded value of its C<info> key, as the
+file spells it.  Undef when C<$torrent> is not a bencoded dictionary whose
+C<info> is a dictionary.
+
+=cut
+
+sub info_hash {
+    my ($torrent) = @_;
+    return if substr( $torrent, 0, 1 ) ne 'd';
+    my $last = ( bencode_end( $torrent, 0 ) // return ) - 1;
+
+    my $pos = 1;
+    while ( $pos < $last ) {
+        my $key_end = bencode_end( $torrent, $pos )     // return;
+        my $end     = bencode_end( $torrent, $key_end ) // return;
+        return Digest::SHA::sha1_hex( substr( $torrent, $key_end, $end - $key_end ) ) if substr( $torrent, $pos, $key_end - $pos ) eq '4:info' && substr( $torrent, $key_end, 1 ) eq 'd';
+        $pos = $end;
+    }
+    return;
+}
+
+# Where the bencoded value that starts at $pos in $text ends, or undef when it
+# does not end within $text.  Iterative, with a count of the open lists and
+# dictionaries, so a deep file cannot take the stack.
+sub bencode_end {
+    my ( $text, $pos ) = @_;
+    my $depth = 0;
+    while ( $pos < length($text) ) {
+        my $c = substr( $text, $pos, 1 );
+        if ( $c eq 'i' ) {
+            my $e = index( $text, 'e', $pos );
+            return if $e < 0;
+            $pos = $e + 1;
+        }
+        elsif ( $c eq 'l' || $c eq 'd' ) {
+            $depth++;
+            $pos++;
+            next;
+        }
+        elsif ( $c eq 'e' ) {
+            return if --$depth < 0;
+            $pos++;
+        }
+        else {
+            pos($text) = $pos;
+            my ($length) = $text =~ m/\G([[:digit:]]+):/gc or return;
+            $pos = pos($text) + $length;
+            return if $pos > length($text);
+        }
+        return $pos if !$depth;
+    }
+    return;
+}
+
+=head3 magnet_hash($url)
+
+The info-hash of a magnet link, in lower-case hex, or undef when it has no hex
+C<urn:btih:>.  A base32 hash is undef as well.
+
+=cut
+
+sub magnet_hash {
+    my ($url) = @_;
+    return $url =~ m/[?&]xt=urn:btih:([[:xdigit:]]{40})(?:&|\z)/i ? lc $1 : undef;
+}
+
+=head3 added_by(\%state, $feed)
+
+What the feed named C<$feed> added: a hash reference from the info-hash of each
+torrent to its entry in C<seen> of C<%state>.  An entry from before the
+info-hash was kept has none, and is not in it.  Nor is an item that the daemon
+had already, because somebody else put it in the session.
+
+=cut
+
+sub added_by {
+    my ( $state, $feed ) = @_;
+    my $seen = $state->{seen} // {};
+    return { map { ( $_->{hash} => $_ ) } grep { defined $_->{hash} && ( $_->{feed} // q{} ) eq $feed } values %$seen };
+}
+
 =head3 verdict($output, $ok)
 
 What the output of an C<add> of F<deluged-console> says: C<added>,
@@ -262,10 +354,12 @@ sub verdict {
 
 =head3 add($http, $url, $dir)
 
-Gives the torrent at C<$url> to the daemon, and returns the C<verdict>.  A
-magnet link goes as it is.  A torrent file is downloaded into a temporary file
-in C<$dir> first, and refused when it is not a bencoded dictionary with an
-C<info> in it, such as a login page that a tracker sends instead.
+Gives the torrent at C<$url> to the daemon.  Returns the C<verdict>, and the
+info-hash of the torrent, from C<info_hash> or C<magnet_hash>, which is undef
+when it cannot be read.  A magnet link goes as it is.  A torrent file is
+downloaded into a temporary file in C<$dir> first, and refused when it is not a
+bencoded dictionary with an C<info> in it, such as a login page that a tracker
+sends instead.
 
 =cut
 
@@ -276,7 +370,7 @@ sub add {
 
         # deluge-console splits its command line on ";" and on quotes.
         return 'a magnet link with a quote, a ";" or a space in it' if $url =~ m/[;"'\s]/;
-        return verdict( console( 'add', $url ) );
+        return ( verdict( console( 'add', $url ) ), magnet_hash($url) );
     }
 
     my $res = $http->get($url);
@@ -288,7 +382,7 @@ sub add {
     binmode $file;
     print {$file} $body;
     close $file or return "could not write the torrent: $!";
-    return verdict( console( 'add', $file->filename ) );
+    return ( verdict( console( 'add', $file->filename ) ), info_hash($body) );
 }
 
 =head3 read_json($path, $default)
@@ -328,7 +422,8 @@ sub write_json {
 
 Fetches one feed and adds what it wants, recording each item that it added in
 C<seen> of C<$state>, and the validators of the feed in C<cache> of C<$state>.
-Returns the number of failures.
+An item that it added carries C<$name> as its C<feed>, and its info-hash as its
+C<hash>, when the info-hash can be read.  Returns the number of failures.
 
 =cut
 
@@ -344,9 +439,11 @@ sub run_feed {
 
     my $failed = 0;
     foreach my $item ( wanted( [ items( $got->{body} ) ], $feed->{match}, $state->{seen} ) ) {
-        my $said = add( $http, $item->{url}, $dir );
+        my ( $said, $hash ) = add( $http, $item->{url}, $dir );
         if ( $said eq 'added' || $said eq 'present' ) {
-            $state->{seen}{ $item->{key} } = { title => $item->{title}, at => int( Time::HiRes::time() ) };
+            my %entry = ( title => $item->{title}, at => int( Time::HiRes::time() ) );
+            @entry{qw{feed hash}}          = ( $name, $hash ) if $said eq 'added' && defined $hash;
+            $state->{seen}{ $item->{key} } = \%entry;
             print $said eq 'added' ? "$name: added $item->{title}\n" : "$name: deluged has $item->{title} already\n";
             next;
         }

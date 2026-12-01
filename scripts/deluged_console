@@ -15,8 +15,9 @@
 # and the directory are named in one place:
 #
 #     deluged-console info
-#     deluged-console 'rm --remove_data TORRENT_ID'
+#     deluged-console rm --remove_data -c TORRENT_ID
 #
+# rm only lists what it matches until it is given -c.
 # deluge-console joins its arguments and splits the result on ";" into
 # commands, so give it an argument with no ";" in it.
 
