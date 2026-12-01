@@ -24,6 +24,9 @@ snapshots
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $cloud_config, $config );
+
     # Not built directly.  A hypervisors.conf block naming a node gets you one.
     my $hv = Trog::HV->new( solusvm => 'solus.example.test' );
 

@@ -24,7 +24,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::acmeca
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         acmeca:

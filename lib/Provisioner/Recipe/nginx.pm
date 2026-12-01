@@ -19,7 +19,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::nginx
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         nginx:

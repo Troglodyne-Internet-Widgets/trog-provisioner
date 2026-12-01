@@ -29,7 +29,7 @@ our $DEFAULT_REPO = 'https://github.com/Troglodyne-Internet-Widgets/tCMS.git';
 
 =head1 Provisioner::Recipe::tcms
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         tcms:

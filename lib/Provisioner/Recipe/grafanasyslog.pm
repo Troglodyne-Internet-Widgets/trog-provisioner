@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::grafanasyslog - the logs of the fleet, drawn.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector: ~

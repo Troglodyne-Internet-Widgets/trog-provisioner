@@ -34,7 +34,7 @@ use YAML::XS();
 
 Provisioner::Recipe::ubuntu - what it means for a guest to be an Ubuntu guest.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     _base:
         _global:

@@ -20,7 +20,7 @@ use Crypt::PRNG();
 
 =head1 Provisioner::Recipe::koan
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         koan:

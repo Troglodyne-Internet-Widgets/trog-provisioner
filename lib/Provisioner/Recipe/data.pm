@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::data
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 This recipe takes no configuration.  C<_global> in recipes.yaml says where the
 files of a domain live on the guest, and where they come from:

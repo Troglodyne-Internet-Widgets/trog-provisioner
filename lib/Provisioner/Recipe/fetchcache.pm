@@ -29,7 +29,7 @@ use Trog::Config();
 Provisioner::Recipe::fetchcache - a pull-through cache for what guests download
 while they provision, so an upstream outage does not fail a build.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     fetchcache.test:
         fetchcache: {}

@@ -26,7 +26,7 @@ my $TAGS = 'https://api.github.com/repos/deuxfleurs-org/garage/tags';
 
 =head1 Provisioner::Recipe::garage
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         garage:

@@ -16,7 +16,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::logcollector - a guest that keeps everybody else's logs.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector:

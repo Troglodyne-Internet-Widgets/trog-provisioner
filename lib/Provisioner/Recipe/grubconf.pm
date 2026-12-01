@@ -12,7 +12,7 @@ use re '/aasx';
 
 Provisioner::Recipe::grubconf - set grub variables, such as the kernel command line.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     grubconf:
         grub_vars:

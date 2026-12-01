@@ -16,6 +16,9 @@ checks
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ($user);
+
     use Trog::Patterns();
 
     die "not a user name\n" unless $user =~ $Trog::Patterns::ACCOUNT_NAME;

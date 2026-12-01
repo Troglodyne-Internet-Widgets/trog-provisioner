@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::configd
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         configd:

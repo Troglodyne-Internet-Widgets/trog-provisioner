@@ -30,7 +30,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::trogrunner
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     runner.test.test:
         trogrunner:

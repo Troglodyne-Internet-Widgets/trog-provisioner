@@ -14,7 +14,7 @@ use List::Util qw{any};
 
 =head1 Provisioner::Recipe::nostubresolver
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         nostubresolver:

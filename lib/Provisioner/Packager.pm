@@ -15,6 +15,9 @@ that recipes name.
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $distro, $fqdn, @sources, @conflicts );
+
     my $packager = Provisioner::Packager->named( $distro->packager );
     my @files    = $packager->first_boot_files( domain => $fqdn, sources => \@sources, conflicts => \@conflicts );
 

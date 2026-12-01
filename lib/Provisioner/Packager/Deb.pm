@@ -32,6 +32,9 @@ and debconf answers.
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $fqdn, @sources, @conflicts );
+
     my @files = Provisioner::Packager::Deb->first_boot_files( domain => $fqdn, sources => \@sources, conflicts => \@conflicts );
 
 =head1 DESCRIPTION

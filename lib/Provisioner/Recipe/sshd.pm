@@ -18,7 +18,7 @@ use Provisioner::Utils();
 Provisioner::Recipe::sshd - the configuration of sshd on every guest: who logs
 in, how, and the host key that it offers, the same after every rebuild.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 Nobody configures this recipe.  Every distro recipe requires it, so every guest
 has it.  See L<Provisioner::DistroRecipe/required_recipes>.

@@ -13,7 +13,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::claude
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         claude:

@@ -15,7 +15,7 @@ use List::Util();
 
 =head1 Provisioner::Recipe::ufw
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         ufw:

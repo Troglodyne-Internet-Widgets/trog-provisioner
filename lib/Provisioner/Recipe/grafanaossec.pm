@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 Provisioner::Recipe::grafanaossec - the alerts of the OSSEC manager, drawn.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         logcollector: ~

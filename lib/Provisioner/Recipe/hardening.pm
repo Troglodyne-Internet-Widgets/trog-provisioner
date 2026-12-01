@@ -17,7 +17,7 @@ my $MODULE_NAME = qr/\A [\w-]+ \z/;
 Provisioner::Recipe::hardening - the sysctl values and the blocked kernel
 modules of every guest.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 Nobody has to configure this recipe.  Every distro recipe requires it, so every
 guest has it.  See L<Provisioner::DistroRecipe/required_recipes>.  To change a

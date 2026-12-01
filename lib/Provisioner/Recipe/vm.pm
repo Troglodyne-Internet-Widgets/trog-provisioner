@@ -18,7 +18,7 @@ use File::Slurper();
 Provisioner::Recipe::vm - the virtual machine itself: its size, what its disks
 take, and the hypervisor XML that defines it.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     _base:
         _global:

@@ -22,7 +22,7 @@ use Trog::Utils();
 
 =head1 Provisioner::Recipe::registrar
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     _base:
         registrar:

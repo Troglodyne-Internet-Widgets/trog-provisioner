@@ -16,7 +16,7 @@ use Trog::Patterns();
 
 Provisioner::Recipe::grafana - dashboards, and the metrics store behind them.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     dash.example.test:
         grafana:

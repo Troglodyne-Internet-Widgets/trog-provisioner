@@ -32,7 +32,7 @@ our $INSTALLER = '/usr/local/sbin/clod-install-packages';
 
 =head1 Provisioner::Recipe::clod
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         clod:

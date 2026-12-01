@@ -17,6 +17,9 @@ was given
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ($endpoint);
+
     OpenStack::Client->new($endpoint, package_ua => 'Trog::OpenStack::UserAgent');
 
 =head1 DESCRIPTION

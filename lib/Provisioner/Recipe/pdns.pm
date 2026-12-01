@@ -13,7 +13,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::pdns
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         pdns:

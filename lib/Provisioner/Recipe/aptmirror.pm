@@ -17,7 +17,7 @@ use URI();
 Provisioner::Recipe::aptmirror - a guest that holds a copy of the archive, so
 the other guests do not fetch the same packages over the internet.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     aptmirror.example.test:
         _global:

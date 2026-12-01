@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 =head1 Provisioner::Recipe::letsencrypt
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         letsencrypt:

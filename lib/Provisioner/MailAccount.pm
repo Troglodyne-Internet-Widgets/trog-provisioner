@@ -28,11 +28,14 @@ Provisioner::MailAccount - the mail accounts of a guest
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $d, $n, $guest, $password, $store );
+
     my $line = Provisioner::MailAccount::passwd_line(
         domain => 'example.test', name => 'someone', gecos => 'Some One', password => 'x',
     );
 
-    Provisioner::MailAccount::add( domain => $d, name => $n, guest => $guest, ... );
+    Provisioner::MailAccount::add( domain => $d, name => $n, guest => $guest, password => $password, secrets => $store );
 
 =head1 DESCRIPTION
 

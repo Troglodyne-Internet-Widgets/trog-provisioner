@@ -21,6 +21,9 @@ not its guest, and undo it
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $domain, %by_ref, $ip, $dryrun );
+
     # bin/provision, after the secrets are on the guest
     Trog::Steps->apply( $domain, when => 'secrets', secrets => \%by_ref );
 

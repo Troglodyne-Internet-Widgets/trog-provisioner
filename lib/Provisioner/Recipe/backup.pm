@@ -14,7 +14,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::backup
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 

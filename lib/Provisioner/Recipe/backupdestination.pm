@@ -16,7 +16,7 @@ use Provisioner::Recipe::backup();
 
 =head1 Provisioner::Recipe::backupdestination
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 

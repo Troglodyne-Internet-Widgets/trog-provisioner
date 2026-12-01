@@ -16,7 +16,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::iouring
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         iouring:

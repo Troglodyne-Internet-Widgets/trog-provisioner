@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 Provisioner::Recipe::logshipper - send this guest's logs to a named destination.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     _base:
         logshipper:

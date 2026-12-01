@@ -17,7 +17,7 @@ use parent qw{Provisioner::RelayRecipe};
 
 =head1 Provisioner::Recipe::mailrelay
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     relay.somedomain:
         mailrelay:

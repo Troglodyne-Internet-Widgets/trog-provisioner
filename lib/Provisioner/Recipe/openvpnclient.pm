@@ -17,7 +17,7 @@ use Provisioner::IPPool();
 
 =head1 Provisioner::Recipe::openvpnclient
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 

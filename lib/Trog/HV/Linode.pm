@@ -22,7 +22,7 @@ use Provisioner::Vars();
 
 Trog::HV::Linode - the Linode backend: a guest is a Linode, bought by the month
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     ; hypervisors.conf
     [linode]

@@ -22,7 +22,7 @@ my $ROOM_ALIAS     = qr/\A [^#:]+ \z/;
 
 =head1 Provisioner::Recipe::matrix
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         matrix:

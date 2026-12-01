@@ -14,7 +14,7 @@ my $RELEASE = qr/\A \d+ [.] \d+ (?: [.] \d+ )? \z/;
 
 =head1 Provisioner::Recipe::loccount
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         loccount:

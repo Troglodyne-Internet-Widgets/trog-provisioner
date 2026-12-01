@@ -25,6 +25,9 @@ Provisioner::IPPool::Remote - run bin/ippool on the hypervisor that keeps an add
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ($hv);
+
     use Provisioner::IPPool::Remote();
 
     # $hv is a remote Trog::HV::Libvirt whose block names ip_db.

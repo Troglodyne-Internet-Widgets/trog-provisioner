@@ -18,7 +18,7 @@ use Provisioner::Utils();
 Provisioner::Recipe::ossecagent - the agent of OSSEC, for the manager that
 L<Provisioner::Recipe::ossec> runs on the collector.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 Nobody names this recipe.  L<Provisioner::Recipe::logshipper> puts it in its
 C<required_recipes> when the collector runs the manager, as C<watches> in

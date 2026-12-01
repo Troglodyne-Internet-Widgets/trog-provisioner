@@ -17,7 +17,7 @@ use Provisioner::Utils();
 
 =head1 Provisioner::Recipe::git
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 

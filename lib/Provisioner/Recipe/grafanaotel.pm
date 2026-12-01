@@ -20,7 +20,7 @@ my $ATTRIBUTE = qr/\A [[:alpha:]] [[:alnum:]_.]* \z/;
 
 Provisioner::Recipe::grafanaotel - the telemetry of the fleet, drawn.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
     logs.example.test:
         grafana:

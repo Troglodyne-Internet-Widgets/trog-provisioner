@@ -31,6 +31,9 @@ Provisioner::IPPool - assign static IP addresses from a pool, and record which a
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $hv, $globals );
+
     use Provisioner::IPPool;
 
     # Only the scripts in bin/ use this interface.

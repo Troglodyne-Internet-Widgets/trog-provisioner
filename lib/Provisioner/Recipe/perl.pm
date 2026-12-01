@@ -14,7 +14,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::perl
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         perl:

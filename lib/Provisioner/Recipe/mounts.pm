@@ -10,7 +10,7 @@ use re '/aasx';
 
 =head1 Provisioner::Recipe::mounts
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         mounts:

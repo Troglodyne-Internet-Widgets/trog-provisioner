@@ -29,6 +29,9 @@ Cinder disks
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+my ( $cloud_config, $config );
+
     # You do not build one directly.  A hypervisors.conf block that names a cloud makes one.
     my $hv = Trog::HV->new(cloud => 'openstack');
 

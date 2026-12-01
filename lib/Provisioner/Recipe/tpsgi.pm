@@ -17,7 +17,7 @@ use Provisioner::Recipe::servicesudo();
 
 =head1 Provisioner::Recipe::tpsgi
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         tpsgi:

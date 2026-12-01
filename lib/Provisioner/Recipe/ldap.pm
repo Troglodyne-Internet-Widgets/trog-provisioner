@@ -16,7 +16,7 @@ use Trog::Patterns();
 
 =head1 Provisioner::Recipe::ldap
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         ldap:

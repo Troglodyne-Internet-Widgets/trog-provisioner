@@ -14,7 +14,7 @@ my $ABSOLUTE_PATH = qr{\A / [^'\s]+ \z};
 
 =head1 Provisioner::Recipe::autoupdate
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
 In recipes.yaml:
 

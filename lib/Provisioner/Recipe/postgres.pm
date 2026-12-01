@@ -12,7 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 =head1 Provisioner::Recipe::postgres
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         postgres:

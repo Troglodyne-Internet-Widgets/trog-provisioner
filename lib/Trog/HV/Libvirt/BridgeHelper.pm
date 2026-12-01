@@ -19,6 +19,10 @@ Trog::HV::Libvirt::BridgeHelper - qemu-bridge-helper, its ACL in
 
 =head1 SYNOPSIS
 
+=for test_synopsis
+use v5.36;
+my ( $hv, $helper );
+
     use Trog::HV::Libvirt::BridgeHelper();
 
     my @steps = (

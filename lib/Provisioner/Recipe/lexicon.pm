@@ -14,7 +14,7 @@ use Provisioner::Cookbook();
 
 =head1 Provisioner::Recipe::lexicon
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         lexicon:

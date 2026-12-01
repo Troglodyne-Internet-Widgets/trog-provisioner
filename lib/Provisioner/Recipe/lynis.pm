@@ -16,7 +16,7 @@ my $TEST_ID = qr/\A [[:upper:]\d]+ - \d+ (?: : [\w.-]+ )? \z/;
 
 Provisioner::Recipe::lynis - audit the guest with Lynis, and send the findings to syslog.
 
-=head1 SYNOPSIS
+=head1 CONFIGURATION
 
 In recipes.yaml:
 

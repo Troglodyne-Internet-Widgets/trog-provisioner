@@ -10,7 +10,7 @@ use re '/aasx';
 
 =head1 Provisioner::Recipe::nosnap
 
-=head2 SYNOPSIS
+=head2 CONFIGURATION
 
     somedomain:
         nosnap:
