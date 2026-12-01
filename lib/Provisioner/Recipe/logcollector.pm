@@ -70,8 +70,9 @@ loopback port.  So it gets the logs of the fleet without a second listener on
 the network, and this recipe does not need to know what it does with them.
 
 C<forward_text> is the same, in the text format that rsyslog writes to its own
-files: an RFC3339 time stamp, the host, the tag and the message, one message to a
-line.  It is for a consumer that cannot parse RFC5424.
+files: an RFC3339 time stamp, the host, the tag and the message.  It goes over
+UDP, one message to a datagram, so that a consumer gets one message from each
+read.  It is for a consumer that cannot parse RFC5424.
 L<Provisioner::Recipe::ossec> asks for it, because the decoders of OSSEC match
 the text format and find nothing in RFC5424.  rsyslog puts the priority in front,
 in angle brackets, and the syslog listener of OSSEC removes it.
@@ -211,7 +212,7 @@ sub args {
                 type        => 'array',
                 items       => { type => 'string', pattern => "$HOST_PORT" },
                 default     => [],
-                description => 'host:port destinations each received message is copied to as a line of text, in the format rsyslog writes to its files, rather than as RFC5424.  For a consumer on this guest that cannot parse RFC5424, such as the OSSEC manager that the ossec recipe configures.',
+                description => 'host:port destinations each received message is copied to over UDP as a line of text, in the format rsyslog writes to its files, rather than as RFC5424.  For a consumer on this guest that cannot parse RFC5424, such as the OSSEC manager that the ossec recipe configures.',
             },
         },
     );

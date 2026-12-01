@@ -41,8 +41,8 @@ subtest 'required_recipes' => sub {
 };
 
 subtest 'listens' => sub {
-    is_deeply( [ $recipe->listens() ],                [qw{127.0.0.1:10514 1514/udp}], 'the manager on loopback for the stream, and on every address for the agents' );
-    is_deeply( [ $recipe->listens( port => 20514 ) ], [qw{127.0.0.1:20514 1514/udp}], 'on the port that the configuration names' );
+    is_deeply( [ $recipe->listens() ],                [qw{127.0.0.1:10514/udp 1514/udp}], q{the manager on loopback for the stream, over UDP, and on every address for the agents} );
+    is_deeply( [ $recipe->listens( port => 20514 ) ], [qw{127.0.0.1:20514/udp 1514/udp}], 'on the port that the configuration names' );
 };
 
 subtest 'remote_prepare, remote_files and restores' => sub {

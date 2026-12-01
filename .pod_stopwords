@@ -563,3 +563,15 @@ virtiofsd
 libvirtd
 postinst
 tmpfiles
+OSSEC
+ossec
+remoted
+syscheck
+rootcheck
+rkhunter
+FIM
+Atomicorp
+Bool
+sysv
+pid
+parsers

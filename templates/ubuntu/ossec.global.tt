@@ -19,6 +19,10 @@ install -m 0700 -o root -g root ossec-agent-revoke /usr/local/sbin/ossec-agent-r
     were any. -%]
 grep -q ' manager-placeholder ' /var/ossec/etc/client.keys 2>/dev/null || /var/ossec/bin/manage_agents -a any -n manager-placeholder >/dev/null
 install -o root -g root -m 0644 ossec_ufw.conf /etc/ufw/applications.d/ossec-agents
+[%# Before the stop, so that the stop and every restart after it use it. -%]
+install -d -o root -g root -m 0755 /etc/systemd/system/ossec.service.d
+install -o root -g root -m 0644 ossec-killmode.dropin.conf /etc/systemd/system/ossec.service.d/20-killmode.conf
+systemctl daemon-reload
 systemctl stop ossec
 [%# The agents take a message of the manager only when its count is higher than
     the last one that they took.  The count that the data target restored is
