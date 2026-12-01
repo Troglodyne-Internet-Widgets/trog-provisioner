@@ -1,0 +1,4 @@
+[%# Read by scripts/deluged_rss.  enrich in Provisioner::Recipe::deluged
+    encodes it as JSON, and mark_raw keeps Xslate from escaping it for HTML,
+    because a feed URL can hold an &. -%]
+[% rss_config | mark_raw %]

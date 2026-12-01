@@ -1,2 +1,4 @@
 {"file": 1, "format": 1}
-{"download_location": "[% install_dir %]/[% domain %]/torrents", "daemon_port": 58846, "allow_remote": false}
+[%# The schema of the recipe allows no quote and no backslash in
+    download_location, so the path needs no escape here. -%]
+{"download_location": "[% download_location %]", "daemon_port": 58846, "allow_remote": false}

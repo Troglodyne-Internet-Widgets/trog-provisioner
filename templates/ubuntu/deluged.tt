@@ -1,7 +1,14 @@
-# The torrent storage directory, which nginx (www-data) must be able to read.
-mkdir -p [% install_dir %]/[% domain %]/torrents
-chown debian-deluged:www-data [% install_dir %]/[% domain %]/torrents
-chmod 0750 [% install_dir %]/[% domain %]/torrents
+[%# The download location, after every target, because it can be under a
+    mount point that the mounts target mounts later, and that refuses a write
+    until then.  nginx (www-data) must be able to read it.  Not on a share that
+    ignores ownership, such as an NFS export that maps every client to one
+    account, where a chown fails or does nothing.  Provisioner::Recipe::deluged
+    says more, under "A seedbox that takes over from another". -%]
+[% script_dir %]/queue_postrun_task mkdir -p [% download_location %]
+[% IF own_download_location -%]
+[% script_dir %]/queue_postrun_task chown debian-deluged:www-data [% download_location %]
+[% script_dir %]/queue_postrun_task chmod 0750 [% download_location %]
+[% END -%]
 # Install the core configuration before the first start, so that download_location is set.
 mkdir -p /var/lib/deluged/config
 if [ ! -f /var/lib/deluged/config/core.conf ]; then \
@@ -22,10 +29,41 @@ chown -R debian-deluged:debian-deluged /var/lib/deluged/config
     deluged writes have no execute bit. -%]
 find /var/lib/deluged/config/state -type d -exec chmod 0750 {} +
 find /var/lib/deluged/config/state -type f -exec chmod 0640 {} +
+[%# What the feeds added, salvaged and restored as the state is.  Made on every
+    guest, with a feed or without, so that the salvage always finds it. -%]
+mkdir -p /var/lib/deluged/rss
+chown -R debian-deluged:debian-deluged /var/lib/deluged/rss
+find /var/lib/deluged/rss -type d -exec chmod 0750 {} +
+find /var/lib/deluged/rss -type f -exec chmod 0640 {} +
+# deluged starts only after its download location is mounted.
+install -d -o root -g root -m 0755 /etc/systemd/system/deluged.service.d
+install -o root -g root -m 0644 deluged_mounts.conf /etc/systemd/system/deluged.service.d/download-location.conf
+[% IF index_dir -%]
+# The vhost lists index_dir and does not proxy, so deluge-web listens on loopback only.
+install -d -o root -g root -m 0755 /etc/systemd/system/deluge-web.service.d
+install -o root -g root -m 0644 deluged_web.conf /etc/systemd/system/deluge-web.service.d/loopback.conf
+[% END -%]
+# deluge-console as debian-deluged, for the feeds and for whatever else talks to the daemon.
+install -o root -g root -m 0755 [% script_dir %]/deluged_console [% console %]
+install -o root -g root -m 0755 [% script_dir %]/deluged_rss /usr/local/bin/deluged-rss
+[% IF rss.feeds.size() -%]
+[%# The feed URLs can carry a passkey, so only debian-deluged reads them. -%]
+install -o root -g debian-deluged -m 0640 deluged_rss.json /etc/deluged-rss.json
+install -o root -g root -m 0644 deluged_rss.service /etc/systemd/system/deluged-rss.service
+install -o root -g root -m 0644 deluged_rss.timer /etc/systemd/system/deluged-rss.timer
+[% END -%]
+rm -f deluged_rss.json
+[%# Before the starts that the postrun runs, so that systemd has the drop-ins
+    when it starts the units. -%]
+systemctl daemon-reload
 systemctl enable deluged
 systemctl enable deluge-web
 [% script_dir %]/queue_postrun_task systemctl start deluged
 [% script_dir %]/queue_postrun_task systemctl start deluge-web
+[% IF rss.feeds.size() -%]
+systemctl enable deluged-rss.timer
+[% script_dir %]/queue_postrun_task systemctl start deluged-rss.timer
+[% END -%]
 # The UFW application profile for the BitTorrent ports.
 mv deluged_ufw.conf /etc/ufw/applications.d/deluged
 chown root:root /etc/ufw/applications.d/deluged

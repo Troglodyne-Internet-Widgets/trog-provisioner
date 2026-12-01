@@ -1,0 +1,4 @@
+[%# The drop-in of deluged.service.  "A seedbox that takes over from another"
+    in Provisioner::Recipe::deluged says why. -%]
+[Unit]
+RequiresMountsFor=[% download_location %]

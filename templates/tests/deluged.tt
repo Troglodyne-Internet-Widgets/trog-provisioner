@@ -11,7 +11,33 @@ my $web = `systemctl is-active deluge-web 2>/dev/null`;
 chomp $web;
 is($web, 'active', 'deluge-web is running');
 
-ok(-d '[% install_dir %]/[% domain %]/torrents', 'torrent storage directory exists');
+ok(-d '[% download_location %]', 'the download location exists');
+[% IF own_download_location -%]
+{
+    my @st = stat('[% download_location %]');
+    is(scalar getpwuid($st[4] // -1), 'debian-deluged', 'and belongs to debian-deluged');
+    is(scalar getgrgid($st[5] // -1), 'www-data',       'with the group of nginx');
+}
+[% END -%]
+
+# deluged waits for the mount of its download location.  systemd lists every
+# mount point above the path, so a local path passes as well.
+my $mounts = `systemctl show -p RequiresMountsFor --value deluged 2>/dev/null`;
+chomp $mounts;
+ok((grep { $_ eq '[% download_location %]' } split(m/\s+/, $mounts)),
+    'deluged requires the mounts for its download location') or diag "RequiresMountsFor=$mounts";
+
+# The daemon saves where the configuration says, which a restored
+# torrents.state needs.
+my $core = do { local (@ARGV, $/) = '/var/lib/deluged/config/core.conf'; <> } // '';
+my $saves = '[% download_location %]';
+like($core, qr{"download_location":\s*"\Q$saves\E"}, 'core.conf names the download location');
+
+# Everything that talks to the daemon goes through deluged-console.  It logs in
+# as the local client, so it needs no password.
+my $info = `[% console %] info 2>&1`;
+is($? >> 8, 0, 'deluged-console reaches the daemon') or diag $info;
+unlike($info, qr/fail|refused|error/i, 'and the daemon answers it') or diag $info;
 
 # Each file that this recipe installs, in the place that it puts it.
 ok(-f '/var/lib/deluged/config/core.conf', 'the core config was installed');
@@ -23,13 +49,60 @@ ok(-f '/etc/nginx/sites-enabled/[% domain %].conf', 'nginxproxy wrote the vhost'
 ok(!-e '/etc/nginx/sites-enabled/files.[% domain %].conf',
     'and deluged did not write a competing one');
 
+[% IF index_dir -%]
+# index_dir: the vhost lists the directory at its root, and the web UI is on
+# loopback only, for an ssh tunnel.
+{
+    my $vhost = do { local (@ARGV, $/) = '/etc/nginx/sites-enabled/[% domain %].conf'; <> } // '';
+    unlike($vhost, qr/proxy_pass/, 'the vhost sends nothing to the web UI');
+
+    my $root = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' -w '\\n%{http_code}' 'https://[% domain %]/' 2>/dev/null`;
+    my ($code) = $root =~ m/(\d+)\z/;
+    is($code // 0, 200, 'the root of the vhost answers');
+    like($root, qr/<title>Index of \/<\/title>/, 'with the index of the directory') or diag $root;
+
+    my @listeners = map { (split)[3] } grep { /\S/ } `ss -ltnH 'sport = :[% web_port %]' 2>/dev/null`;
+    ok(@listeners, 'deluge-web listens on [% web_port %]') or diag 'nothing listens';
+    is_deeply([grep { !m/\A(?:127\.0\.0\.1|\[::1\]):/ } @listeners], [], 'on loopback only') or diag "@listeners";
+}
+[% END -%]
+
+# The feeds.
+my $rss = '/usr/local/bin/deluged-rss';
+ok(-x $rss, 'deluged-rss is installed');
+my $compiles = `/usr/bin/perl -c $rss 2>&1`;
+is($? >> 8, 0, 'and the system perl has every module that it uses') or diag $compiles;
+[% IF rss.feeds.size() -%]
+{
+    my $timer = `systemctl is-active deluged-rss.timer 2>/dev/null`;
+    chomp $timer;
+    is($timer, 'active', 'the timer of the feeds is running');
+
+    my @st = stat('/etc/deluged-rss.json');
+    is(scalar getgrgid($st[5] // -1), 'debian-deluged', 'the list of feeds is group debian-deluged');
+    ok(!(($st[2] // 0) & 0007), 'and closed to everybody else, because a URL can hold a passkey');
+
+    require JSON::PP;
+    my $config = eval { JSON::PP->new->decode(do { local (@ARGV, $/) = '/etc/deluged-rss.json'; <> }) } // {};
+    is(scalar @{ $config->{feeds} // [] }, [% rss.feeds.size() %], 'and it lists every feed');
+
+    # The first run starts with the timer.  It fails on a feed that it cannot
+    # reach, which is not this recipe's fault, so only ask that it ran.
+    my $ran = `systemctl show -p ExecMainStartTimestampMonotonic --value deluged-rss.service 2>/dev/null`;
+    chomp $ran;
+    ok(($ran // 0) > 0, 'and deluged-rss has run');
+}
+[% ELSE -%]
+ok(!-e '/etc/systemd/system/deluged-rss.timer', 'with no feed, there is no timer');
+[% END -%]
+
 # The fragment makes the state directory, so that it exists before deluged
 # first starts.
 ok(-d '/var/lib/deluged/config/state', 'the torrent state directory is there before deluged makes it');
 
 # The fetch reads the guest as root.  So the whole path stays
 # debian-deluged:debian-deluged, and no other account can walk it.
-foreach my $dir (qw{/var/lib/deluged /var/lib/deluged/config /var/lib/deluged/config/state}) {
+foreach my $dir (qw{/var/lib/deluged /var/lib/deluged/config /var/lib/deluged/config/state /var/lib/deluged/rss}) {
     my @st = stat($dir);
     is(scalar getgrgid($st[5] // -1), 'debian-deluged', "$dir is still group debian-deluged");
     ok(!($st[2] & 0007), "$dir is closed to everybody outside that account");
@@ -56,6 +129,12 @@ sub has_content {
 ok(!has_content('[% install_dir %]/[% domain %]/deluged/state')
     || has_content('/var/lib/deluged/config/state'),
     'nothing was salvaged and left unrestored beside an empty state directory');
+
+# The same for what the feeds added.  Without it, a rebuild adds again each
+# item that is still in a feed.
+ok(!has_content('[% install_dir %]/[% domain %]/deluged/rss')
+    || has_content('/var/lib/deluged/rss'),
+    'nor beside an empty seen-list of the feeds');
 
 # One mode per type, not u=rwX.  The data target gives a file 0640 now, but a
 # salvage from a guest that was built before that is 0750 on every file, and X

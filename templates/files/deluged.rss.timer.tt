@@ -1,0 +1,10 @@
+[Unit]
+Description=Read the feeds of deluged every [% rss.interval %] minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=[% rss.interval %]min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
