@@ -256,8 +256,8 @@ sub console {
 
 The info-hash of the bytes of a torrent file, in lower-case hex, as deluged
 names the torrent: the SHA-1 of the bencoded value of its C<info> key, as the
-file spells it.  Undef when C<$torrent> is not a bencoded dictionary whose
-C<info> is a dictionary.
+file spells it.  Undef when C<$torrent> is not one bencoded dictionary, with
+nothing after it, whose C<info> is a dictionary.
 
 =cut
 
@@ -265,6 +265,7 @@ sub info_hash {
     my ($torrent) = @_;
     return if substr( $torrent, 0, 1 ) ne 'd';
     my $last = ( bencode_end( $torrent, 0 ) // return ) - 1;
+    return if $last != length($torrent) - 1;
 
     my $pos = 1;
     while ( $pos < $last ) {
@@ -277,34 +278,44 @@ sub info_hash {
 }
 
 # Where the bencoded value that starts at $pos in $text ends, or undef when it
-# does not end within $text.  Iterative, with a count of the open lists and
-# dictionaries, so a deep file cannot take the stack.
+# does not end within $text or is not valid bencode.  Iterative, with a stack of
+# the open lists and dictionaries, so a deep file cannot take the stack.  Keys
+# out of order are accepted, because the info-hash is of the bytes as written.
 sub bencode_end {
     my ( $text, $pos ) = @_;
-    my $depth = 0;
+
+    # One entry per open container: 0 for a list, or the keys of a dictionary
+    # and whether a key comes next.
+    my @open;
     while ( $pos < length($text) ) {
-        my $c = substr( $text, $pos, 1 );
-        if ( $c eq 'i' ) {
-            my $e = index( $text, 'e', $pos );
-            return if $e < 0;
-            $pos = $e + 1;
+        pos($text) = $pos;
+        my $dict      = @open ? $open[-1] : undef;
+        my $wants_key = $dict && $dict->{wants_key};
+        if ( $text =~ m/\Ge/gc ) {
+            return if !@open || ( $dict && !$wants_key );
+            pop @open;
         }
-        elsif ( $c eq 'l' || $c eq 'd' ) {
-            $depth++;
-            $pos++;
-            next;
+        elsif ( $text =~ m/\G([ld])/gc ) {
+            return if $wants_key;
+            push @open, $1 eq 'd' ? { wants_key => 1, keys => {} } : 0;
         }
-        elsif ( $c eq 'e' ) {
-            return if --$depth < 0;
-            $pos++;
+        elsif ( $text =~ m/\G(0|[1-9][[:digit:]]*):/gc ) {
+            my ( $length, $start ) = ( $1, pos($text) );
+            return if $length > length($text) - $start;
+            if ($wants_key) {
+                return if $dict->{keys}{ substr( $text, $start, $length ) }++;
+                $dict->{wants_key} = 0;
+                $pos = $start + $length;
+                next;
+            }
+            pos($text) = $start + $length;
         }
-        else {
-            pos($text) = $pos;
-            my ($length) = $text =~ m/\G([[:digit:]]+):/gc or return;
-            $pos = pos($text) + $length;
-            return if $pos > length($text);
+        elsif ( $wants_key || $text !~ m/\Gi(?:0|-?[1-9][[:digit:]]*)e/gc ) {
+            return;
         }
-        return $pos if !$depth;
+        $pos = pos($text);
+        $open[-1]{wants_key} = 1 if @open && $open[-1];
+        return $pos if !@open;
     }
     return;
 }
@@ -357,9 +368,8 @@ sub verdict {
 Gives the torrent at C<$url> to the daemon.  Returns the C<verdict>, and the
 info-hash of the torrent, from C<info_hash> or C<magnet_hash>, which is undef
 when it cannot be read.  A magnet link goes as it is.  A torrent file is
-downloaded into a temporary file in C<$dir> first, and refused when it is not a
-bencoded dictionary with an C<info> in it, such as a login page that a tracker
-sends instead.
+downloaded into a temporary file in C<$dir> first, and refused when
+C<info_hash> cannot read it, such as a login page that a tracker sends instead.
 
 =cut
 
@@ -376,13 +386,14 @@ sub add {
     my $res = $http->get($url);
     return 'could not download the torrent: ' . failure($res) unless $res->{success};
     my $body = $res->{content};
-    return 'what came back is not a torrent file' if length($body) > $MAX_TORRENT || $body !~ m/\Ad[1-9][[:digit:]]*:/ || index( $body, '4:info' ) < 0;
+    my $hash = length($body) <= $MAX_TORRENT && info_hash($body);
+    return 'what came back is not a torrent file' unless $hash;
 
     my $file = File::Temp->new( DIR => $dir, SUFFIX => '.torrent' );
     binmode $file;
     print {$file} $body;
     close $file or return "could not write the torrent: $!";
-    return ( verdict( console( 'add', $file->filename ) ), info_hash($body) );
+    return ( verdict( console( 'add', $file->filename ) ), $hash );
 }
 
 =head3 read_json($path, $default)

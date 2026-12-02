@@ -56,6 +56,57 @@ subtest 'info_hash finds the info-hash of a torrent file, or nothing' => sub {
     is( $hash->('d4:infod4:name99:shorte'),                                  undef,                                                                     'nor when a string is longer than what is left' );
     is( $hash->('<html>log in</html>'),                                      undef,                                                                     'nor for something that is not bencoded' );
     is( $hash->('d4:infoi1e'),                                               undef,                                                                     'nor for an info that is not a dictionary' );
+    is( $hash->("${TORRENT}junk"),                                           undef,                                                                     'nor when something follows the outer dictionary' );
+    is( $hash->("d4:info${INFO}4:info${INFO}e"),                             undef,                                                                     'nor when info is there twice' );
+    is( $hash->('d4:infod6:lengthi1e4:name1:xee'),                           Digest::SHA::sha1_hex('d6:lengthi1e4:name1:xe'),                           'and of the bytes as written when the keys of info are out of order' );
+};
+
+# Most of these come from t/01-bdecode.t of Bencode on CPAN.  Where Bencode
+# rejects data after the first value, bencode_end says where that value ends.
+subtest 'bencode_end finds where a bencoded value ends, or that it is not one' => sub {
+    my @cases = (
+        [ 'i4e',                                           3,     'an integer' ],
+        [ 'i0e',                                           3,     'zero' ],
+        [ 'i-10e',                                         5,     'a negative integer' ],
+        [ '0:',                                            2,     'an empty string' ],
+        [ '10:1234567890',                                 13,    'a string' ],
+        [ "2:\n\r",                                        4,     'a string of control characters' ],
+        [ 'le',                                            2,     'an empty list' ],
+        [ 'l0:0:0:e',                                      8,     'a list of strings' ],
+        [ 'll5:Alice3:Bobeli2ei3eee',                      24,    'nested lists' ],
+        [ 'de',                                            2,     'an empty dictionary' ],
+        [ 'd8:spam.mp3d6:author5:Alice6:lengthi100000eee', 45,    'nested dictionaries' ],
+        [ 'd1:b0:1:a0:e',                                  12,    'keys out of order, unlike Bencode' ],
+        [ '0:0:',                                          2,     'the first of two strings' ],
+        [ 'i6easd',                                        3,     'an integer before garbage' ],
+        [ 'defoobar',                                      2,     'a dictionary before garbage' ],
+        [ q{},                                             undef, 'nothing' ],
+        [ 'i',                                             undef, 'an integer cut off' ],
+        [ 'ie',                                            undef, 'an empty integer' ],
+        [ 'i341foo382e',                                   undef, 'an integer with letters in it' ],
+        [ 'i-0e',                                          undef, 'negative zero' ],
+        [ 'i03e',                                          undef, 'an integer with a leading zero' ],
+        [ 'i-03e',                                         undef, 'a negative integer with a leading zero' ],
+        [ 'li1:ae',                                        undef, 'an integer that runs into an e of a string' ],
+        [ '1:',                                            undef, 'a string longer than the data' ],
+        [ '02:xy',                                         undef, 'a string length with a leading zero' ],
+        [ '00:',                                           undef, 'an empty string length with a leading zero' ],
+        [ 'l-3:e',                                         undef, 'a negative string length' ],
+        [ '35208734823ljdahflajhdf',                       undef, 'garbage that starts with digits' ],
+        [ 'l0:',                                           undef, 'a list that does not end' ],
+        [ 'e',                                             undef, 'an end with nothing open' ],
+        [ 'd3:fooe',                                       undef, 'a key with no value' ],
+        [ 'di1e0:e',                                       undef, 'a key that is an integer' ],
+        [ 'dle0:e',                                        undef, 'a key that is a list' ],
+        [ 'd1:a0:1:a0:e',                                  undef, 'a key there twice' ],
+        [ 'd1:ad1:a0:ee',                                  12,    'but the same key in two dictionaries' ],
+    );
+    for my $case (@cases) {
+        my ( $text, $end, $what ) = @$case;
+        is( Trog::DelugedRss::bencode_end( $text, 0 ), $end, $what );
+    }
+    my $deep = 100_000;
+    is( Trog::DelugedRss::bencode_end( ( 'l' x $deep ) . ( 'e' x $deep ), 0 ), 2 * $deep, 'lists nested deeper than a recursive parser takes' );
 };
 
 subtest 'added_by gives what a feed added, by info-hash' => sub {
@@ -170,6 +221,7 @@ subtest 'add hands the daemon a torrent, and refuses what is not one' => sub {
     %web = (
         'https://files.test.test/good.torrent'  => { success => 1, status => 200, content => $TORRENT },
         'https://files.test.test/login.torrent' => { success => 1, status => 200, content => '<html>log in</html>' },
+        'https://files.test.test/cut.torrent'   => { success => 1, status => 200, content => substr( $TORRENT, 0, -1 ) },
     );
     @console = ();
     my ( $said, $hash ) = Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/good.torrent', $dir );
@@ -179,8 +231,9 @@ subtest 'add hands the daemon a torrent, and refuses what is not one' => sub {
     ok( !-e $console[0][1], 'which is gone afterwards' );
 
     is( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/login.torrent', $dir ) )[0], 'what came back is not a torrent file',          'a page is not a torrent' );
+    is( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/cut.torrent',   $dir ) )[0], 'what came back is not a torrent file',          'nor is a torrent file cut off before its end' );
     is( ( Trog::DelugedRss::add( HTTP::Tiny->new, 'https://files.test.test/gone.torrent',  $dir ) )[0], 'could not download the torrent: 404 Not Found', 'a 404 says so' );
-    is( scalar @console, 1, 'and neither reached the daemon' );
+    is( scalar @console, 1, 'and none of them reached the daemon' );
 
     ( $said, $hash ) = Trog::DelugedRss::add( HTTP::Tiny->new, 'magnet:?xt=urn:btih:bogus&dn=x', $dir );
     is( $said, 'added', 'a magnet link goes as it is' );
