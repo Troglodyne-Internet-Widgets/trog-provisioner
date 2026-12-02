@@ -58,7 +58,7 @@ subtest 'info_hash finds the info-hash of a torrent file, or nothing' => sub {
     is( $hash->('d4:infoi1e'),                                               undef,                                                                     'nor for an info that is not a dictionary' );
     is( $hash->("${TORRENT}junk"),                                           undef,                                                                     'nor when something follows the outer dictionary' );
     is( $hash->("d4:info${INFO}4:info${INFO}e"),                             undef,                                                                     'nor when info is there twice' );
-    is( $hash->('d4:infod6:lengthi1e4:name1:xee'),                           Digest::SHA::sha1_hex('d6:lengthi1e4:name1:xe'),                           'and of the bytes as written when the keys of info are out of order' );
+    is( $hash->('d4:infod4:name1:x6:lengthi1eee'),                           Digest::SHA::sha1_hex('d4:name1:x6:lengthi1ee'),                           'and of the bytes as written when the keys of info are out of order' );
 };
 
 # Most of these come from t/01-bdecode.t of Bencode on CPAN.  Where Bencode
