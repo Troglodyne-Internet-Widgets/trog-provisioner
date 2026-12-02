@@ -193,6 +193,29 @@ subtest 'a rebuild keeps what the feeds added' => sub {
     is( $restores{'/var/lib/deluged/rss'}{from}, '/opt/domains/seed.test.test/deluged/rss', 'and put back before the daemon starts' );
 };
 
+subtest 'the fragment configures deluged only after it stops the start at boot' => sub {
+    my %restores = recipe()->restores(%G);
+    ok( !exists $restores{'/var/lib/deluged/config/state'}, 'the data target leaves the torrent state alone, because deluged has written to it by then' );
+
+    my @lines = @{ fragment( rss => { feeds => [ { url => 'https://feed.test.test/rss' } ] } ) };
+    my %want  = (
+        stop    => 'systemctl stop deluge-web deluged; /bin/true',
+        core    => 'mv deluged_core.conf /var/lib/deluged/config/core.conf',
+        restore => "$G{script_dir}/restore_state '$G{install_dir}/$G{domain}/deluged/state' /var/lib/deluged/config/state",
+        start   => "$G{script_dir}/queue_postrun_task systemctl start deluged",
+        feeds   => "$G{script_dir}/queue_postrun_task systemctl start --no-block deluged-rss.service",
+    );
+    my %at;
+    foreach my $step ( keys %want ) {
+        ( $at{$step} ) = grep { $lines[$_] eq $want{$step} } 0 .. $#lines;
+    }
+    is( scalar( grep { defined } values %at ), 5, 'the fragment stops, configures, restores and starts' ) or diag explain \%at;
+    ok( $at{stop} < $at{core},     'deluged stops before core.conf is installed, so it starts with that one' );
+    ok( $at{stop} < $at{restore},  'and before the state is restored' );
+    ok( $at{restore} < $at{start}, 'which happens before deluged starts again' );
+    ok( $at{start} < $at{feeds},   'and the feeds first run once deluged is up, not five minutes after boot' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();

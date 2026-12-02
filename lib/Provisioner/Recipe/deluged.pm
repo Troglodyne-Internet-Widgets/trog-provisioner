@@ -138,9 +138,12 @@ recipe that removes old torrents.  C<console()> gives its path.
 
 =head3 What survives a rebuild
 
-C<remote_files> salvages C</var/lib/deluged/config/state/>.  C<restores> tells
-the C<data> target to put it back before the daemon starts.  That directory
-holds C<torrents.state> and the fastresume data next to it.  They are the list
+C<remote_files> salvages C</var/lib/deluged/config/state/>.  The package
+starts deluged at the reboot after cloud-init, before the makefile.  So the
+fragment stops it and puts the salvage back before it starts deluged again.
+When the state directory on the guest holds no torrent, the fragment replaces
+it with the salvage.  When it holds a torrent, the guest keeps it.  That
+directory holds C<torrents.state> and the fastresume data next to it.  They are the list
 of torrents that deluged seeds, and the progress of each one.  Without them, a
 rebuilt seedbox starts idle, and nothing else on the machine knows what it did.
 
@@ -426,12 +429,13 @@ sub template_files {
 
 =head2 $recipe->restores(%opts)
 
-Puts F</var/lib/deluged/config/state> and F</var/lib/deluged/rss> back from
-the salvage of the domain, under C<install_dir> and C<domain> of C<%opts>.  See
-L</What survives a rebuild>.
+Puts F</var/lib/deluged/rss> back from the salvage of the domain, under
+C<install_dir> and C<domain> of C<%opts>.  The torrent state is not in it,
+because deluged starts before the makefile, so the fragment restores that
+itself.  See L</What survives a rebuild>.
 
-Returns a pair for each, from the path on the guest to a hash reference whose
-C<from> is the path of the salvage.
+Returns a pair, from the path on the guest to a hash reference whose C<from> is
+the path of the salvage.
 
     my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test' );
 
@@ -440,10 +444,7 @@ C<from> is the path of the salvage.
 sub restores {
     my ( $self,        %opts )   = @_;
     my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
-    return (
-        '/var/lib/deluged/config/state' => { from => "$install_dir/$domain/deluged/state" },
-        '/var/lib/deluged/rss'          => { from => "$install_dir/$domain/deluged/rss" },
-    );
+    return ( '/var/lib/deluged/rss' => { from => "$install_dir/$domain/deluged/rss" } );
 }
 
 =head2 $recipe->remote_files($install_dir, $domain)

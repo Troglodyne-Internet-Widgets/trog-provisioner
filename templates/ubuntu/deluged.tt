@@ -9,17 +9,27 @@
 [% script_dir %]/queue_postrun_task chown debian-deluged:www-data [% download_location %]
 [% script_dir %]/queue_postrun_task chmod 0750 [% download_location %]
 [% END -%]
-# Install the core configuration before the first start, so that download_location is set.
+[%# Stop both before anything below touches the configuration, because the
+    package enables them and they start at the reboot after cloud-init.  By
+    this target, deluged has written a core.conf and a state directory of its
+    own, and deluge-web listens without the interface drop-in.  The postrun
+    tasks at the end start both again, with what this target installs. -%]
+systemctl stop deluge-web deluged; /bin/true
+# The core configuration, so that download_location is set when deluged starts.
 mkdir -p /var/lib/deluged/config
-if [ ! -f /var/lib/deluged/config/core.conf ]; then \
-    mv deluged_core.conf /var/lib/deluged/config/core.conf; \
-    chown root:debian-deluged /var/lib/deluged/config/core.conf; \
-    chmod 0640 /var/lib/deluged/config/core.conf; \
+mv deluged_core.conf /var/lib/deluged/config/core.conf
+chown root:debian-deluged /var/lib/deluged/config/core.conf
+chmod 0640 /var/lib/deluged/config/core.conf
+[%# The torrent state.  "What survives a rebuild" in
+    Provisioner::Recipe::deluged says what is in it.  restore_state declines
+    when the destination has content, and the start at boot left some there.
+    So remove the state directory first, but only when it holds no torrent.  A
+    guest with torrents has a state worth more than the copy fetched off it. -%]
+if [ -n "$$(find '[% install_dir %]/[% domain %]/deluged/state' -mindepth 1 -print -quit 2>/dev/null)" ] \
+    && [ -z "$$(find /var/lib/deluged/config/state -name '*.torrent' -print -quit 2>/dev/null)" ]; then \
+    rm -rf /var/lib/deluged/config/state; \
 fi
-[%# The torrent state.  On a rebuild, the data target puts the salvage back
-    before this target runs.  "What survives a rebuild" in
-    Provisioner::Recipe::deluged says what is in it.  On a first build, nothing
-    makes the directory until deluged starts, so make it here. -%]
+[% script_dir %]/restore_state '[% install_dir %]/[% domain %]/deluged/state' /var/lib/deluged/config/state
 mkdir -p /var/lib/deluged/config/state
 chown -R debian-deluged:debian-deluged /var/lib/deluged/config
 [%# One mode per type, not u=rwX,g=rX.  A capital X keeps an execute bit that
@@ -63,6 +73,9 @@ systemctl enable deluge-web
 [% IF rss.feeds.size() -%]
 systemctl enable deluged-rss.timer
 [% script_dir %]/queue_postrun_task systemctl start deluged-rss.timer
+[%# The first run now, not at the OnBootSec of the timer, which can come after
+    the tests.  --no-block, because a run fetches every feed. -%]
+[% script_dir %]/queue_postrun_task systemctl start --no-block deluged-rss.service
 [% END -%]
 # The UFW application profile for the BitTorrent ports.
 mv deluged_ufw.conf /etc/ufw/applications.d/deluged

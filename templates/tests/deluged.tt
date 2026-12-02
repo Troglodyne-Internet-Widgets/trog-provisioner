@@ -130,9 +130,15 @@ sub has_content {
     return scalar @entries;
 }
 
+# A torrent, not any file: deluged makes .safe_state_check when it starts.
+sub has_torrent {
+    my @torrents = glob('/var/lib/deluged/config/state/*.torrent');
+    return scalar @torrents;
+}
+
 ok(!has_content('[% install_dir %]/[% domain %]/deluged/state')
-    || has_content('/var/lib/deluged/config/state'),
-    'nothing was salvaged and left unrestored beside an empty state directory');
+    || has_torrent(),
+    'nothing was salvaged and left unrestored beside a state directory with no torrent');
 
 # The same for what the feeds added.  Without it, a rebuild adds again each
 # item that is still in a feed.

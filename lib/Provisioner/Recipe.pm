@@ -2405,8 +2405,8 @@ salvage there.
 
 A recipe cannot use this if a service owns the destination and runs before the
 makefile starts.  Then the restore must happen between a stop and a start in
-the target of that recipe.  C<redis> and C<plexmediaserver> are the two, and
-they keep their own C<restore_state> calls.
+the target of that recipe.  C<redis>, C<plexmediaserver> and C<deluged> are
+the three, and they keep their own C<restore_state> calls.
 
 =over 4
 
