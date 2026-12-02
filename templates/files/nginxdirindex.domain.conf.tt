@@ -12,7 +12,7 @@ server {
     ssl_certificate     /etc/ssl/certs/[% domain %].pem;
     ssl_certificate_key /etc/ssl/private/[% domain %].pem;
 
-    root [% install_dir %]/[% domain %];
+    root [% root %];
 
     location / {
         autoindex on;
@@ -33,7 +33,7 @@ server {
     include /etc/nginx/names/[% domain %].conf;
     include /etc/nginx/proxied/[% domain %].80.conf*;
 
-    root [% install_dir %]/[% domain %];
+    root [% root %];
 
     location / {
         autoindex on;

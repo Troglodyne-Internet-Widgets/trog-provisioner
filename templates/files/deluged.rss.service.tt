@@ -1,0 +1,14 @@
+[Unit]
+Description=Add the torrents of the feeds of deluged
+After=deluged.service network-online.target
+Wants=network-online.target
+[%# Requisite, not Requires: a run fails when deluged is down, rather than
+    starting it on a download location that is not mounted. -%]
+Requisite=deluged.service
+
+[Service]
+Type=oneshot
+User=debian-deluged
+Group=debian-deluged
+UMask=0027
+ExecStart=/usr/local/bin/deluged-rss /etc/deluged-rss.json

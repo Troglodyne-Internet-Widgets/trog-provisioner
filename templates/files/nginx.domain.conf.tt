@@ -120,7 +120,10 @@ server {
 
 [%# Named only when a try_files chain falls back to it.  Without static_dir,
     it is the only location on the vhost.  The upstreams at the top of this file
-    say why a socket does not go into proxy_pass here. -%]
+    say why a socket does not go into proxy_pass here.  A vhost with only a
+    public_dir has nothing to proxy to.  Without a location of its own, nginx
+    would serve / from its compiled-in default root. -%]
+[% IF proxy_uri %]
     location [% IF static_dir %]@default[% ELSE %]/[% END %] {
         proxy_pass [% proxy_uri %];
         proxy_buffering off;
@@ -131,6 +134,11 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+[% ELSE %]
+    location / {
+        return 404;
+    }
+[% END -%]
 }
 [% END -%]
 [% END -%]

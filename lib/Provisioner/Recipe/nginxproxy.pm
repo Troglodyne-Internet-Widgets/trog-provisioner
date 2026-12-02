@@ -97,7 +97,11 @@ On a port without SSL, ssl_redirect redirects every request to HTTPS.
 The vhost passes websocket connection upgrades through.  It turns proxy
 buffering off, so long polling requests and other streams also work.
 
-public_dir gives the same directory index as the nginxdirindex recipe.
+public_dir gives the same directory index as the nginxdirindex recipe.  A
+vhost that serves a public_dir, and no static_dir, can leave out proxy_uri.
+It then serves the public_dir and answers 404 for everything else.  deluged
+does this when it keeps its web UI off the vhost.  A directory index at the
+root of a domain is the job of nginxdirindex.
 
 ipv6 is a top-level setting, and it applies to every vhost.
 
@@ -195,19 +199,22 @@ in the C<upstreams> hash, name to socket path.
 
 =item *
 
-C<www_data_enters> is 1 if any vhost has a static_dir or a socket upstream, and
-0 if none has.  Either one is under the domain directory, so nginx, as
-C<www-data>, must pass through that directory to reach it.  The directory of a
-socket must let C<www-data> in itself, as F<run> of clod does with its group.
+C<www_data_enters> is 1 if any vhost has a static_dir, a public_dir or a socket
+upstream, and 0 if none has.  Each one is under the domain directory, so
+nginx, as C<www-data>, must pass through that directory to reach it.  The
+directory of a socket, and a public_dir, must let C<www-data> in themselves, as
+F<run> of clod does with its group, and deluged with the group of its
+F<torrents>.
 
 =item *
 
 C<traverse_dirs> lists every directory between the domain root and each
-static_dir, without static_dir itself.
+static_dir or public_dir, without that directory itself.
 
 =back
 
-Dies if a vhost that is not a redirect has no proxy_uri.
+Dies if a vhost that is not a redirect has no proxy_uri, unless it serves a
+public_dir and no static_dir.
 
 nginx refuses a socket inline in proxy_pass in every form.  With the URI part
 that the socket form needs, inside a named location, it says:
@@ -251,8 +258,11 @@ sub enrich {
             next if $vopts->{ssl_redirect};
 
             my $uri = $vopts->{proxy_uri};
-            die "Must set proxy_uri in [nginxproxy] section" if !$uri;
-            next                                             if $uri =~ m/^http/;
+            if ( !$uri ) {
+                die "Must set proxy_uri in [nginxproxy] section" if !$vopts->{public_dir} || $vopts->{static_dir};
+                next;
+            }
+            next if $uri =~ m/^http/;
 
             # Named for the socket, so that vhosts which share one socket share
             # one upstream.
@@ -271,14 +281,15 @@ sub enrich {
         foreach my $vopts ( values %{ $opts{vhosts} } ) {
             $vopts->{ipv6} = $opts{ipv6} && ( $vopts->{ipv6} // 1 ) ? 1 : 0;
             next if $vopts->{ssl_redirect};
-            next unless $vopts->{static_dir};
-            $serves_static = 1;
-            my @parts = split m{/}, $vopts->{static_dir};
-            pop @parts;
-            my $path = '';
-            foreach my $part (@parts) {
-                $path = $path ? "$path/$part" : $part;
-                $traverse{$path} = 1;
+            foreach my $dir ( grep { defined } @{$vopts}{qw{static_dir public_dir}} ) {
+                $serves_static = 1;
+                my @parts = split m{/}, $dir;
+                pop @parts;
+                my $path = '';
+                foreach my $part (@parts) {
+                    $path = $path ? "$path/$part" : $part;
+                    $traverse{$path} = 1;
+                }
             }
         }
         $opts{www_data_enters} = $serves_static || %upstreams ? 1 : 0;

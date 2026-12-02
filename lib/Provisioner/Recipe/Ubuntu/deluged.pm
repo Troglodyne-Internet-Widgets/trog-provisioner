@@ -18,7 +18,11 @@ Provisioner::Recipe::Ubuntu::deluged - Ubuntu's C<deps> for L<Provisioner::Recip
 
 =head2 $recipe->deps()
 
-C<deluged>, the daemon, and C<deluge-web>, its web interface.
+C<deluged>, the daemon, C<deluge-web>, its web interface, and
+C<deluge-console>, which F<deluged-console> runs.  Then the modules that
+F<scripts/deluged_rss> uses on the system perl: C<libjson-perl> for its JSON,
+C<libmojolicious-perl> for L<Mojo::DOM>, which reads a feed, and
+C<libio-socket-ssl-perl>, without which L<HTTP::Tiny> cannot fetch over https.
 
 Returns a list of Str, the names of the packages.
 
@@ -27,7 +31,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{deluged deluge-web};
+    return qw{deluged deluge-web deluge-console libjson-perl libmojolicious-perl libio-socket-ssl-perl};
 }
 
 1;

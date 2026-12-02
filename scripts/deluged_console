@@ -1,0 +1,30 @@
+#!/bin/sh
+
+# deluge-console against the daemon of this guest, as the account it runs as.
+#
+#     deluged-console COMMAND [ARG ...]
+#
+# The deluged recipe installs this as /usr/local/bin/deluged-console.  It runs
+# deluge-console as debian-deluged, with the configuration directory of the
+# daemon.  deluge-console then reads the localclient line of the auth file in
+# that directory, and logs in to the daemon on 127.0.0.1 with it.  So nobody
+# needs a password for the daemon.
+#
+# Run it as root or as debian-deluged.  deluged-rss uses it to add torrents,
+# and anything else that talks to the daemon uses it too, so that the account
+# and the directory are named in one place:
+#
+#     deluged-console info
+#     deluged-console 'rm --remove_data TORRENT_ID'
+#
+# deluge-console joins its arguments and splits the result on ";" into
+# commands, so give it an argument with no ";" in it.
+
+set -eu
+
+config=/var/lib/deluged/config
+
+if [ "$(id -un)" = debian-deluged ]; then
+    exec deluge-console -c "$config" "$@"
+fi
+exec runuser -u debian-deluged -- deluge-console -c "$config" "$@"

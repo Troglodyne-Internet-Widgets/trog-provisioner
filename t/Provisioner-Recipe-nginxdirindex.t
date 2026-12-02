@@ -53,6 +53,58 @@ is_deeply( \@own, [ ('www.index.test.test') x 2 ], 'and names www, which this re
 my %required = $r->required_recipes( domain => 'index.test.test' );
 is_deeply( { $required{nginx}->( domain => 'index.test.test' ) }, { sites => [qw{index.test.test www.index.test.test}] }, 'the vhost is declared to nginx as the one that serves the domain, and www' );
 
+subtest 'root says which directory both server blocks list' => sub {
+    my @roots = $conf =~ m{^ \s* root \s+ (\S+) ; }xmg;
+    is_deeply( \@roots, [ ('/opt/domains/index.test.test') x 2 ], 'the domain directory by default' );
+
+    my $out    = tempdir( CLEANUP => 1 );
+    my $tenant = Provisioner::Cookbook->load( 'nginxdirindex', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => $out,
+        distro        => 'ubuntu',
+    );
+    $tenant->generate_files( $out, domain => 'index.test.test', install_dir => '/opt/domains', admin_user => 'someadmin', script_dir => '/root/bin', root => '/srv/bogus/share' );
+    my $shared = do { local ( @ARGV, $/ ) = "$out/nginxdirindex.domain.conf"; <> }
+      // q{};
+    is_deeply( [ $shared =~ m{^ \s* root \s+ (\S+) ; }xmg ], [ ('/srv/bogus/share') x 2 ], 'and the root that the operator names, in both' );
+
+    my $died = eval { $tenant->validate( domain => 'index.test.test', install_dir => '/opt/domains', root => 'relative/dir' ); 1 } ? q{} : $@;
+    like( $died, qr/root/, 'a relative root is refused' );
+};
+
+# The two find lines of the fragment, run on a directory of files with
+# different modes, as the guest runs them.
+subtest 'the fragment opens to nginx only what lacks read access, and no dot entry' => sub {
+    my $root = tempdir( CLEANUP => 1 );
+    mkdir "$root/closed" or die "Cannot make $root/closed: $!";
+    my %files = ( 'closed/file' => '0600', 'open' => '0644', '.ssh' => '0700' );
+    foreach my $name ( sort keys %files ) {
+        open( my $fh, '>', "$root/$name" )        or die "Cannot write $root/$name: $!";
+        close $fh                                 or die "Cannot write $root/$name: $!";
+        chmod( oct $files{$name}, "$root/$name" ) or die "Cannot chmod $root/$name: $!";
+    }
+    chmod( 0700, "$root/closed", $root ) or die "Cannot chmod $root: $!";
+
+    my $out    = tempdir( CLEANUP => 1 );
+    my $recipe = Provisioner::Cookbook->load( 'nginxdirindex', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => $out,
+        distro        => 'ubuntu',
+    );
+    my @finds = grep { m/\Afind[ ]/ } split m/\n/, $recipe->render( domain => 'index.test.test', install_dir => '/opt/domains', admin_user => 'someadmin', script_dir => '/root/bin', root => $root );
+    is( scalar @finds, 2, 'the fragment walks the root twice' );
+    foreach my $find (@finds) {
+        is( system( 'bash', '-c', $find ), 0, "and '$find' succeeds" );
+    }
+
+    my %mode = map { $_ => sprintf( '%04o', ( stat "$root/$_" )[2] & oct '7777' ) } ( keys %files, 'closed', q{.} );
+    is( $mode{'closed/file'}, '0604', 'a file nobody else could read becomes readable' );
+    is( $mode{closed},        '0705', 'a directory becomes readable and searchable' );
+    is( $mode{'.ssh'},        '0700', 'a dot entry keeps its mode' );
+    is( $mode{q{.}},          '0705', 'and the root becomes listable' );
+    is( $mode{open},          '0644', 'a file that is open already keeps its mode' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();

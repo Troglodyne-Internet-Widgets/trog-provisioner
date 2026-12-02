@@ -77,9 +77,10 @@ subtest 'www-data can pass through the domain directory to a socket or to static
         );
         return [ grep { m/\Achmod[ ]o[+]x[ ]'\/opt\/domains\/proxy[.]test[.]test'\z/ } split m/\n/, $r->render( %BASE, %opts ) ];
     };
-    is( scalar @{ $chmods->( proxy_uri => 'run/app.sock' ) },                               1, 'a socket upstream, which is under the domain directory' );
-    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008', static_dir => 'www' ) }, 1, 'static files under it' );
-    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008' ) },                      0, 'and nothing for a proxy to a port, which needs no passage' );
+    is( scalar @{ $chmods->( proxy_uri => 'run/app.sock' ) },                                                                          1, 'a socket upstream, which is under the domain directory' );
+    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008', static_dir => 'www' ) },                                            1, 'static files under it' );
+    is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008' ) },                                                                 0, 'and nothing for a proxy to a port, which needs no passage' );
+    is( scalar @{ $chmods->( vhosts    => { 443 => { ssl => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' } } ) }, 1, 'but a public_dir is under it, as deluged serves its torrents' );
 };
 
 subtest 'the ipv6 of the recipe covers every vhost' => sub {
@@ -133,6 +134,19 @@ subtest 'a request with a query string goes to the application, not to a render'
 subtest 'the renders go out as UTF-8' => sub {
     my $text = vhost_file( proxy_uri => 'run/app.sock', static_dir => 'www/static' );
     like( location( $text, '/' ) // q{}, qr/^ \s* charset \s+ utf-8 \s* ; /xm, 'the location of the renders names their charset' );
+};
+
+subtest 'a vhost with only a public_dir lists it and answers 404 for the rest' => sub {
+    my $text = vhost_file( vhosts => { 80 => $SPLIT{80}, 443 => { ssl => 1, public_dir => 'torrents' } } );
+    like( location( $text, '/torrents' ) // q{}, qr{alias \s+ /opt/domains/proxy[.]test[.]test/torrents \s* ;}x, 'the public_dir is listed' );
+    like( location( $text, '/' )         // q{}, qr/^ \s* return \s+ 404 \s* ; /xm,                              'and / answers 404' );
+    unlike( $text, qr/proxy_pass/, 'with nothing proxied' );
+
+    my %refused = ( 'nothing to serve' => { ssl => 1 }, 'a static_dir as well' => { ssl => 1, public_dir => 'torrents', static_dir => 'www' } );
+    foreach my $what ( sort keys %refused ) {
+        my $died = eval { vhost_file( vhosts => { 443 => $refused{$what} } ); 1 } ? q{} : $@;
+        like( $died, qr/Must[ ]set[ ]proxy_uri/, "a vhost with $what and no proxy_uri is still refused" );
+    }
 };
 
 Test::NoWarnings::had_no_warnings();

@@ -1,0 +1,6 @@
+[%# The drop-in of deluge-web.service for web_interface, on web_port.  The
+    empty ExecStart clears the one of the package.  Provisioner::Recipe::deluged
+    says why, under "Keeping the web UI private". -%]
+[Service]
+ExecStart=
+ExecStart=/usr/bin/deluge-web --do-not-daemonize --config /var/lib/deluged/config --interface [% web_interface %] --port [% web_port %]
