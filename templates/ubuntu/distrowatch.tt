@@ -1,0 +1,11 @@
+[%# The reaper loads deluged-rss, which the deluged target installs beside it,
+    and reads the state that deluged-rss keeps.  Provisioner::Recipe::distrowatch
+    says what it removes. -%]
+install -o root -g root -m 0755 [% script_dir %]/distrowatch_reaper /usr/local/bin/distrowatch-reaper
+[% IF reaper -%]
+install -o root -g root -m 0644 distrowatch_reaper.service /etc/systemd/system/distrowatch-reaper.service
+install -o root -g root -m 0644 distrowatch_reaper.timer /etc/systemd/system/distrowatch-reaper.timer
+systemctl daemon-reload
+systemctl enable distrowatch-reaper.timer
+[% script_dir %]/queue_postrun_task systemctl start distrowatch-reaper.timer
+[% END -%]

@@ -1,0 +1,13 @@
+[Unit]
+Description=Remove the DistroWatch releases that a newer release replaced
+After=deluged.service
+[%# Requisite, not Requires: a run fails when deluged is down, rather than
+    starting it on a download location that is not mounted. -%]
+Requisite=deluged.service
+
+[Service]
+Type=oneshot
+User=debian-deluged
+Group=debian-deluged
+UMask=0027
+ExecStart=/usr/local/bin/distrowatch-reaper --feed [% feed_name %] --grace-days [% grace_days %]

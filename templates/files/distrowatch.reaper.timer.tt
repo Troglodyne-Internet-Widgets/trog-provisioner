@@ -1,0 +1,11 @@
+[Unit]
+Description=Remove the replaced DistroWatch releases on [% schedule %]
+
+[Timer]
+OnCalendar=[% schedule %]
+[%# A guest that was off at the time runs the reaper when it comes back. -%]
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
