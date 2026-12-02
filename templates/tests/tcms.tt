@@ -2,6 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
+use File::Temp;
 
 my $dir = '[% install_dir %]/[% domain %]/tCMS';
 
@@ -61,8 +62,16 @@ my $hostname = sub {
 };
 is($hostname->(), '[% domain %]', 'the hostname of tCMS is the domain');
 
-# What tCMS links the public assets of a post to, as it reads the setting.
-my $media = `cd '$dir' && sudo -u [% user %] HOME='[% install_dir %]/[% domain %]' /opt/perl5/current/bin/perl -Ilib -I'[% install_dir %]/[% domain %]/lib' -MTrog::Routes::HTML -e 'print Trog::Routes::HTML::media_base()' 2>/dev/null`;
+# What tCMS links the public assets of a post to, as it reads the setting.  A
+# perl that dies prints nothing, which is also the answer for a domain with no
+# media name, so ask whether it ran.
+my $media_err = File::Temp->new;
+my $media = `cd '$dir' && sudo -u [% user %] HOME='[% install_dir %]/[% domain %]' /opt/perl5/current/bin/perl -Ilib -I'[% install_dir %]/[% domain %]/lib' -MTrog::Config -e 'print Trog::Config::media_base()' 2>'$media_err'`;
+if (!is($? >> 8, 0, 'tCMS says what it links the assets of a post to')) {
+    local $/;
+    my $fh;
+    diag(open($fh, '<', "$media_err") ? <$fh> : "$media_err: $!");
+}
 is($media, '[% media_base %]', '[% media_base ? "tCMS links the assets of a post to the media name" : "tCMS serves the assets of a post on its own names" %]');
 
 [% IF secure_host -%]
