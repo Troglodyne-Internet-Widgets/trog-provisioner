@@ -201,5 +201,48 @@ subtest 'the key of a guest is a file of its own, which sshd can read' => sub {
     like( $this_machine->guest_keys_error, qr{not[ ]known:[ ]The[ ]settings.*/guest_keys}s, 'and settings that name no valid directory are the reason, not a death' );
 };
 
+# The account of the test owns the directories, so nobody, which is in none of
+# its groups, stands in for the account that guests fetch as.
+subtest 'whether the account that guests fetch as can enter the directories of the payload' => sub {
+    my $this_machine = Trog::Local->new();
+    my $me           = getpwuid $<;
+    my $top          = tempdir( CLEANUP => 1 );
+    my $payload      = "$top/scratch/domains";
+    mkdir "$top/scratch" or die "$top/scratch: $!";
+    mkdir $payload       or die "$payload: $!";
+    chmod 0711, $top, $payload or die "chmod: $!";
+
+    chmod 0751, "$top/scratch" or die "chmod: $!";
+    is( $this_machine->transfer_reach_error( 'nobody', $payload ),                      undef, 'every directory on the way lets the rest search it' );
+    is( $this_machine->transfer_reach_error( 'nobody', "$payload/vm.test.test/later" ), undef, 'and one that is not made yet is judged by those above it' );
+
+    chmod 0750, "$top/scratch" or die "chmod: $!";
+    is( $this_machine->transfer_reach_error( 'nobody', $payload ), "nobody cannot enter $top/scratch, because the rest has no search permission there (mode 0750)", 'a directory above, closed to the rest, is the reason, with its mode' );
+
+    my $local = Test::MockModule->new('Trog::Local');
+    $local->redefine( groups_of => sub { return ( ( getpwuid $< )[3] ) } );
+    chmod 0701, "$top/scratch" or die "chmod: $!";
+    is( $this_machine->transfer_reach_error( 'nobody', $payload ), "nobody cannot enter $top/scratch, because its group has no search permission there (mode 0701)", 'a member of the group of a directory that is closed to the group cannot enter it, though the rest can' );
+    chmod 0710, "$top/scratch" or die "chmod: $!";
+    is( $this_machine->transfer_reach_error( 'nobody', $payload ), undef, 'and can once the group may search it, also with no read permission' );
+    $local->unmock('groups_of');
+
+    chmod 0600, "$top/scratch" or die "chmod: $!";
+    like( $this_machine->transfer_reach_error( $me, $payload ), qr{because[ ]its[ ]owner}, 'the owner of a directory needs search permission too' );
+    chmod 0700, "$top/scratch" or die "chmod: $!";
+    is( $this_machine->transfer_reach_error( $me, $payload ), undef, 'and has it at 0700' );
+
+    is( $this_machine->transfer_reach_error( 'root',                  $payload ), undef,                                                       'root enters anything' );
+    is( $this_machine->transfer_reach_error( 'bogus-no-such-account', $payload ), 'there is no account bogus-no-such-account on this machine', 'an account that is not here is the reason, which is the case when guests fetch from another machine' );
+};
+
+subtest 'groups_of' => sub {
+    my ( undef, undef, undef, $gid ) = getpwuid $<;
+    my @gids = Trog::Local->new()->groups_of( scalar getpwuid $< );
+    is( $gids[0],                                 $gid, 'the primary group comes first' );
+    is( scalar( () = grep { $_ == $gid } @gids ), 1,    'once, also where a group names it as a member' );
+    is_deeply( [ Trog::Local->new()->groups_of('bogus-no-such-account') ], [], 'and an account that is not here has none' );
+};
+
 Test::NoWarnings::had_no_warnings();
 done_testing();

@@ -582,3 +582,11 @@ URIBL
 SASL
 mailrelay
 spamassassin
+Num
+url
+hashrefs
+xml
+snapname
+fstype
+zfs
+pubkey

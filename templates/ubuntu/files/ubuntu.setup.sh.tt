@@ -58,7 +58,14 @@ chmod 0600 /root/.ssh/config
 #
 # rsync from a module, not scp, because the key of the guest reaches only the
 # modules that bin/new_config wrote for it.  See Provisioner::Recipe::data.
-rsync -e 'ssh -p [% transfer_port %] -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' [% transfer_user %]\@[% transfer_ip %]::payload.[% domain %]/data.tar.gz /var/tmp
+#
+# Without the payload there is no makefile to run, so a failed fetch ends the
+# build here, with what rsync said in the log that bin/provision reads.
+if ! rsync -e 'ssh -p [% transfer_port %] -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' [% transfer_user %]\@[% transfer_ip %]::payload.[% domain %]/data.tar.gz /var/tmp > /var/log/[% domain %].setup.log 2>&1; then
+    echo "The payload of [% domain %] did not arrive: the rsync from [% transfer_user %]@[% transfer_ip %]::payload.[% domain %] failed, as above." >> /var/log/[% domain %].setup.log
+    echo 1 > /var/log/[% domain %].setup.status
+    exit 1
+fi
 
 cd /var/tmp
 mkdir domainsetup_[% domain %]

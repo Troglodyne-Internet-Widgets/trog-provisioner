@@ -12,8 +12,10 @@ use Socket();
 use Time::HiRes qw{alarm};
 use File::Which();
 use IPC::Run3();
-use Fcntl qw{S_ISREG};
+use Fcntl qw{S_ISREG S_IMODE S_IXUSR S_IXGRP S_IXOTH};
+use File::Basename();
 use File::Temp();
+use List::Util qw{any uniq};
 use Trog::Patterns();
 use Trog::Utils();
 use Data::Validate::Domain();
@@ -474,6 +476,74 @@ sub guest_keys_error {
     my $probe = eval { File::Temp->new( DIR => $dir ) };
     return "this account cannot write $dir" unless $probe;
     return;
+}
+
+=head2 transfer_reach_error($account, @paths)
+
+=over 4
+
+=item account - Str - the account that guests fetch as
+
+=item paths - List of Str - the absolute paths of the directories that a guest fetches from
+
+=back
+
+Returns a Str, the reason that C<$account> cannot enter one of C<@paths> or a
+directory above one, or nothing when it can enter each.  The sandbox of the
+rsync of a guest runs as that account, and reads the payload by its path, so
+each directory on the way needs search permission for it, through its owner,
+its group or the rest.  A directory that is not there yet is skipped, because
+the account that runs C<bin/new_config> makes it later.  Root can enter
+anything.  The reason is also that C<$account> is no account of this machine,
+which is the case when guests fetch from another machine.
+
+    if ( my $why = $this_machine->transfer_reach_error( 'transfer', '/opt/domains' ) ) { warn "$why\n" }
+
+=cut
+
+sub transfer_reach_error {
+    my ( $self, $account, @paths ) = @_;
+
+    my ( undef, undef, $uid ) = getpwnam $account;
+    return "there is no account $account on this machine" unless defined $uid;
+    return if $uid == 0;
+
+    my %in = map { $_ => 1 } $self->groups_of($account);
+    foreach my $dir (@paths) {
+        my @chain = ($dir);
+        push @chain, File::Basename::dirname( $chain[-1] ) while $chain[-1] ne '/' && $chain[-1] ne q{.};
+        foreach my $step ( reverse @chain ) {
+            my ( undef, undef, $mode, undef, $owner, $group ) = stat $step or next;
+            my ( $bit, $whose ) = $owner == $uid ? ( S_IXUSR, 'its owner' ) : $in{$group} ? ( S_IXGRP, 'its group' ) : ( S_IXOTH, 'the rest' );
+            next if $mode & $bit;
+            return sprintf '%s cannot enter %s, because %s has no search permission there (mode %04o)', $account, $step, $whose, S_IMODE($mode);
+        }
+    }
+    return;
+}
+
+=head2 groups_of($account)
+
+Returns the ids of the groups of C<$account> on this machine, a list of Int:
+its primary group, and each group that names it as a member.  Returns an
+empty list when there is no such account.
+
+    my @gids = $this_machine->groups_of('transfer');
+
+=cut
+
+sub groups_of {
+    my ( $self, $account ) = @_;
+
+    my ( undef, undef, undef, $gid ) = getpwnam $account;
+    return () unless defined $gid;
+
+    my @gids = ($gid);
+    while ( my ( undef, undef, $group, $members ) = getgrent ) {
+        push @gids, $group if any { $_ eq $account } split m/[ ]/, $members;
+    }
+    endgrent;
+    return uniq(@gids);
 }
 
 =head1 SEE ALSO
