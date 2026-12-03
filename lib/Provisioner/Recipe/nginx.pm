@@ -13,6 +13,7 @@ use Provisioner::Cookbook();
 use Provisioner::IPPool();
 use Provisioner::Recipe::letsencrypt();
 use Provisioner::Utils();
+use Trog::Patterns();
 use List::Util();
 
 use parent qw{Provisioner::Recipe};
@@ -269,6 +270,56 @@ The jails of other recipes ban through ufw only, unless the recipe names them
 in C<proxied_jails>.  A recipe does that for a jail that reads the log of a
 vhost that the relay reaches, as L<Provisioner::Recipe::roundcube> does.
 
+=head2 Limits
+
+    somedomain:
+        nginx:
+            limits:
+                rate:        5m
+                rate_after:  10m
+                connections: 4
+                requests:    10
+                burst:       20
+
+C<limits> caps what one client gets from the vhost of the domain: every server
+block that includes F</etc/nginx/names/DOMAIN.conf>.  The vhosts of
+L<Provisioner::Recipe::nginxproxy>, L<Provisioner::Recipe::nginxdirindex> and
+L<Provisioner::Recipe::aptmirror> include it.  Each limit is off until it is set.
+
+=over 4
+
+=item *
+
+C<rate> caps the bytes per second of each connection, after the first
+C<rate_after> of each response.
+
+=item *
+
+C<connections> caps the requests that one address has in progress at once.
+nginx counts a connection only while it serves a request on it, so an idle
+keepalive connection does not count.  Without it, a client that opens many
+connections gets C<rate> on each one.
+
+=item *
+
+C<requests> caps the requests per second of one address, with C<burst> more at
+once.  Without C<burst>, a request that comes sooner than 1/C<requests> of a
+second after the last one gets 429.  A page that loads its assets at once needs
+a C<burst> as big as their number.
+
+=back
+
+A request over C<connections> or C<requests> gets 429.  Behind a proxy, nginx
+counts the address of the client in the PROXY header, so one client is one
+address there too.  See L</Names that reach the guest through a proxy>.  The
+relay fetches a media name or a cached name itself, so all the readers of such
+a name count as the one address of the relay.
+
+The limits go in F</etc/nginx/limits/DOMAIN.conf>, which each of those server
+blocks includes.  The counters of C<connections> and C<requests> are in
+F</etc/nginx/conf.d/limits-DOMAIN.conf>, because nginx declares them only at
+the level of C<http>.
+
 =cut
 
 sub rate_limits {
@@ -458,6 +509,40 @@ sub args {
                 items       => { type => 'string' },
                 default     => [],
                 description => 'The names that the vhosts of the domain answer for, which the recipes that install them hand over.  The vhost that serves the primary domain being provisioned lists it, and also answers for each alias that no other vhost lists.  See "The names that each vhost answers for".',
+            },
+
+            limits => {
+                type                 => 'object',
+                additionalProperties => 0,
+                default              => {},
+                description          => 'What one client gets from the vhost of the domain.  Each limit is off until it is set.  See "Limits".',
+                properties           => {
+                    rate => {
+                        type        => 'string',
+                        pattern     => "$Trog::Patterns::NGINX_SIZE",
+                        description => 'The most bytes per second that one connection gets, as nginx writes a size, such as 512k or 5m.  nginx limit_rate.',
+                    },
+                    rate_after => {
+                        type        => 'string',
+                        pattern     => "$Trog::Patterns::NGINX_SIZE",
+                        description => 'How much of each response goes at full speed before rate applies, such as 10m.  nginx limit_rate_after.  Read only with rate.',
+                    },
+                    connections => {
+                        type        => 'integer',
+                        minimum     => 1,
+                        description => 'The most requests that one client address has in progress at once.  Each one more gets 429.  nginx limit_conn.',
+                    },
+                    requests => {
+                        type        => 'integer',
+                        minimum     => 1,
+                        description => 'The most requests per second that one client address makes.  A request past that and past burst gets 429.  nginx limit_req.',
+                    },
+                    burst => {
+                        type        => 'integer',
+                        minimum     => 1,
+                        description => 'How many requests one client address can make at once above requests before it gets 429.  They are served at once, not delayed.  Read only with requests.',
+                    },
+                },
             },
         },
     );
@@ -840,9 +925,9 @@ sub enrich {
 =head2 template_files()
 
 The global configuration of nginx, its sysctl settings, the ufw application
-profile of the proxy ports, and the files that ban through the relay and
-deploy certificates to it.  It ignores the loaded recipes that the caller
-passes.
+profile of the proxy ports, the files that ban through the relay and
+deploy certificates to it, and the two files of L</Limits>.  It ignores the
+loaded recipes that the caller passes.
 
 Returns a map from each template to the file that it renders, as a list of
 pairs.
@@ -861,6 +946,8 @@ sub template_files {
         'relay.action.tt'      => 'nginx_relay.action',
         'nginx.relay.jail.tt'  => 'nginx_relay.jail',
         'nginx.relay_cert.tt'  => 'nginx_relay_cert',
+        'nginx.limits.conf.tt' => 'nginx_limits.conf',
+        'nginx.limit_zones.tt' => 'nginx_limit_zones.conf',
     );
 }
 

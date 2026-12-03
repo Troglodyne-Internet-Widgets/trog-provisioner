@@ -463,6 +463,83 @@ subtest 'the teardown releases the names on the relay whenever the domain names 
     is_deeply( [ $nginx->revocations('web.test.test') ], [], 'a domain with no relay releases nothing' );
 };
 
+# The fragment of the domain, and the two files of its limits, for %limits.
+sub limited {
+    my (%limits) = @_;
+
+    my $dir    = tempdir( CLEANUP => 1 );
+    my $recipe = Provisioner::Cookbook->load( 'nginx', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => $dir,
+        distro        => 'ubuntu',
+    );
+    my %opts = ( domain => 'web.test.test', install_dir => '/bogus', script_dir => '/bogus/bin', limits => \%limits );
+    $recipe->generate_files( $dir, %opts );
+    return {
+        fragment => [ grep { m/limits/ } split m/\n/, $recipe->render(%opts) ],
+        limits   => [ split m/\n/,                    File::Slurper::read_text("$dir/nginx_limits.conf") ],
+        zones    => [ split m/\n/,                    File::Slurper::read_text("$dir/nginx_limit_zones.conf") ],
+    };
+}
+
+subtest 'limits takes sizes of nginx and counts from 1, and nothing else' => sub {
+    my $validate = sub (%limits) {
+        my $recipe = Provisioner::Cookbook->load( 'nginx', distro => 'ubuntu' )->new(
+            template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+            output_dir    => tempdir( CLEANUP => 1 ),
+            distro        => 'ubuntu',
+        );
+        return exception { $recipe->validate( domain => 'web.test.test', install_dir => '/bogus', script_dir => '/bogus/bin', limits => \%limits ) };
+    };
+    is( $validate->( rate => '5m', rate_after => '10M', connections => 1, requests => 1, burst => 1 ), undef, 'every limit at its least' );
+    is( $validate->( rate => '512000' ),                                                               undef, 'and a size in bytes' );
+
+    my %refused = (
+        'a size with a space'      => [ rate        => '5 m' ],
+        'a size in a unit of none' => [ rate_after  => '5t' ],
+        'no connections'           => [ connections => 0 ],
+        'no requests'              => [ requests    => 0 ],
+        'a burst of none'          => [ burst       => 0 ],
+        'a limit that is not one'  => [ bandwidth   => '5m' ],
+    );
+    foreach my $case ( sort keys %refused ) {
+        isnt( $validate->( @{ $refused{$case} } ), undef, "$case is refused" );
+    }
+};
+
+subtest 'each limit that is set goes to the vhost of the domain, with its counter at http level' => sub {
+    my $all = limited( rate => '5m', rate_after => '10m', connections => 4, requests => 10, burst => 20 );
+    is_deeply(
+        $all->{limits},
+        [ 'limit_rate 5m;', 'limit_rate_after 10m;', 'limit_conn conn_web.test.test 4;', 'limit_conn_status 429;', 'limit_req zone=req_web.test.test burst=20 nodelay;', 'limit_req_status 429;' ],
+        'the vhost gets every limit, and 429 past each'
+    ) or diag explain $all->{limits};
+    is_deeply(
+        $all->{zones},
+        [ 'limit_conn_zone $binary_remote_addr zone=conn_web.test.test:10m;', 'limit_req_zone $binary_remote_addr zone=req_web.test.test:10m rate=10r/s;' ],
+        'and http gets a counter of each address for connections and for requests'
+    ) or diag explain $all->{zones};
+    is_deeply(
+        $all->{fragment},
+        [
+            'rm -f /etc/nginx/limits/web.test.test.conf /etc/nginx/conf.d/limits-web.test.test.conf',
+            'install -d -o root -g root -m 0755 /etc/nginx/limits',
+            'install -o root -g root -m 0644 nginx_limits.conf /etc/nginx/limits/web.test.test.conf',
+            'install -o root -g root -m 0644 nginx_limit_zones.conf /etc/nginx/conf.d/limits-web.test.test.conf',
+        ],
+        'the fragment installs both, in place of those of the last build'
+    ) or diag explain $all->{fragment};
+
+    my $rate = limited( rate => '5m' );
+    is_deeply( $rate->{limits}, ['limit_rate 5m;'], 'a rate alone caps the bytes of each connection from the first one' ) or diag explain $rate->{limits};
+    is( scalar( grep { m/limit_zones/ } @{ $rate->{fragment} } ), 0, 'and needs no counter' );
+
+    my $bare = limited( requests => 10, rate_after => '10m' );
+    is_deeply( $bare->{limits}, [ 'limit_req zone=req_web.test.test;', 'limit_req_status 429;' ], 'requests with no burst lets no request through early, and rate_after with no rate is ignored' ) or diag explain $bare->{limits};
+
+    is_deeply( limited()->{fragment}, ['rm -f /etc/nginx/limits/web.test.test.conf /etc/nginx/conf.d/limits-web.test.test.conf'], 'with no limits the fragment only removes those of the last build' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

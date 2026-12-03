@@ -5,6 +5,7 @@ server {
 
     server_name www.[% domain %];
     include /etc/nginx/names/[% domain %].conf;
+    include /etc/nginx/limits/[% domain %].conf*;
 [%# The listener for a proxy, when a public name names this vhost.  See
     Provisioner::Recipe::nginx. -%]
     include /etc/nginx/proxied/[% domain %].443.conf*;
@@ -31,6 +32,7 @@ server {
 
     server_name www.[% domain %];
     include /etc/nginx/names/[% domain %].conf;
+    include /etc/nginx/limits/[% domain %].conf*;
     include /etc/nginx/proxied/[% domain %].80.conf*;
 
     root [% root %];

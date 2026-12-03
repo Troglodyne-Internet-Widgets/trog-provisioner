@@ -141,6 +141,35 @@ subtest 'the relay fetches each name that it serves here, on a certificate of th
 [% IF ban_relay -%]
 [% INCLUDE "files/relay.client_test.tt" WITH recipe = 'nginx' %]
 [% END -%]
+[% IF limits.requests AND domain_names -%]
+
+subtest 'one client past requests and burst gets 429' => sub {
+
+    # All at once, from 127.0.0.1, ten more than requests and burst let
+    # through.  Port 80, because every vhost of the domain answers there.
+    my $url   = 'http://[% domain_names.0 %]/';
+    my $count = [% limits.requests + (limits.burst || 0) %] + 10;
+    my $max   = $count > 300 ? 300 : $count;    # the most that curl runs at once
+    my $out   = `curl -s --parallel --parallel-max $max --max-time 20 --resolve '[% domain_names.0 %]:80:127.0.0.1' -w '%{http_code}\\n' @{[ map { "-o /dev/null '$url'" } 1 .. $count ]} 2>/dev/null`;
+    my @codes = split m/\n/, $out;
+    is( scalar @codes, $count, "curl reports $count requests" ) or diag $out;
+    ok( ( grep { $_ ne '429' && $_ ne '000' } @codes ), 'nginx answers the first of them' ) or diag $out;
+    ok( ( grep { $_ eq '429' } @codes ), 'and answers 429 to the ones past the limit' ) or diag $out;
+};
+[% END -%]
+[% IF limits.rate || limits.connections -%]
+
+{
+    # What nginx loaded for the vhost of the domain, after every include.
+    my $loaded = `nginx -T 2>/dev/null`;
+[% IF limits.rate -%]
+    like( $loaded, qr/^\s*limit_rate\s+\Q[% limits.rate %]\E;/m, 'nginx loaded the rate of the domain' );
+[% END -%]
+[% IF limits.connections -%]
+    like( $loaded, qr/^\s*limit_conn\s+\Qconn_[% domain %]\E\s+[% limits.connections %];/m, 'and its limit of connections' );
+[% END -%]
+}
+[% END -%]
 
 {
     # What nginx loaded, after every include.  One line, or nginx would not start.
