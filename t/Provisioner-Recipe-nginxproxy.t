@@ -80,7 +80,7 @@ subtest 'www-data can pass through the domain directory to a socket or to static
     is( scalar @{ $chmods->( proxy_uri => 'run/app.sock' ) },                                                                          1, 'a socket upstream, which is under the domain directory' );
     is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008', static_dir => 'www' ) },                                            1, 'static files under it' );
     is( scalar @{ $chmods->( proxy_uri => 'http://127.0.0.1:8008' ) },                                                                 0, 'and nothing for a proxy to a port, which needs no passage' );
-    is( scalar @{ $chmods->( vhosts    => { 443 => { ssl => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' } } ) }, 1, 'but a public_dir is under it, as deluged serves its torrents' );
+    is( scalar @{ $chmods->( vhosts    => { 443 => { ssl => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' } } ) }, 1, 'but a public_dir is under it' );
 };
 
 subtest 'the ipv6 of the recipe covers every vhost' => sub {

@@ -101,26 +101,14 @@ subtest 'web_proxy and web_interface keep the web UI off the public vhost' => su
     my %vhosts  = $default{nginxproxy}->();
     is_deeply(
         $vhosts{vhosts}{443},
-        { ssl => 1, ipv6 => 1, proxy_uri => 'http://127.0.0.1:8112', public_dir => 'torrents' },
-        'by default, the vhost proxies to the web UI and serves torrents, as before'
+        { ssl => 1, ipv6 => 1, proxy_uri => 'http://127.0.0.1:8112' },
+        'by default, the vhost proxies to the web UI, and lists no downloads'
     );
     is_deeply( [ recipe()->listens() ], [ 8112, '127.0.0.1:58846' ], 'and deluge-web is claimed on every address' );
     ok( !grep( { m/deluge-web[.]service[.]d/ } @{ fragment() } ), 'and keeps the unit of its package' );
 
     my %private = recipe()->required_recipes( web_proxy => 0 );
-    %vhosts = $private{nginxproxy}->();
-    is_deeply( $vhosts{vhosts}{443}, { ssl => 1, ipv6 => 1, public_dir => 'torrents' }, 'with web_proxy false, the vhost serves torrents and proxies nothing' );
-
-    my $dir   = tempdir( CLEANUP => 1 );
-    my $proxy = Provisioner::Cookbook->load( 'nginxproxy', distro => 'ubuntu' )->new(
-        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
-        output_dir    => $dir,
-        distro        => 'ubuntu',
-    );
-    $proxy->generate_files( $dir, %G, %vhosts );
-    my $vhost = do { local ( @ARGV, $/ ) = "$dir/nginx.domain.conf"; <> };
-    unlike( $vhost, qr/proxy_pass/, 'nginxproxy renders it with no proxy' );
-    like( $vhost, qr{location[ ]/[ ]\{\s*return[ ]404;}, 'and answers 404 at /' );
+    ok( !exists $private{nginxproxy}, 'with web_proxy false, there is no vhost' );
 
     is_deeply( [ recipe()->listens( web_interface => '127.0.0.1', web_port => 8200 ) ], [ '127.0.0.1:8200', '127.0.0.1:58846' ], 'web_interface claims deluge-web on that address' );
     is_deeply( [ recipe()->listens( web_interface => '::1' ) ],                         [ '[::1]:8112',     '127.0.0.1:58846' ], 'in brackets for IPv6' );

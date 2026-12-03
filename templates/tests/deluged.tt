@@ -43,24 +43,15 @@ unlike($info, qr/fail|refused|error/i, 'and the daemon answers it') or diag $inf
 ok(-f '/var/lib/deluged/config/core.conf', 'the core config was installed');
 ok(-f '/etc/ufw/applications.d/deluged',   'and the ufw application profile');
 
+[% IF web_proxy -%]
 # nginxproxy serves the web UI.  This recipe requires it and writes no vhost of
 # its own.
 ok(-f '/etc/nginx/sites-enabled/[% domain %].conf', 'nginxproxy wrote the vhost');
-ok(!-e '/etc/nginx/sites-enabled/files.[% domain %].conf',
-    'and deluged did not write a competing one');
-
 {
-    # What the vhost sends to the web UI, and what it answers at / when it
-    # sends nothing there.
     my $root = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' -o /dev/null -w '%{http_code}' 'https://[% domain %]/' 2>/dev/null`;
-[% IF web_proxy -%]
     is($root, '200', 'the vhost proxies / to the web UI');
-[% ELSE -%]
-    is($root, '404', 'the vhost answers 404 at /, because the web UI stays off it');
-[% END -%]
-    my $torrents = `curl -sk --max-time 10 --resolve '[% domain %]:443:127.0.0.1' 'https://[% domain %]/torrents/' 2>/dev/null`;
-    like($torrents, qr/<title>Index of \/torrents\/<\/title>/, 'and lists /torrents/') or diag $torrents;
 }
+[% END -%]
 [% IF web_interface -%]
 {
     # deluge-web listens on web_interface and nowhere else.
