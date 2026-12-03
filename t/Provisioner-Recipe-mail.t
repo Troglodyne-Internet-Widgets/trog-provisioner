@@ -336,6 +336,23 @@ subtest 'the DKIM key comes from the store, and its public half is a record' => 
     ok( ( grep { $_->{name} eq 'default._domainkey.mail.test.test' } $mail->dns_records( domain => 'mail.test.test' ) ), 'and among the records of mail' );
 };
 
+subtest 'the DMARC record asks for reject, unless the domain names another policy' => sub {
+    my $mail     = Provisioner::Cookbook->load('mail');
+    my $cookbook = Test::MockModule->new( 'Provisioner::Cookbook', no_auto => 1 );
+    my %config   = ( 'mail.test.test' => { mail => {} } );
+    $cookbook->redefine( configuration => sub { return \%config } );
+
+    my $dmarc = sub {
+        return [ map { $_->{content} } grep { $_->{name} eq '_dmarc.mail.test.test' } $mail->dns_records( domain => 'mail.test.test' ) ];
+    };
+    is_deeply( $dmarc->(), ['v=DMARC1; p=reject'], 'a domain that names no policy publishes reject' );
+    foreach my $policy (qw{none quarantine reject}) {
+        $config{'mail.test.test'}{mail}{dmarc_policy} = $policy;
+        is_deeply( $dmarc->(), ["v=DMARC1; p=$policy"], "and one that names $policy publishes it" );
+    }
+    like( exception { $recipe->validate( %BASE, dmarc_policy => 'bogus' ) }, qr{dmarc_policy}, 'a policy that DMARC does not have is refused' );
+};
+
 subtest 'spam_folders is a list that defaults to none, and takes no quote or percent sign' => sub {
     my %account = ( password => 'x', gecos => 'Me' );
     my %none    = $recipe->validate( %BASE, names => { me => {%account} } );
@@ -349,20 +366,15 @@ subtest 'spam_folders is a list that defaults to none, and takes no quote or per
     }
 };
 
-subtest 'local_resolver is on where the guest has a public address, unless the operator says otherwise' => sub {
+subtest 'local_resolver is on, whatever the address of the guest, unless the operator turns it off' => sub {
     my %names = ( names => { me => { password => 'x', gecos => 'Me' } } );
     my $on    = sub { return { $recipe->enrich( $recipe->validate( %BASE, %names, @_ ) ) }->{local_resolver} };
 
-    # Data::Validate::IP::is_public_ipv4 judges the address.  It counts the
-    # documentation ranges (203.0.113.0/24 and the like) as not public, so the
-    # public cases use an address that the internet really routes.
-    ok( $on->( main_ip => '8.8.8.8' ), 'a public address turns it on' );
-    foreach my $private (qw{10.1.2.3 172.16.0.9 192.168.1.5 100.64.0.1 100.127.255.254 127.0.0.1 169.254.1.1 224.0.0.1 ::1 not-an-address}) {
-        ok( !$on->( main_ip => $private ), "$private does not" );
+    foreach my $address (qw{8.8.8.8 10.1.2.3 192.168.1.5 100.64.0.1}) {
+        ok( $on->( main_ip => $address ), "a guest at $address has it" );
     }
-    ok( !$on->(), 'a guest with no address does not' );
-    ok( !$on->( main_ip => '8.8.8.8',  local_resolver => 0 ), 'false turns it off on a public guest' );
-    ok( $on->( main_ip  => '10.1.2.3', local_resolver => 1 ), 'and true turns it on for a private one' );
+    ok( $on->(),                                              'and so does a guest with no address' );
+    ok( !$on->( main_ip => '10.1.2.3', local_resolver => 0 ), 'false turns it off' );
 
     # A domain without pdns, so that the configuration of whoever runs this
     # cannot decide it.
@@ -370,11 +382,9 @@ subtest 'local_resolver is on where the guest has a public address, unless the o
     $cookbook->redefine( configuration => sub { return { 'mail.test.test' => { mail => {} } } } );
 
     my $requires = sub { return exists { $recipe->required_recipes( domain => 'mail.test.test', @_ ) }->{unbound} };
-    ok( $requires->( main_ip => '8.8.8.8' ),                              'where it is on, mail requires the unbound recipe' );
-    ok( !$requires->( main_ip => '10.1.2.3' ),                            'and where it is off, it does not' );
-    ok( !$requires->( main_ip => '8.8.8.8', local_resolver => 0 ),        'also when the operator turned it off' );
-    ok( $requires->( main_ip => '10.1.2.3', local_resolver => 1 ),        'or requires it when the operator turned it on' );
-    ok( !$requires->( main_ip => '8.8.8.8', modules => [qw{mail pdns}] ), 'but not where the guest runs pdns, whose recursor answers' );
+    ok( $requires->( main_ip => '10.1.2.3' ), 'mail requires the unbound recipe, also on a guest behind NAT' );
+    ok( !$requires->( main_ip => '10.1.2.3', local_resolver => 0 ),               'but not when the operator turned it off' );
+    ok( !$requires->( main_ip => '10.1.2.3', modules        => [qw{mail pdns}] ), 'or where the guest runs pdns, whose recursor answers' );
 
     my $asks = sub { return { $recipe->enrich( $recipe->validate( %BASE, %names, main_ip => '8.8.8.8', @_ ) ) }->{resolver_address} };
     is( $asks->(),                             '127.0.0.2', 'SpamAssassin is told the address that unbound listens on' );
@@ -532,6 +542,22 @@ subtest 'trusted_clients skip the checks of the client and the sender, and nothi
 
     is_deeply( { $recipe->machine_wide( trusted_clients => [qw{198.51.100.7 192.0.2.7}] ) }, { trusted_clients => '192.0.2.7,198.51.100.7' }, 'every domain on a machine must name the same list, in any order' );
     is_deeply( { $recipe->machine_wide() },                                                  { trusted_clients => q{} },                      'and a domain that names none compares as empty' );
+};
+
+# Spamhaus answers 127.255.255.x to a query that it refuses, and postfix counts
+# any answer as a listing unless the entry names the codes that are one.
+subtest 'port 25 asks Spamhaus about the client and the domain of the sender, and only a listing rejects' => sub {
+    my $main  = Provisioner::Cookbook->load( 'mail', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => '/nonexistent', distro => 'ubuntu' )->render_file( 'files/postfix.smtpd_restrictions.tt', %BASE, trusted_clients => [] );
+    my %lists = map { m/^(smtpd_\w+_restrictions)[ ]=[ ](.*)$/ ? ( $1 => [ split /,[ ]*/, $2 ] ) : () } split /\n/, $main;
+
+    my @client = grep { index( $_, 'spamhaus' ) >= 0 } @{ $lists{smtpd_client_restrictions} };
+    is_deeply( \@client, ['reject_rbl_client zen.spamhaus.org=127.0.0.[2..255]'], 'the client is asked of ZEN, which lists in 127.0.0.2 and up' );
+
+    my @sender = @{ $lists{smtpd_sender_restrictions} };
+    my ($dbl) = grep { $sender[$_] eq 'reject_rhsbl_sender dbl.spamhaus.org=127.0.1.[2..99]' } 0 .. $#sender;
+    ok( defined $dbl, 'the domain of the sender is asked of the DBL, which lists in 127.0.1.2 to 127.0.1.99' ) or diag explain \@sender;
+    my ($auth) = grep { $sender[$_] eq 'permit_sasl_authenticated' } 0 .. $#sender;
+    cmp_ok( $dbl // -1, '>', $auth, 'after an authenticated sender is let through, so that only mail from outside is asked' );
 };
 
 done_testing();

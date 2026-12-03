@@ -763,9 +763,19 @@ subtest 'the resolver that SpamAssassin uses is one that URIBL answers' => sub {
     }
     ok( defined $server, 'there is a resolver to ask' ) or return;
 
-    my $answer = `/usr/bin/perl -MNet::DNS -e 'my \$r = Net::DNS::Resolver->new( nameservers => [\$ARGV[0]] ); my \$q = \$r->query( "2.0.0.127.multi.uribl.com", "A" ); print join( " ", map { \$_->address } grep { \$_->type eq "A" } \$q->answer ) if \$q' '$server' 2>&1`;
+    my $ask = sub {
+        my ($name) = @_;
+        return `/usr/bin/perl -MNet::DNS -e 'my \$r = Net::DNS::Resolver->new( nameservers => [\$ARGV[0]] ); my \$q = \$r->query( \$ARGV[1], "A" ); print join( " ", map { \$_->address } grep { \$_->type eq "A" } \$q->answer ) if \$q' '$server' '$name' 2>&1`;
+    };
+    my $answer = $ask->('2.0.0.127.multi.uribl.com');
     like( $answer, qr/\b127[.]0[.]0[.]14\b/, "$server answers the test point of URIBL with 127.0.0.14" ) or diag $answer;
     unlike( $answer, qr/\b127[.]0[.]0[.]1\b(?![.]?\d)/, 'and not with 127.0.0.1, which says that the resolver is blocked' ) or diag $answer;
+
+    # Spamhaus answers 127.255.255.x to a resolver that it refuses, and its
+    # test point 127.0.0.2 with the codes of a listing.
+    my $zen = $ask->('2.0.0.127.zen.spamhaus.org');
+    like( $zen, qr/\b127[.]0[.]0[.]2\b/, "$server answers the test point of Spamhaus ZEN with 127.0.0.2" ) or diag $zen;
+    unlike( $zen, qr/\b127[.]255[.]255[.]\d+/, 'and not with 127.255.255.x, which says that Spamhaus refuses the resolver' ) or diag $zen;
 };
 
 [% INCLUDE "files/postfix.greeting.test.tt" %]
