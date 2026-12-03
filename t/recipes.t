@@ -1276,7 +1276,7 @@ subtest 'a recipe that salvages state puts it back' => sub {
         my $fragments = join "\n", map { File::Slurper::read_text($_) } grep { defined } ( fragment_for($recipe), fragment_for( $recipe, 'global.tt' ) );
 
         # Where a recipe says its salvage goes back, which data walks so the
-        # fragment does not have to.  redis and plexmediaserver still say it in
+        # fragment does not have to.  redis, plexmediaserver and deluged say it in
         # their own fragments, because their destinations are owned by a service
         # that is already running and the restore has to sit between a stop and
         # a start.
@@ -2556,14 +2556,14 @@ subtest 'the masquerade rules are written after the firewall is reset' => sub {
 
 subtest 'nothing restores state from a fragment that data could do' => sub {
 
-    # data walks the map now.  The two that still call restore_state themselves
+    # data walks the map now.  The three that still call restore_state themselves
     # are the ones whose destination is owned by a service cloud-init has already
     # started, so the restore has to sit between a stop and a start inside their
     # own target -- which is not something the data target can be in the middle
     # of.  Anything else doing it by hand is a recipe that has not been moved
     # over, and two mechanisms for one job is what this went to some trouble to
     # stop being true.
-    my @allowed = qw{data redis plexmediaserver};
+    my @allowed = qw{data redis plexmediaserver deluged};
 
     my @fragments = fragments();
     ok( scalar @fragments, 'there are fragments to check' );
