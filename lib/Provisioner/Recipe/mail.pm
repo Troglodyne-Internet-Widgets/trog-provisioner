@@ -588,7 +588,12 @@ my $SPAM_FOLDER = qr/\A [^'%\r\n]+ \z/;
 # configuration parser reads an unquoted value, so it takes a hash as the start
 # of a comment, a leading less-than sign as the name of a file to include, and
 # it trims white space.
-my $FOLDER_NAME = q{\A(?![<\s])[^'"`%*?$\\\\/.#\r\n]+(?<!\s)\z};
+my $FOLDER_PART = q{(?![<\s])[^'"`%*?$\\\\/.#\r\n]+(?<!\s)};
+my $FOLDER_NAME = "\\A$FOLDER_PART\\z";
+
+# A mailbox that doveadm makes: folder names joined by the dot, which is the
+# hierarchy separator of a Maildir++ store, so INBOX.foo is foo under INBOX.
+my $MAILBOX_NAME = "\\A$FOLDER_PART(?:[.]$FOLDER_PART)*\\z";
 
 sub args {
     my ($class) = @_;
@@ -620,9 +625,12 @@ sub args {
                             description => 'The full name of the account.  It cannot hold a colon or a line break.',
                         },
 
-                        # The mailboxes that doveadm makes for this account,
-                        # in addition to INBOX.
-                        mailboxes => { type => 'array', items => { type => 'string', pattern => $FOLDER_NAME }, default => [] },
+                        mailboxes => {
+                            type        => 'array',
+                            items       => { type => 'string', pattern => $MAILBOX_NAME },
+                            default     => [],
+                            description => 'The mailboxes that doveadm makes for this account, in addition to INBOX.  A dot separates a folder from the folder that holds it, as in INBOX.foo.',
+                        },
 
                         # The folders that sa_train_amavis learns as spam, in
                         # addition to the one with the \Junk special use.  No
