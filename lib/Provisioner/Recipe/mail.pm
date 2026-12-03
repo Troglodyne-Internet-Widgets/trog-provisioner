@@ -189,7 +189,7 @@ nameserver of F</etc/resolv.conf>.
 The recipe does not use L<Provisioner::Recipe::nostubresolver>, and does not
 change the C<resolvers> of the installation.  Those name the servers that the
 whole guest asks, and a guest with such a recipe still asks them for everything
-else.  sa-update is one of those, because it asks the resolvers of
+else.  C<sa-update> is one of those, because it asks the resolvers of
 F</etc/resolv.conf> and not C<dns_server>.
 
 =head3 Trusted clients
