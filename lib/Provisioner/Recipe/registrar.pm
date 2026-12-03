@@ -232,6 +232,23 @@ your LAN.
 C<ssh> to this name, and not to the public name of the domain.  The public name
 reaches the relay, and the host key of the relay must not be accepted under it.
 
+=head2 The SPF record of the domain
+
+Every guest sends mail as C<root@DOMAIN>: the output of cron, at(1) and the
+makefile.  A DMARC policy at the domain above, such as C<p=reject>, covers that
+name too, and the mail passes only with an SPF record or a DKIM signature of the
+name.  So this recipe publishes C<spf> at the domain, as a C<TXT> record that
+the publisher matches by its start, C<v=spf1>.  It replaces an SPF record that
+somebody made there by hand.
+
+The default, C<v=spf1 a -all>, passes the address of the A record of the
+domain.  That is the guest itself, or the relay in front of it, which is where
+the mail of a guest behind a relay has to leave from.  Where mail of the domain
+also comes from elsewhere, such as a mail provider, set C<spf> to a record that
+names both.  A recipe that publishes an SPF record of its own at the domain,
+such as L<Provisioner::Recipe::mail>, owns the policy, and this recipe then
+publishes none.
+
 =head2 It installs nothing, and publishes the records of the domain
 
 This recipe starts no service.  It supplies the credentials in
@@ -243,6 +260,10 @@ names, through the lexicon shortcut.  See C<publication>, which also says how
 to publish another address.
 
 =cut
+
+# An SPF record: the version, then terms with one space before each.  No term
+# has a quote or a backslash, so the record goes into a shell line as it is.
+my $SPF = qr/\A v=spf1 (?: [ ] [^\s[:cntrl:]"'\\]+ )* \z/;
 
 =head2 $recipe->args()
 
@@ -278,6 +299,12 @@ sub args {
                 type        => 'string',
                 format      => 'ipv4',
                 description => 'The address that the A record of the domain names.  The default is main_ip, the address the guest was built with.  Set it for a guest that is reached through a port forward on a gateway.',
+            },
+            spf => {
+                type        => 'string',
+                pattern     => "$SPF",
+                default     => 'v=spf1 a -all',
+                description => 'The SPF record of the name of the domain.  The default passes the address of its A record, which is address, and nothing else.  Set it where other servers send mail as the domain too, such as a mail provider elsewhere.  A recipe that publishes an SPF record of its own, such as mail, replaces this.  See "The SPF record of the domain".',
             },
             user => {
                 type        => 'string',
@@ -969,8 +996,9 @@ sub grant_terms {
 
 What this recipe publishes for C<$opts{domain}>, as options for its templates:
 C<address>, C<domain_aliases>, C<address_names>, C<zone_records>,
-C<own_nameserver>, C<zone_cnames>, C<zone_apexes>, C<zone_access>, and
-C<publish_records>, which is true when there is an address to publish.
+C<internal_record>, C<spf_record>, C<own_nameserver>, C<zone_cnames>,
+C<zone_apexes>, C<zone_access>, and C<publish_records>, which is true when
+there is an address to publish.
 
 These three are for the served names in a zone of an account.  C<zone_cnames>
 maps each such zone to its names other than its apex, and each gets a C<CNAME>
@@ -986,9 +1014,11 @@ the C<hostnames> that the recipes handed over.  The exceptions are the names
 of C<address_names>, which C<zone_address_names> gives, such as the target of
 an C<MX>.  Each gets an C<A> record at the address.  The records also include
 C<zone_records>, such as the C<MX> itself, which F<registrar-records.json>
-carries to the publisher.  Where the domain holds its own
-zone, they also include an C<A> record of C<own_nameserver>, which is C<ns1> of
-the domain, at the same address.  The target of an C<NS> record must not be a
+carries to the publisher.  They include C<spf_record>, the SPF record of the
+domain, unless a recipe publishes one, and C<internal_record>, the C<A> record
+of C<internal_name>.  See L</The SPF record of the domain>.  Where the domain
+holds its own zone, they also include an C<A> record of C<own_nameserver>,
+which is C<ns1> of the domain, at the same address.  The target of an C<NS> record must not be a
 C<CNAME> either.  F<scripts/publish_dns_records> writes them through the lexicon
 shortcut of the domain, in the postrun.  It changes only a record of ours that
 has the wrong content, so a rebuild from the same configuration sends nothing.
@@ -1045,12 +1075,19 @@ sub publication {
     # its record updated, and a second address there is reported.
     my @internal = defined $internal && $opts{main_ip} ? ( { type => 'A', name => $internal, content => $opts{main_ip}, match => q{} } ) : ();
 
+    # A recipe that publishes an SPF record of its own at the domain, such as
+    # mail, owns the policy there, and two would void each other.
+    my @records = $self->zone_records( %opts, zones => $zones );
+    my $has_spf = grep { $_->{type} eq 'TXT' && lc $_->{name} eq lc $opts{domain} && index( $_->{content}, 'v=spf1' ) == 0 } @records;
+    my @spf     = $address && !$has_spf ? ( { type => 'TXT', name => $opts{domain}, content => $opts{spf}, match => 'v=spf1' } ) : ();
+
     return (
         address         => $address,
         domain_aliases  => [ $self->zone_aliases( %opts, zones => $zones ) ],
         address_names   => [ $self->zone_address_names( %opts, zones => $zones ) ],
-        zone_records    => [ $self->zone_records( %opts, zones => $zones ), @internal ],
+        zone_records    => [ @records, @spf, @internal ],
         internal_record => $internal[0],
+        spf_record      => $spf[0],
         zone_cnames     => \%zone_cnames,
         zone_apexes     => [ sort keys %zone_apexes ],
         zone_access     => \%zone_access,

@@ -7,10 +7,13 @@
     settled by the time this goes. -%]
 [% IF publish_records -%]
 [%# Nothing in the zone of an unmanaged domain.  See unmanaged in
-    Provisioner::Recipe::registrar.  The run says which record of the guest
+    Provisioner::Recipe::registrar.  The run says which records of the guest
     itself the operator has to make. -%]
 [% IF unmanaged AND internal_record -%]
 echo 'registrar: nothing writes the zone of [% domain %], so make this record by hand: [% internal_record.name %] A [% internal_record.content %]'
+[% END -%]
+[% IF unmanaged AND spf_record -%]
+echo 'registrar: nothing writes the zone of [% domain %], so make this record by hand: [% spf_record.name %] TXT "[% spf_record.content %]"'
 [% END -%]
 [% UNLESS unmanaged -%]
 [%# The records other than names.  A file, because their content holds
