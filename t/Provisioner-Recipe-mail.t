@@ -366,20 +366,15 @@ subtest 'spam_folders is a list that defaults to none, and takes no quote or per
     }
 };
 
-subtest 'local_resolver is on where the guest has a public address, unless the operator says otherwise' => sub {
+subtest 'local_resolver is on, whatever the address of the guest, unless the operator turns it off' => sub {
     my %names = ( names => { me => { password => 'x', gecos => 'Me' } } );
     my $on    = sub { return { $recipe->enrich( $recipe->validate( %BASE, %names, @_ ) ) }->{local_resolver} };
 
-    # Data::Validate::IP::is_public_ipv4 judges the address.  It counts the
-    # documentation ranges (203.0.113.0/24 and the like) as not public, so the
-    # public cases use an address that the internet really routes.
-    ok( $on->( main_ip => '8.8.8.8' ), 'a public address turns it on' );
-    foreach my $private (qw{10.1.2.3 172.16.0.9 192.168.1.5 100.64.0.1 100.127.255.254 127.0.0.1 169.254.1.1 224.0.0.1 ::1 not-an-address}) {
-        ok( !$on->( main_ip => $private ), "$private does not" );
+    foreach my $address (qw{8.8.8.8 10.1.2.3 192.168.1.5 100.64.0.1}) {
+        ok( $on->( main_ip => $address ), "a guest at $address has it" );
     }
-    ok( !$on->(), 'a guest with no address does not' );
-    ok( !$on->( main_ip => '8.8.8.8',  local_resolver => 0 ), 'false turns it off on a public guest' );
-    ok( $on->( main_ip  => '10.1.2.3', local_resolver => 1 ), 'and true turns it on for a private one' );
+    ok( $on->(),                                              'and so does a guest with no address' );
+    ok( !$on->( main_ip => '10.1.2.3', local_resolver => 0 ), 'false turns it off' );
 
     # A domain without pdns, so that the configuration of whoever runs this
     # cannot decide it.
@@ -387,11 +382,9 @@ subtest 'local_resolver is on where the guest has a public address, unless the o
     $cookbook->redefine( configuration => sub { return { 'mail.test.test' => { mail => {} } } } );
 
     my $requires = sub { return exists { $recipe->required_recipes( domain => 'mail.test.test', @_ ) }->{unbound} };
-    ok( $requires->( main_ip => '8.8.8.8' ),                              'where it is on, mail requires the unbound recipe' );
-    ok( !$requires->( main_ip => '10.1.2.3' ),                            'and where it is off, it does not' );
-    ok( !$requires->( main_ip => '8.8.8.8', local_resolver => 0 ),        'also when the operator turned it off' );
-    ok( $requires->( main_ip => '10.1.2.3', local_resolver => 1 ),        'or requires it when the operator turned it on' );
-    ok( !$requires->( main_ip => '8.8.8.8', modules => [qw{mail pdns}] ), 'but not where the guest runs pdns, whose recursor answers' );
+    ok( $requires->( main_ip => '10.1.2.3' ), 'mail requires the unbound recipe, also on a guest behind NAT' );
+    ok( !$requires->( main_ip => '10.1.2.3', local_resolver => 0 ),               'but not when the operator turned it off' );
+    ok( !$requires->( main_ip => '10.1.2.3', modules        => [qw{mail pdns}] ), 'or where the guest runs pdns, whose recursor answers' );
 
     my $asks = sub { return { $recipe->enrich( $recipe->validate( %BASE, %names, main_ip => '8.8.8.8', @_ ) ) }->{resolver_address} };
     is( $asks->(),                             '127.0.0.2', 'SpamAssassin is told the address that unbound listens on' );

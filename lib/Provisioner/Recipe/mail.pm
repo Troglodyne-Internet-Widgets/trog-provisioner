@@ -18,7 +18,6 @@ use Provisioner::Utils();
 use Trog::Secrets();
 
 use Crypt::PK::RSA();
-use Data::Validate::IP();
 use MIME::Base64();
 
 =head1 Provisioner::Recipe::mail
@@ -171,13 +170,11 @@ The recipe tells SpamAssassin to ask a resolver on this guest that recurses
 from the root, with C<dns_server> in the file above.  That is the recursor of
 L<Provisioner::Recipe::pdns> where the guest runs pdns, and otherwise
 L<Provisioner::Recipe::unbound>, which the recipe then requires.  It is on by
-default where C<main_ip> is a public address: not in a private, loopback,
-link-local or shared range.  A guest behind NAT keeps the resolvers of the
-installation, because its questions leave from the address of the hypervisor
-anyway.
+default, also on a guest behind NAT.  A list refuses the shared resolver, not
+the address of the guest, and a resolver on a guest behind NAT asks from the
+address of the site, which no other site shares.
 
-To turn it on for a guest that is not public, or off for one that is, set it in
-the configuration of the domain:
+To turn it off, set it in the configuration of the domain:
 
     somedomain:
         mail:
@@ -549,24 +546,26 @@ sub required_recipes {
 
 Whether SpamAssassin asks a resolver on this guest, see
 L</Asking blocklists from this guest>.  It is C<local_resolver> where the
-configuration sets it, and otherwise whether C<main_ip> is a public address.
+configuration sets it, and otherwise the default of the schema.
+C<required_recipes> gets the configuration before validation fills in the
+default, so it asks here.
 
 =over 4
 
-=item opts - HASH - the configuration of the recipe, with C<main_ip>
+=item opts - HASH - the configuration of the recipe
 
 =back
 
 Returns a boolean.
 
-    my $on = $recipe->local_resolver( main_ip => '192.0.2.1' );
+    my $on = $recipe->local_resolver( local_resolver => 0 );
 
 =cut
 
 sub local_resolver {
     my ( $self, %opts ) = @_;
-    return $opts{local_resolver} if defined $opts{local_resolver};
-    return Data::Validate::IP::is_public_ipv4( $opts{main_ip} );
+    my %args = $self->args;
+    return $opts{local_resolver} // $args{properties}{local_resolver}{default};
 }
 
 # A value with no colon and no line break in it.
@@ -702,12 +701,10 @@ sub args {
                 description => 'The p= of the DMARC record of the domain: what a receiver does with mail that claims the domain in its From and has neither its DKIM signature nor its SPF.  This guest signs the mail that it sends, also through a mail relay.',
             },
 
-            # No default, because it depends on the guest: enrich turns it on
-            # where main_ip is a public address.  A default here would say one
-            # thing for every guest.
             local_resolver => {
                 type        => 'boolean',
-                description => 'Whether SpamAssassin asks a recursive resolver on this guest (unbound) instead of the resolvers of the installation.  Unset, it is on where main_ip is a public address.  Set it to false to turn it off.',
+                default     => 1,
+                description => 'Whether SpamAssassin asks a recursive resolver on this guest (unbound, or the recursor of pdns) instead of the resolvers of the installation, which the blocklists can refuse.',
             },
         },
     );
