@@ -99,9 +99,8 @@ buffering off, so long polling requests and other streams also work.
 
 public_dir gives the same directory index as the nginxdirindex recipe.  A
 vhost that serves a public_dir, and no static_dir, can leave out proxy_uri.
-It then serves the public_dir and answers 404 for everything else.  deluged
-does this when it keeps its web UI off the vhost.  A directory index at the
-root of a domain is the job of nginxdirindex.
+It then serves the public_dir and answers 404 for everything else.  A
+directory index at the root of a domain is the job of nginxdirindex.
 
 ipv6 is a top-level setting, and it applies to every vhost.
 
@@ -203,8 +202,7 @@ C<www_data_enters> is 1 if any vhost has a static_dir, a public_dir or a socket
 upstream, and 0 if none has.  Each one is under the domain directory, so
 nginx, as C<www-data>, must pass through that directory to reach it.  The
 directory of a socket, and a public_dir, must let C<www-data> in themselves, as
-F<run> of clod does with its group, and deluged with the group of its
-F<torrents>.
+F<run> of clod does with its group.
 
 =item *
 

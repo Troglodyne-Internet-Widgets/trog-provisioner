@@ -42,13 +42,12 @@ UI off the public vhost:
 
 =head2 DESCRIPTION
 
-Sets up a Deluge BitTorrent seedbox daemon, and serves the completed downloads
-over public HTTP.
+Sets up a Deluge BitTorrent seedbox daemon, and its web UI.
 
-The vhost comes from C<nginxproxy>, which this recipe requires.  It serves the
-completed downloads at C</torrents/> on the domain, with C<autoindex> on.  So a
-person or a torrent app can browse the directory listings as an HTTP feed.  The
-vhost sends every other request to the Deluge web UI on C<web_port>.
+The vhost comes from C<nginxproxy>, which this recipe requires.  It sends
+every request to the Deluge web UI on C<web_port>.  This recipe does not
+publish the downloads.  To list them over HTTP, give a domain
+C<nginxdirindex> with its C<root> on the download location.
 
 The recipe registers the BitTorrent listen ports (6881-6891) as a UFW
 application profile.  If the C<ufw> recipe is also loaded, it opens these ports.
@@ -70,7 +69,7 @@ makes the download location after every target, because the mounts target can
 come later and its mount point refuses a write until it is mounted.
 
 The recipe gives the download location to C<debian-deluged>, with the group
-C<www-data>, so that nginx can read it.  Set C<own_download_location> to false
+C<www-data>, so that the nginx of C<nginxdirindex> can read it.  Set C<own_download_location> to false
 when the location is on a share that ignores ownership, such as an NFS export
 that maps every client to one account and forces the mode.  On such a share a
 C<chown> fails or does nothing, and the files are already open to every
@@ -80,15 +79,10 @@ To publish the share as a plain directory listing, give another domain
 C<nginxdirindex> with its C<root> on the share, as a tenant of this one in
 C<_shared>.  See L<Provisioner::Recipe::nginxdirindex>.
 
-The C</torrents/> of the vhost of this recipe is always F<torrents> in the
-domain directory, because the C<public_dir> of nginxproxy names a directory
-under it.  With C<download_location> elsewhere, it lists nothing.
-
 =head3 Keeping the web UI private
 
-C<web_proxy>, true by default, says whether the vhost sends requests to the web
-UI.  When it is false, the vhost serves only C</torrents/>, and answers 404 for
-everything else.
+C<web_proxy>, true by default, says whether the domain gets a vhost that sends
+requests to the web UI.  When it is false, this recipe asks for no vhost.
 
 C<web_interface> is the address that C<deluge-web> listens on.  Without it,
 C<deluge-web> listens where its package says, which is every address.  nginx
@@ -185,14 +179,14 @@ C<debian-deluged:debian-deluged>, and no other account gets access to it.
 =head2 $recipe->required_recipes(%opts)
 
 C<nginxproxy>, with a vhost on port 80 that redirects to SSL, and one on port
-443 that serves the directory C<torrents>.  Unless C<web_proxy> of C<%opts> is
-false, the vhost on 443 sends every other request to the web UI on
-C<web_port> of 127.0.0.1.  C<ipv6> of C<%opts> says whether the vhost on 443
-listens on IPv6.  C<web_port> defaults to 8112, and C<web_proxy> and C<ipv6>
-to true, because this is called before validation.
+443 that sends every request to the web UI on C<web_port> of 127.0.0.1.
+C<ipv6> of C<%opts> says whether the vhost on 443 listens on IPv6.  Nothing
+when C<web_proxy> of C<%opts> is false, because the vhost then has nothing to
+serve.  C<web_port> defaults to 8112, and C<web_proxy> and C<ipv6> to true,
+because this is called before validation.
 
 Returns a list of pairs, from the name of the recipe to a sub that returns its
-options.
+options, or an empty list.
 
     my %required = $recipe->required_recipes( web_port => 8112, ipv6 => 1 );
 
@@ -200,20 +194,15 @@ options.
 
 sub required_recipes {
     my ( $self, %opts ) = @_;
-    my $port  = $opts{web_port}  // 8112;
-    my $ipv6  = $opts{ipv6}      // 1;
-    my $proxy = $opts{web_proxy} // 1;
+    return () unless $opts{web_proxy} // 1;
+    my $port = $opts{web_port} // 8112;
+    my $ipv6 = $opts{ipv6}     // 1;
     return (
         nginxproxy => sub {
             (
                 vhosts => {
                     80  => { ssl_redirect => 1, ipv6 => 1 },
-                    443 => {
-                        ssl        => 1,
-                        public_dir => 'torrents',
-                        ipv6       => $ipv6,
-                        ( $proxy ? ( proxy_uri => "http://127.0.0.1:$port" ) : () ),
-                    },
+                    443 => { ssl => 1, ipv6 => $ipv6, proxy_uri => "http://127.0.0.1:$port" },
                 },
             )
         },
@@ -323,7 +312,7 @@ sub args {
             web_proxy => {
                 type        => 'boolean',
                 default     => 1,
-                description => 'Send the requests to the vhost that are not for /torrents/ to the web UI.  When false, the vhost answers them with 404.',
+                description => 'Give the domain a vhost that sends its requests to the web UI.  When false, there is no vhost.',
             },
             rss => {
                 type       => 'object',
