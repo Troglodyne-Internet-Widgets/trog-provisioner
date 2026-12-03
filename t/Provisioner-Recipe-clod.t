@@ -95,6 +95,51 @@ subtest 'a password that is not ASCII is hashed as its UTF-8 bytes' => sub {
     is( $conf->{auth}{password_sha256}, '46970bef70aced8123f0d5d094717e2a5cd412041e03b26376049fe65b2834a4', 'the hash is that of the UTF-8 bytes' ) or diag $@;
 };
 
+subtest 'the GitHub login reaches clod.conf, and only there' => sub {
+    my %login = (
+        session_secret  => qq{se"cr'et \$x \@y\\},
+        github_oauth    => { client_id => 'Iv1.test', client_secret => 'oauth-s3cret' },
+        session_max_age => 600,
+    );
+    my $dir = tempdir( CLEANUP => 1 );
+    my $r   = recipe($dir);
+    $r->generate_files( $dir, $r->validated( $r->takes(%GLOBALS), %BASE, %login ) );
+    my $conf = do "$dir/clod.conf";
+    ok( ref $conf eq 'HASH', 'clod.conf still evaluates to a hash' ) or diag( $@, File::Slurper::read_text("$dir/clod.conf") );
+    is_deeply( $conf->{secrets},      [ $login{session_secret} ], 'the session secret is the only entry of secrets, character for character' );
+    is_deeply( $conf->{github_oauth}, $login{github_oauth},       'and the OAuth App is there' );
+    is( $conf->{session_max_age}, 600,     'and so is the age of a session' );
+    is( $conf->{auth}{user},      'admin', 'and basic authentication stays as the fallback' );
+
+    my @leaks;
+    foreach my $file ( glob "$dir/*" ) {
+        next if $file eq "$dir/clod.conf";
+        my $text = File::Slurper::read_binary($file);
+        push @leaks, $file if index( $text, 'oauth-s3cret' ) >= 0 || index( $text, $login{session_secret} ) >= 0;
+    }
+    is_deeply( \@leaks, [], 'no other file holds either secret' );
+
+    my $plain = tempdir( CLEANUP => 1 );
+    my $none  = recipe($plain);
+    $none->generate_files( $plain, $none->validated( $none->takes(%GLOBALS), %BASE ) );
+    my $bare = do "$plain/clod.conf";
+    is_deeply( [ map { exists $bare->{$_} ? 1 : 0 } qw{secrets github_oauth session_max_age} ], [ 0, 0, 0 ], 'without them, clod.conf has none of the keys' ) or diag $@;
+
+    my %refused = (
+        'github_oauth without session_secret' => { github_oauth => $login{github_oauth} },
+        'a client id with no client secret'   => { %login, github_oauth => { client_id     => 'x' } },
+        'a client secret with no client id'   => { %login, github_oauth => { client_secret => 'x' } },
+        'an empty session secret'             => { session_secret          => q{} },
+        'a session shorter than a minute'     => { %login, session_max_age => 59 },
+    );
+    foreach my $why ( sort keys %refused ) {
+        my $fresh = recipe();
+        ok( exception { $fresh->validated( $fresh->takes(%GLOBALS), %BASE, %{ $refused{$why} } ) }, "the recipe refuses $why" );
+    }
+    my $only = recipe();
+    is( exception { $only->validated( $only->takes(%GLOBALS), %BASE, session_secret => 'x' ) }, undef, 'and takes a session secret with no OAuth App' );
+};
+
 # The prompt is free text, so it holds whatever could end a perl string or
 # interpolate into one.  The HTML is there because Xslate escapes for HTML.
 subtest 'the spoke runs get their own tools, prompt and tool spokes' => sub {

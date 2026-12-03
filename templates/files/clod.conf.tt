@@ -21,6 +21,15 @@
     authorized_users => [ [% FOR u IN authorized_users %]'[% u %]', [% END %]],
     owners           => [ [% FOR o IN owners %]'[% o %]', [% END %]],
     auth             => { user => '[% dashboard_user %]', password_sha256 => '[% dashboard_password_sha256 %]' },
+[% IF session_secret.defined() -%]
+    secrets          => [ [% perl_string(session_secret) %] ],
+[% END -%]
+[% IF github_oauth.defined() -%]
+    github_oauth     => { client_id => [% perl_string(github_oauth.client_id) %], client_secret => [% perl_string(github_oauth.client_secret) %] },
+[% END -%]
+[% IF session_max_age -%]
+    session_max_age  => [% session_max_age %],
+[% END -%]
     claude           => { [% IF agent_user %]run_as => '[% agent_user %]', bin => '[% home %]/clod-claude.sh', [% END %]extra_tools => [ [% FOR t IN extra_tools %][% perl_string(t) %], [% END %]] },
 [% IF spoke_prompt.defined() -%]
     spoke_prompt     => [% perl_string(spoke_prompt) %],
