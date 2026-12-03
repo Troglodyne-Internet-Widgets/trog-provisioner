@@ -147,6 +147,7 @@ chmod 0600 /etc/postfix/domains/[% domain %]/sasl_passwd.db
 # Give the postfix chroot the real resolv.conf.  Its own copy gets the broken
 # default configuration from systemd-resolved.
 [% script_dir %]/queue_postrun_task "cat /etc/resolv.conf > /var/spool/postfix/resolv.conf"
+[% INCLUDE "files/sendmail_wrapper.tt" %]
 [% script_dir %]/queue_postrun_task systemctl restart postfix
 # The settings of a mail client, for Outlook and for Thunderbird.
 mkdir -p '[% install_dir %]/autodiscover.[% domain %]/autodiscover' '[% install_dir %]/autodiscover.[% domain %]/mail'; /bin/true

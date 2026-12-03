@@ -104,6 +104,15 @@ subtest 'postfix gives the mail that this guest makes itself to opendkim' => sub
     like( $log, qr/^\Q$queue_id\E: DKIM-Signature field added \(s=\w+, d=\Q[% domain %]\E\)/m, 'and opendkim signs it as [% domain %]' ) or diag $log;
 };
 
+# scripts/sendmail_wrapper takes the place of the sendmail of postfix, and
+# postfix still answers through it.  The guest test of mail sends a long line
+# through it.
+my $true = `dpkg-divert --truename /usr/sbin/sendmail 2>&1`;
+chomp $true;
+is( $true, '/usr/sbin/sendmail.postfix', 'the sendmail of postfix is diverted for the wrapper' );
+my $queue = `mailq 2>&1`;
+is( $?, 0, 'and mailq still reaches postfix' ) or diag $queue;
+
 # postfix.service is a wrapper that stays active when the instance does not
 # start, so ask the instance, and ask postfix what it makes of main.cf.
 is( system('systemctl is-active --quiet postfix@-'), 0, 'the postfix instance runs, not only its wrapper' );
