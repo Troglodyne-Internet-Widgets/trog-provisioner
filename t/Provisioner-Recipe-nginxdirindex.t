@@ -39,13 +39,14 @@ $r->generate_files(
 my $conf = do { local ( @ARGV, $/ ) = "$dir/nginxdirindex.domain.conf"; <> }
   // q{};
 
-# Each server block reads its names from the file that nginx writes for the
-# vhost of the domain.  Provisioner::Recipe::nginx decides what is in it.
+# Each server block reads its names and its limits from the files that nginx
+# writes for the vhost of the domain.  Provisioner::Recipe::nginx decides what
+# is in them.
 my @includes = $conf =~ m{^ \s* include \s+ (\S+) ; }xmg;
 is_deeply(
     \@includes,
-    [ map { ( '/etc/nginx/names/index.test.test.conf', "/etc/nginx/proxied/index.test.test.$_.conf*" ) } 443, 80 ],
-    'each server block includes the names of the vhost of the domain, and the listener for a proxy on its port when there is one'
+    [ map { ( '/etc/nginx/names/index.test.test.conf', '/etc/nginx/limits/index.test.test.conf*', "/etc/nginx/proxied/index.test.test.$_.conf*" ) } 443, 80 ],
+    'each server block includes the names and the limits of the vhost of the domain, and the listener for a proxy on its port when there is one'
 );
 my @own = $conf =~ m{^ \s* server_name \s+ ([^;]+) ; }xmg;
 is_deeply( \@own, [ ('www.index.test.test') x 2 ], 'and names www, which this recipe serves, itself' );

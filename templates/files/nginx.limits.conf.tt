@@ -1,0 +1,16 @@
+[%# What each server block of the vhost of the domain includes, under Limits
+    in Provisioner::Recipe::nginx.  The zones are in nginx.limit_zones.tt. -%]
+[% IF limits.rate -%]
+limit_rate [% limits.rate %];
+[% IF limits.rate_after -%]
+limit_rate_after [% limits.rate_after %];
+[% END -%]
+[% END -%]
+[% IF limits.connections -%]
+limit_conn conn_[% domain %] [% limits.connections %];
+limit_conn_status 429;
+[% END -%]
+[% IF limits.requests -%]
+limit_req zone=req_[% domain %][% IF limits.burst %] burst=[% limits.burst %] nodelay[% END %];
+limit_req_status 429;
+[% END -%]

@@ -134,6 +134,18 @@ my %CASES = (
         [ "48h\n",                        0, 'a newline at the end' ],
         [ "4\N{ARABIC-INDIC DIGIT ONE}h", 0, 'a digit that is not ASCII' ],
     ],
+    NGINX_SIZE => [
+        $Trog::Patterns::NGINX_SIZE,
+        [ '512000',                       1, 'bytes' ],
+        [ '512k',                         1, 'kilobytes' ],
+        [ '5M',                           1, 'megabytes, in either case' ],
+        [ '5g',                           0, 'gigabytes, which nginx takes only in an offset' ],
+        [ 'm',                            0, 'no number' ],
+        [ '5 m',                          0, 'a space' ],
+        [ '1.5m',                         0, 'a fraction' ],
+        [ "5m\n",                         0, 'a newline at the end' ],
+        [ "5\N{ARABIC-INDIC DIGIT ONE}m", 0, 'a digit that is not ASCII' ],
+    ],
 );
 
 foreach my $name ( sort keys %CASES ) {

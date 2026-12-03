@@ -114,6 +114,16 @@ unit of C<s>, C<m>, C<h>, C<d> or C<w>, such as C<48h> or C<90d>.
 
 our $INFLUX_DURATION = qr/\A [[:digit:]]+ [smhdw] \z/;
 
+=head2 $NGINX_SIZE
+
+A size as nginx takes it: a whole number of bytes, or of kilobytes or megabytes
+with C<k>, C<K>, C<m> or C<M>, such as C<512k> or C<5m>.  nginx takes C<g> only
+in an offset, not in a size.
+
+=cut
+
+our $NGINX_SIZE = qr/\A [[:digit:]]+ [kKmM]? \z/;
+
 =head2 $SSHD_PATH
 
 An absolute path that a line of sshd can hold unquoted: letters, digits and

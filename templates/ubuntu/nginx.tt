@@ -22,6 +22,17 @@ printf '%s\n' 'listen 8443 ssl proxy_protocol;'[% IF proxied.$vhost.size() %] 's
 printf '%s\n' 'listen 8080;' 'real_ip_header X-Forwarded-For;'[% IF proxied_http.$vhost.size() %] 'server_name [% proxied_http.$vhost.join(' ') %];'[% END %] > /etc/nginx/proxied/[% vhost %].80.conf
 [% END -%]
 [% END -%]
+[%# The limits that each server block of the vhost of the domain includes, and
+    their counters at http level.  Provisioner::Recipe::nginx has the whole
+    account, under Limits. -%]
+rm -f /etc/nginx/limits/[% domain %].conf /etc/nginx/conf.d/limits-[% domain %].conf
+[% IF limits.rate || limits.connections || limits.requests -%]
+install -d -o root -g root -m 0755 /etc/nginx/limits
+install -o root -g root -m 0644 nginx_limits.conf /etc/nginx/limits/[% domain %].conf
+[% END -%]
+[% IF limits.connections || limits.requests -%]
+install -o root -g root -m 0644 nginx_limit_zones.conf /etc/nginx/conf.d/limits-[% domain %].conf
+[% END -%]
 [% script_dir %]/queue_postrun_task systemctl reload nginx
 [%# The ban action that sends each ban of the jails of nginx to the relay.
     Provisioner::Recipe::nginx has the whole account. -%]

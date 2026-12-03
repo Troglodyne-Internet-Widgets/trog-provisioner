@@ -1,0 +1,10 @@
+[%# The counters of the limits of the domain, which nginx declares only at
+    the level of http.  The nginx documentation says 10m holds 160000 addresses
+    or more.  See Limits in
+    Provisioner::Recipe::nginx. -%]
+[% IF limits.connections -%]
+limit_conn_zone $binary_remote_addr zone=conn_[% domain %]:10m;
+[% END -%]
+[% IF limits.requests -%]
+limit_req_zone $binary_remote_addr zone=req_[% domain %]:10m rate=[% limits.requests %]r/s;
+[% END -%]
