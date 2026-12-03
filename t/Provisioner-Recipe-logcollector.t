@@ -132,7 +132,7 @@ subtest 'the firewall hole is asked for on the port it actually listens on' => s
     # The base class adds ufw, and Provisioner::Cookbook calls it beside the
     # method of the recipe.  See Provisioner::Recipe/required_recipes.
     my %required = Provisioner::Recipe::required_recipes($recipe);
-    is_deeply( [ sort keys %required ], ['ufw'], 'which is what pulls ufw in, rather than naming it' );
+    ok( exists $required{ufw}, 'which is what pulls ufw in, rather than naming it' );
 };
 
 subtest 'required_recipes' => sub {

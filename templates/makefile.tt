@@ -110,33 +110,6 @@ all:[% FOR t IN targets %] [% t.target %][% END %]
 [% state_dir %]/test:
 	prove -vm
 
-[%# This is the one target here that is specific to a distribution.  Debian
-    puts /etc/mail/sendmail.mc and the files next to it where this target looks.
-    The packager invocations above keep the rest of this file portable.  The
-    target stays here and not in templates/ubuntu/makefile.tt.  With only one
-    distribution, nothing can test the split.  See issue #36. -%]
-[% state_dir %]/sendmail:
-	# Make mail work: send only, listen on lo only, and use starttls.
-	# Make the certificate first.  Debian makes it in sendmailconfig, and the
-	# postinst only runs sendmailconfig after a question that a noninteractive
-	# install does not answer.  Without it, starttls has nothing to present.
-	test -x /usr/share/sendmail/update_tls && /usr/share/sendmail/update_tls < /dev/null; /bin/true
-	# The configuration that update_tls writes caps emailAddress at 40 characters.
-	# It asks for admin@`hostname -f`, so it refuses a name over 34 characters
-	# and hides the error.  Widen the cap and run update_tls again.  It keeps the
-	# configuration and the key that it made, so it only tries the certificate again.
-	sed -i -e 's/^emailAddress_max.*/emailAddress_max = 255/' /etc/mail/tls/sendmail-server.cfg /etc/mail/tls/sendmail-client.cfg; /bin/true
-	test -x /usr/share/sendmail/update_tls && /usr/share/sendmail/update_tls < /dev/null; /bin/true
-	! grep starttls.m4 /etc/mail/sendmail.mc && printf '%s\n\n' "include(\`/etc/mail/tls/starttls.m4')dnl" >> /etc/mail/sendmail.mc; /bin/true
-	! grep starttls.m4 /etc/mail/submit.mc && printf '%s\n\n' "include(\`/etc/mail/tls/starttls.m4')dnl" >> /etc/mail/submit.mc; /bin/true
-	test -f /etc/mail/sendmail.conf && sed -i -e "s/eth0/lo/gm" /etc/mail/sendmail.conf; /bin/true
-	#XXX something mangles this later
-	test -f /etc/mail/sendmail.conf && chattr +ie /etc/mail/sendmail.conf; /bin/true
-	test -f /etc/mail/sendmail.conf && systemctl enable sendmail; /bin/true
-	test -f /etc/mail/sendmail.conf && [% script_dir %]/queue_postrun_task systemctl restart sendmail; /bin/true
-	newaliases
-	touch $@
-
 [%# One machine can hold several domains.  The account is per machine and this
     target is per domain, so a second domain must not stop on the account that
     the first one made.  When the admin runs the domain, cloud-init already made

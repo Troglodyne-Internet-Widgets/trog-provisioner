@@ -20,7 +20,7 @@ our $FIRST_BOOT_APT_HOOK = '/etc/apt/apt.conf.d/99zz-provisioner-first-boot';
 use File::Basename();
 use File::Slurper();
 use HTTP::Tiny();
-use List::Util qw{any uniq};
+use List::Util qw{uniq};
 use Net::IP();
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
@@ -330,15 +330,16 @@ sub current_release {
 
 Returns what every guest needs, whatever else goes on it.  That is C<openssl> to
 make a certificate, ssh as server and client, rsync for the payload, and retry
-for the recipes that use it.  It also has sendmail, so that cron and the
-makefile can send failures somewhere.  F<scripts/post_install> keeps its queue
-in SQLite, through the C<DBI> of the system perl, and C<sqlite3> reads it.
+for the recipes that use it.  The mail of the guest, such as the output of
+cron, goes through L<Provisioner::Recipe::mailsender>.  F<scripts/post_install>
+keeps its queue in SQLite, through the C<DBI> of the system perl, and
+C<sqlite3> reads it.
 
     my @pkgs = $recipe->deps();
 
 =cut
 
-sub deps { return qw{openssl openssh-server openssh-client rsync retry sendmail sqlite3 libdbd-sqlite3-perl} }
+sub deps { return qw{openssl openssh-server openssh-client rsync retry sqlite3 libdbd-sqlite3-perl} }
 
 sub tests {
     return qw{ubuntu.tt};
@@ -448,8 +449,7 @@ L<Provisioner::IPPool/BINS>.
 
 C<packages> are the packages that cloud-init installs before the makefile runs,
 plus what the makefile needs.  atd starts the makefile, make runs it, and bash
-is the shell for recipe lines.  Something must also accept mail, so it adds
-sendmail, unless the packages have postfix, which conflicts with it.
+is the shell for recipe lines.
 
 C<bootcmd> first runs F<files/ubuntu.var-log.sh.tt>.  It writes
 F</etc/tmpfiles.d/var.conf>, which systemd-tmpfiles reads in place of the
@@ -478,7 +478,7 @@ added to a guest that is up, whose state directory is not there yet.
 
 C<first_boot_apt_hook> is the path of an apt hook that the seed writes before
 the upgrade, and that F<setup.sh> removes, so only the first boot has it.  After
-each run of dpkg, it asks needrestart whether a service still runs code that
+each run of C<dpkg>, it asks C<needrestart> whether a service still runs code that
 the upgrade replaced, and if one does, it makes F</run/reboot-required>.
 cloud-init reboots after its upgrade only when that file is there, and Ubuntu
 makes it for a new kernel or C library but not for a new systemd.  Without the
@@ -584,7 +584,6 @@ sub enrich {
     }
 
     my @packages = @{ Provisioner::Utils::coerce_arrayref( $opts{packages} ) };
-    push( @packages, 'sendmail' ) unless any { $_ eq 'postfix' } @packages;
     $opts{packages} = [ uniq( @packages, qw{at bash make} ) ];
 
     # What the recipes named, as its packager gives it to first boot.

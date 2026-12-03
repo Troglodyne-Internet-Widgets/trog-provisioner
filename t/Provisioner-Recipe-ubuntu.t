@@ -428,10 +428,10 @@ CONF
             # So that the build starts with no daemon that runs a replaced binary.
             package_reboot_if_required => bool(1),
 
-            # atd is how the makefile gets started, make is what runs it, bash is
-            # the shell it runs recipe lines with, and
-            # something has to take mail -- none of which any recipe asked for.
-            packages => [qw{nginx mariadb-server sendmail at bash make}],
+            # atd is how the makefile gets started, make is what runs it, and bash
+            # is the shell it runs recipe lines with -- none of which any recipe
+            # asked for.
+            packages => [qw{nginx mariadb-server at bash make}],
 
             # The guest's own key, authorized on the admin rather than on root.
             users => [

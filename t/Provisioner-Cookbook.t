@@ -729,7 +729,7 @@ subtest 'recipes_with names every recipe that the guest is built from' => sub {
     $mock->redefine( load => sub { my ( undef, $name ) = @_; return "Provisioner::Recipe::$name" } );
 
     my @recipes = Provisioner::Cookbook->recipes_with( ['t_requirer'], domain => 'd.test' );
-    is_deeply( [ sort @recipes ], [qw{t_deep t_dep t_requirer t_satisfied}], 'the recipe named, what it requires, and what that requires' ) or diag "got: @recipes";
+    is_deeply( [ sort @recipes ], [qw{mailsender t_deep t_dep t_requirer t_satisfied}], 'the recipe named, what it requires, and what that requires, with mailsender, which every recipe requires' ) or diag "got: @recipes";
 };
 
 subtest 'needs_recipe holds the machine of a domain to what it holds another guest to' => sub {
@@ -851,7 +851,7 @@ subtest 'recipes that require each other are resolved, in the order they were fo
     my ( $modules, undef, $required_by ) = Provisioner::Cookbook->resolve_dependencies( modules => ['t_cycle_a'], domain_conf => \%conf, distro => 'ubuntu', provisioner => \%provisioner, domain => 'd.test' );
     Time::HiRes::alarm(0);
 
-    is_deeply( $modules, [qw{t_cycle_a t_cycle_b t_cycle_c}], 'each comes after the one that found it' );
+    is_deeply( $modules, [qw{t_cycle_a t_cycle_b t_cycle_c mailsender}], 'each comes after the one that found it, and mailsender, which each requires, after all of them' );
     is( $conf{t_cycle_a}{from_c}, 'said by c', 'and the requirement that closes the cycle still configures its dependency' );
     ok( !$required_by->{t_cycle_a}, 'but does not order it, because make would get two orders at once' );
 
@@ -860,8 +860,8 @@ subtest 'recipes that require each other are resolved, in the order they were fo
     ($modules) = Provisioner::Cookbook->resolve_dependencies( modules => ['t_self'], domain_conf => \%conf, distro => 'ubuntu', provisioner => \%provisioner, domain => 'd.test' );
     Time::HiRes::alarm(0);
 
-    is_deeply( $modules,             ['t_self'],  'a recipe that requires itself is there once' );
-    is_deeply( $conf{t_self}{names}, ['its own'], 'and configures itself' );
+    is_deeply( $modules,             [qw{t_self mailsender}], 'a recipe that requires itself is there once' );
+    is_deeply( $conf{t_self}{names}, ['its own'],             'and configures itself' );
 };
 
 subtest 'a dependency that the base class and the recipe both name gets what each asks' => sub {

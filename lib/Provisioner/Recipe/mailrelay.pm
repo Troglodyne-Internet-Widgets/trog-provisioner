@@ -357,6 +357,40 @@ sub relay_port_of {
     return relay_port( %{ Provisioner::Cookbook->domain_config($relay)->{mailrelay} // {} } );
 }
 
+=head2 login_of(relay, client, recipe)
+
+The login of C<$client> on the mail relay C<$relay>, as the recipe C<$recipe>
+of the client uses it: C<address>, where the client reaches the relay, C<port>,
+the C<relay_port> of the relay, and C<password>, the path of the password on
+the guest of the client.
+
+=over 4
+
+=item relay - Str - the domain of the relay guest
+
+=item client - Str - the domain that holds the login
+
+=item recipe - Str - the recipe of the client, which names it in the error
+
+=back
+
+Returns a HashRef.  Dies when C<$relay> runs no mailrelay.
+
+    my $login = $recipe->login_of( 'relay.test.test', 'client.test.test', 'mailsender' );
+
+=cut
+
+sub login_of {
+    my ( $self, $relay, $client, $recipe ) = @_;
+    die "$recipe: $client relays through $relay, which is a guest of this installation but runs no mailrelay.  Give $relay the mailrelay recipe.\n"
+      unless exists Provisioner::Cookbook->domain_config($relay)->{mailrelay};
+    return {
+        address  => Provisioner::IPPool::reachable_address($relay),
+        port     => $self->relay_port_of($relay),
+        password => $self->password_path($client),
+    };
+}
+
 =head2 password_path(domain)
 
 Where the password of the login that this guest issues for C<$domain> is, on
@@ -389,7 +423,9 @@ C<issue_grant()> of L<Provisioner::RelayRecipe> adds the host key.
 =item * The password of its login, at C<password_path> of the client, from
 F<scripts/relay_client> C<mail register>.  C<%terms> has
 C<< address => $address >>, where the relay sends the mail of the client that
-comes in.  See L</Mail out> and L</Mail in>.
+comes in.  See L</Mail out> and L</Mail in>.  Terms without C<address> are a
+client that only sends, such as L<Provisioner::Recipe::mailsender>, and get
+this file alone, with no route in.
 
 =item * The ban key, at C<key_path> of the client, from C<register-clients>.
 C<%terms> has C<< upstreams => \%upstreams >>, the address and the port where
@@ -411,6 +447,15 @@ sub registration_files {
     my $client = $grant->{client};
     my $script = "$Provisioner::Vars::SCRIPT_DIR/relay_client mail";
 
+    my %password = (
+        $self->password_path($client) => {
+            issue => { guest => $grant->{guest}, command => join( q{ }, "$script register $client", $terms{address} // () ) },
+            owner => 'root:root',
+            mode  => '0600',
+        }
+    );
+    return %password unless defined $terms{address};
+
     # Every service of the guest is on one address.
     my %upstream = map { ( $_ => [ split( m/:/, $terms{upstreams}{$_} ) ] ) } keys %CLIENT_PORTS;
     my $address  = $upstream{imaps}[0];
@@ -424,11 +469,7 @@ sub registration_files {
     );
 
     return (
-        $self->password_path($client) => {
-            issue => { guest => $grant->{guest}, command => "$script register $client $terms{address}" },
-            owner => 'root:root',
-            mode  => '0600',
-        },
+        %password,
         $self->key_path($client) => {
             issue => {
                 guest   => $grant->{guest},

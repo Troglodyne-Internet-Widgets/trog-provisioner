@@ -23,12 +23,6 @@ use IPC::Run3();
 use FindBin;
 use FindBin::libs;
 
-# These patterns quotemeta a literal on purpose: a fixture string this test
-# wrote itself, full of dots and slashes that would otherwise need escaping one
-# at a time.  The policy is about production code, where a \Q...\E round
-# anything but an interpolated value is usually an accident.
-## no critic (RegularExpressions::PreventUselessMetacharacterEscapes)
-
 # Rendered the way bin/new_config renders it: TTerse, the TT2 bridge, and its
 # one formatter.
 my $tt = Text::Xslate->new(
@@ -185,43 +179,10 @@ subtest 'testdeps: installed with the flags bin/new_config chose for them' => su
     unlike( makefile(), qr/^\tcpanm/m, 'and no cpanm at all with nothing to install' );
 };
 
-# Recipe lines ran under dash until recently, and dash's echo expands \n where
-# bash's does not -- so sendmail's config is written with printf, and the shell
-# is named rather than inherited from whatever make would pick.
-subtest 'the makefile names its shell, and writes sendmail config without relying on one' => sub {
-    my $mf = makefile();
-
-    like( $mf, qr{^SHELL[ ]:=[ ]/bin/bash$}m, 'recipe lines run under bash' );
-
-    my ($sendmail) = $mf =~ m/^\Q$STATE\E\/sendmail:\n((?:\t[^\n]*\n)+)/m;
-    like( $sendmail // q{}, qr/\Qprintf '%s\E/, 'starttls is appended with printf' ) or diag $sendmail;
-};
-
-# Debian generates /etc/mail/tls/* in sendmailconfig, which its postinst only
-# reaches by asking a question a noninteractive install never answers.  Turning
-# starttls on without it left sendmail presenting a certificate nothing had
-# made, which every guest logged on the restart the postrun queues.
-subtest 'the sendmail target makes a certificate before it turns starttls on' => sub {
-    my ($sendmail) = makefile() =~ m/^\Q$STATE\E\/sendmail:\n((?:\t[^\n]*\n)+)/m;
-
-    like( $sendmail // q{}, qr/update_tls/, 'the certificate is generated' ) or diag $sendmail;
-
-    # Order, not just presence: the include is what asks sendmail for a
-    # certificate, so generating one afterwards would still leave the first
-    # start without.
-    my $made = index( $sendmail // q{}, 'update_tls' );
-    my $used = index( $sendmail // q{}, 'starttls.m4' );
-    ok( $made > -1 && $used > $made, 'before the include that asks it to present one' )
-      or diag "update_tls at $made, starttls.m4 at $used";
-
-    # The config update_tls writes caps emailAddress at 40 and asks for
-    # admin@<fqdn>, so a name over 34 characters is refused -- and openssl's
-    # complaint is discarded, leaving no certificate and nothing said about it.
-    my $widened = index( $sendmail  // q{}, 'emailAddress_max' );
-    my $again   = rindex( $sendmail // q{}, 'update_tls' );
-    ok( $widened > $made,  'the address cap is widened' ) or diag $sendmail;
-    ok( $again > $widened, 'and the certificate retried once it is' )
-      or diag "widened at $widened, last update_tls at $again";
+# Recipe lines ran under dash until recently.  The shell is named rather than
+# inherited from whatever make would pick.
+subtest 'the makefile names its shell' => sub {
+    like( makefile(), qr{^SHELL[ ]:=[ ]/bin/bash$}m, 'recipe lines run under bash' );
 };
 
 # A restart of systemd-resolved beside the other targets fails a lookup that one

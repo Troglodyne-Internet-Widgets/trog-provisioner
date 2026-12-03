@@ -1147,13 +1147,9 @@ sub enrich {
     $opts{mailrelay} = mailrelay_of( $opts{domain}, %opts );
     if ( defined $opts{mailrelay} ) {
         my $mailrelay = Provisioner::Cookbook->load('mailrelay');
-        $opts{mailrelay_login} = {
-            address  => Provisioner::IPPool::reachable_address( $opts{mailrelay} ),
-            port     => $mailrelay->relay_port_of( $opts{mailrelay} ),
-            password => $mailrelay->password_path( $opts{domain} ),
-        };
-        $opts{ban_relay}   = $mailrelay->ban_client( $opts{domain}, $opts{mailrelay_login}{address} );
-        $opts{relay_jails} = [ sort keys %{ { $self->jails(%opts) } } ];
+        $opts{mailrelay_login} = $mailrelay->login_of( @opts{qw{mailrelay domain}}, 'mail' );
+        $opts{ban_relay}       = $mailrelay->ban_client( $opts{domain}, $opts{mailrelay_login}{address} );
+        $opts{relay_jails}     = [ sort keys %{ { $self->jails(%opts) } } ];
     }
 
     return %opts;

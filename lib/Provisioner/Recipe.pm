@@ -1130,7 +1130,8 @@ L<Provisioner::Cookbook/Two sources, on purpose>.
 
 The base class requires C<ufw> when C<rate_limits> or C<listens> names a port,
 C<fail2ban> when C<jails> returns jails, and C<data> when C<restores> returns
-something.
+something.  It requires L<Provisioner::Recipe::mailsender> for every recipe,
+because every guest sends mail of its own.
 
 The base class requires L<Provisioner::Recipe::registrar> and
 L<Provisioner::Recipe::letsencrypt> for a recipe that serves a name, and hands
@@ -1176,6 +1177,10 @@ sub required_recipes {
     # interpolate into the paths they restore.
     my %restores = $self->restores(%opts);
     push( @required, data => sub { return ( restores => \%restores ) } ) if %restores;
+
+    # Every guest sends mail of its own, such as the output of cron.  On a guest
+    # with a mail server, mailsender installs nothing.
+    push( @required, mailsender => sub { return () } );
 
     # Likewise for a name: the registrar publishes a record of each name that
     # a recipe serves, and letsencrypt puts it on the certificate.

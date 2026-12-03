@@ -63,6 +63,17 @@ subtest 'a mail guest gets a login on the relay, and loses it' => sub {
     like( $revocation{stays}, qr/Run[ ]\Q$revocation{command}\E[ ]there/, 'and a relay that is not up is told the same command' );
 };
 
+subtest 'a guest that only sends gets a login, and no route in and no mail clients' => sub {
+    my %grant  = ( recipe => 'mailrelay', guest => 'relay.test.test', client => 'web.test.test' );
+    my %issued = $relay->issue_grant( \%grant );
+    is_deeply(
+        $issued{'/etc/postfix/mailrelay/web.test.test.password'}{issue},
+        { guest => 'relay.test.test', command => '/root/bin/relay_client mail register web.test.test' },
+        'relay_client mail registers the login with no address for the mail that comes in'
+    );
+    ok( !exists $issued{'/etc/fail2ban/mailrelay/web.test.test.key.b64'}, 'and registers no mail clients, which a guest that only sends does not have' );
+};
+
 subtest 'the relay listens at the address where the guests reach it, on its port' => sub {
     my $pool = Test::MockModule->new('Provisioner::IPPool');
     $pool->redefine( main_addresses => sub { return { guests => '192.0.2.5' } } );

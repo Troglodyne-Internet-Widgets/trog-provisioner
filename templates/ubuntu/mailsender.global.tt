@@ -1,0 +1,33 @@
+[%# The postfix of the machine, for its own mail.  On a guest with a mail server,
+    that server sends it, and this installs nothing.
+    Provisioner::Recipe::mailsender has the whole account. -%]
+[% IF mail_server -%]
+echo 'mailsender: the mail server of this guest sends its mail.'
+[% ELSE -%]
+install -m 0644 -o root -g root mailsender.main.cf /etc/postfix/main.cf
+[% IF login -%]
+[%# The password that the mail relay issued, as the login of the machine.
+    The format spells its bracket as \133, because the bracket and the percent
+    sign would open a directive of this template. -%]
+umask 077 && printf '\133%s]:%s %s:%s\n' '[% login.address %]' '[% login.port %]' '[% machine %]' "$$(cat '[% login.password %]')" > /etc/postfix/sasl_passwd
+postmap /etc/postfix/sasl_passwd
+chmod 0600 /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
+[% ELSE -%]
+rm -f /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
+[% END -%]
+[%# The way out.  These guests deny outgoing traffic by default, and
+    setup-ufw-rules issues an allow out for every profile it finds. -%]
+install -o root -g root -m 0644 mailsender_ufw.conf /etc/ufw/applications.d/mailsender
+newaliases
+postfix check
+systemctl enable postfix
+[%# Give the postfix chroot the real resolv.conf.  Its own copy gets the broken
+    default configuration from systemd-resolved. -%]
+[% script_dir %]/queue_postrun_task "cat /etc/resolv.conf > /var/spool/postfix/resolv.conf"
+[% script_dir %]/queue_postrun_task systemctl restart postfix
+[% IF login -%]
+echo 'mailsender: the mail of [% machine %] goes out through [% login.address %]:[% login.port %].'
+[% ELSE -%]
+echo 'mailsender: the mail of [% machine %] goes straight to the MX of each recipient, on port 25.'
+[% END -%]
+[% END -%]
