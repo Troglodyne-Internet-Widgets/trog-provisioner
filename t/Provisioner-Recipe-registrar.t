@@ -158,7 +158,7 @@ subtest 'what a guest that names an authority sets up' => sub {
     my $delegate = "publish_dns_records --delegate --shortcut /opt/lexicon/upstream/$name $name ns.example.net";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     is_deeply( { fresh('registrar')->resolver_files( %common, authority => 'ns.example.net', type => 'easydns' ) }, { 'registrar-resolved.conf' => 'trog-authority.conf' }, 'the resolver target routes those names to the authority' );
     like( $fragment, qr{^POSTRUN_SLOT=0[ ]\S+queue_postrun_task[ ]\S+\Q$delegate\E$}m, 'and delegates its zone to the authority first in the postrun, before the fetcher of letsencrypt' );
-    ok( index( $fragment, '--delegate' ) < index( $fragment, "publish_dns_records $name" ), 'before it publishes its records there' );
+    ok( index( $fragment, '--delegate' ) < index( $fragment, "$name.json $name " ), 'before it publishes its records there' );
     unlike( $fragment, qr/--addressed[ ]ns1/, 'and publishes no ns1, because the authority is its nameserver' );
 
     my $resolved = fresh('registrar')->render_file( 'files/registrar.resolved.tt', %common, authority => 'ns.example.net', type => 'easydns' );
@@ -189,9 +189,9 @@ subtest 'a guest that holds its own zone is delegated as one under another guest
     is_deeply( { fresh('registrar')->resolver_files(%common) }, {}, 'and gives the resolver target no drop-in' );
 
     my $fragment = fresh('registrar')->render(%common);
-    my $delegate = "publish_dns_records --delegate --shortcut /opt/lexicon/upstream/$name $name ns1.$name 192.0.2.6";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $delegate = "publish_dns_records --delegate --shortcut /opt/lexicon/upstream/$name $name ns1.$name 192.0.2.6";           ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     like( $fragment, qr{^POSTRUN_SLOT=0[ ]\S+queue_postrun_task[ ]\S+\Q$delegate\E$}m, 'the zone above names its ns1 first in the postrun, with the address of ns1 as glue, because ns1 is inside the zone' );
-    my $records = "publish_dns_records --addressed ns1.$name $name 192.0.2.6";                                           ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $records = "publish_dns_records --records /etc/provisioner/records/$name.json --addressed ns1.$name $name 192.0.2.6";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     like( $fragment, qr{\Q$records\E$}m, 'its own records include ns1, at the address of the domain' );
     ok( index( $fragment, '--delegate' ) < index( $fragment, $records ), 'and go up after the delegation' );
 
@@ -514,8 +514,8 @@ subtest 'the registrar publishes the records of the domain' => sub {
 
     is( $opts->{publish_records}, 1, 'into the zone that a registrar holds' );
     my $queued = qr/queue_postrun_task[ ]\S+publish_dns_records[ ]/;
-    like( $fragment, qr/${queued}\Q$PUBLIC\E[ ]192[.]0[.]2[.]50[ ]/, 'in the postrun, with the address the guest was built with' );
-    like( $fragment, qr/[ ]alt[.]\Q$PUBLIC\E[ ]www[.]\Q$PUBLIC\E$/m, 'and each name: the configured aliases and the names that recipes handed over, sorted' );
+    like( $fragment, qr/${queued}--records[ ]\S+[ ]\Q$PUBLIC\E[ ]192[.]0[.]2[.]50[ ]/, 'in the postrun, with the address the guest was built with' );
+    like( $fragment, qr/[ ]alt[.]\Q$PUBLIC\E[ ]www[.]\Q$PUBLIC\E$/m,                   'and each name: the configured aliases and the names that recipes handed over, sorted' );
     unlike( $fragment, qr/--addressed[ ]ns1/, 'and no nameserver, because the registrar has its own' );
 
     # Through the shortcut, which points at the pdns of the guest, and not at
@@ -538,11 +538,15 @@ subtest 'the internal name is an A record at the address of the guest, and not o
     like( $fragment, qr/\Q$PUBLIC\E[ ]\Q$relay\E[ ]/,              'while the public names go to the relay' );
     like( $fragment, qr{publish_dns_records[ ]--records[ ]\S+[ ]}, 'and the record reaches the publisher in the file of records' );
 
+    my $a_records = sub {
+        my ($published) = @_;
+        return [ grep { $_->{type} eq 'A' } @{ $published->{zone_records} } ];
+    };
     my ($none) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC );
-    is_deeply( $none->{zone_records}, [], 'a guest that is given no internal name publishes none' );
+    is_deeply( $a_records->($none), [], 'a guest that is given no internal name publishes none' );
 
     my ($noaddress) = publishing( 'registrar', $REGISTRAR, %given, main_ip => undef );
-    is_deeply( $noaddress->{zone_records}, [], 'and there is nothing to publish before the guest has an address' );
+    is_deeply( $a_records->($noaddress), [], 'and there is no internal name to publish before the guest has an address' );
 
     my ( $unmanaged, $by_hand ) = publishing( 'registrar', { registrar => { unmanaged => 1 } }, %given );
     ok( $unmanaged->{unmanaged}, 'where nothing writes the zone' );
@@ -616,9 +620,38 @@ subtest 'the records of mail go to the publisher in a file of their own' => sub 
     my $written = Cpanel::JSON::XS::decode_json( File::Slurper::read_binary("$out/registrar-records.json") );
     is_deeply( $written, $opts->{zone_records}, 'which holds the records, as the publisher reads them' );
 
-    my ( $plain, $without ) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC, modules => ['registrar'] );
-    is_deeply( $plain->{zone_records}, [], 'a guest that runs no mail has no such records' );
-    unlike( $without, qr/--records/, 'and its publisher is handed no file' );
+    my ($plain) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC, modules => ['registrar'] );
+    is_deeply( [ map { "$_->{type} $_->{name}" } @{ $plain->{zone_records} } ], ["TXT $PUBLIC"], 'a guest that runs no mail has none of them but its SPF record' );
+};
+
+subtest 'every guest publishes an SPF record at its name, for the mail that it sends as root' => sub {
+    my $spf = sub {
+        my ($opts) = @_;
+        return [ grep { $_->{type} eq 'TXT' && index( $_->{content}, 'v=spf1' ) == 0 } @{ $opts->{zone_records} } ];
+    };
+
+    my ( $plain, $fragment ) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC, modules => ['registrar'] );
+    is_deeply( $spf->($plain), [ { type => 'TXT', name => $PUBLIC, content => 'v=spf1 a -all', match => 'v=spf1' } ], 'it passes the address of the A record, and replaces any SPF record there' );
+    my $file = qr{/etc/provisioner/records/\Q$PUBLIC\E[.]json};
+    like( $fragment, qr{publish_dns_records[ ]--records[ ]$file[ ]}, 'and goes to the publisher in the file of records' );
+
+    my $elsewhere = 'v=spf1 a include:_spf.mail.test.test ~all';
+    my ($custom) = publishing( 'registrar', { registrar => { type => 'easydns', spf => $elsewhere } }, %ON_PUBLIC, modules => ['registrar'] );
+    is_deeply( [ map { $_->{content} } @{ $spf->($custom) } ], [$elsewhere], 'a domain whose mail also comes from elsewhere names its own record in place of it' );
+
+    my ($mail) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC, hostnames => ["mail.$PUBLIC"], modules => [qw{registrar mail}] );
+    is_deeply( [ map { $_->{content} } @{ $spf->($mail) } ], ['v=spf1 +a +mx -all'], 'a recipe that publishes its own SPF record owns the policy, and the domain gets no second one' );
+
+    my ($unaddressed) = publishing( 'registrar', $REGISTRAR, %ON_PUBLIC, main_ip => undef, modules => ['registrar'] );
+    is_deeply( $spf->($unaddressed), [], 'there is no record before the domain has an address for its A record' );
+
+    my ( undef, $by_hand ) = publishing( 'registrar', { registrar => { unmanaged => 1 } }, %ON_PUBLIC, modules => ['registrar'] );
+    my $make = qr/make[ ]this[ ]record[ ]by[ ]hand:/;
+    like( $by_hand, qr/$make[ ]\Q$PUBLIC\E[ ]TXT[ ]"v=spf1[ ]a[ ]-all"/, 'where nothing writes the zone, the run says which record to make' );
+
+    foreach my $bad ( 'include:_spf.mail.test.test ~all', q{v=spf1 a -all'; touch /bogus; '}, 'v=spf1  a -all' ) {
+        ok( exception { publishing( 'registrar', { registrar => { type => 'easydns', spf => $bad } }, %ON_PUBLIC ) }, "the record $bad is refused" );
+    }
 };
 
 # The guest test of the records, run against a fake shortcut that lists what
