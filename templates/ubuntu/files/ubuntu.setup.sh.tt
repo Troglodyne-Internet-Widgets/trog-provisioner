@@ -73,15 +73,21 @@ tar -zxf data.tar.gz -C /var/tmp/domainsetup_[% domain %]
 
 cd /var/tmp/domainsetup_[% domain %]
 
-# Run the makefile.  The pipeline exits with the status of tee, which is
+# Run the makefile.  The pipeline exits with the status of fold, which is
 # always 0, so the braces record the status of make.  PIPESTATUS does not work
 # here, because at(1) runs this script under dash.
 #
 # One job for each processor.  The order-only prerequisites in the makefile
 # keep the order that matters.  -Otarget writes the output of each target in
 # one piece when it finishes, so the log still reads target by target.
+#
+# at(1) mails what the script prints to root, as plain text.  fold wraps that
+# copy at 998 bytes, the limit of a line in mail, because postfix splits a
+# longer line after opendkim signs the message, and the signature then fails.
+# The log keeps each line whole.  Provisioner::Recipe::mailrelay has the
+# account, under DKIM.
 rm -f /var/log/[% domain %].setup.status
-{ make -j"$(nproc)" -Otarget 2>&1; echo $? > /var/log/[% domain %].setup.status; } | tee /var/log/[% domain %].setup.log
+{ make -j"$(nproc)" -Otarget 2>&1; echo $? > /var/log/[% domain %].setup.status; } | tee /var/log/[% domain %].setup.log | fold -b -w 998
 
 cd /
 rm -rf /var/tmp/domainsetup_[% domain %] /var/tmp/data.tar.gz

@@ -306,6 +306,31 @@ subtest 'setup.sh records why the payload did not arrive' => sub {
     like( $log, qr/transfer\@192[.]168[.]122[.]251::payload[.]\Q$DOMAIN\E/, 'and the module that it fetched from' );
 };
 
+# at(1) mails what setup.sh prints, and postfix splits a line over 998 bytes
+# after opendkim signs it.  The line that runs make is run here under sh, with
+# a make of our own that prints such a line, and the logs moved into a
+# temporary dir.
+subtest 'setup.sh prints no line over 998 bytes for at to mail, and logs each line whole' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+
+    my ( $dir, undef ) = generated();
+    my $setup = File::Slurper::read_text("$dir/setup.sh");
+    my ($build) = $setup =~ m/^([{][ ]make[ ]-j[^\n]*\n)/ms;
+    ok( defined $build, 'setup.sh runs make' ) or return diag $setup;
+    $build =~ s{/var/log/}{$tmp/}g;
+
+    my $long = 'x' x 2365;
+    my $out  = q{};
+    IPC::Run3::run3( [ 'sh', '-c', "make() { printf '%s\\nshort\\n' '$long'; return 3; }\n$build" ], \undef, \$out, \$out );
+
+    my @lines = split( m/\n/, $out );
+    is( scalar( grep { length > 998 } @lines ),                0,                'what at mails has no line over 998 bytes' ) or diag explain [ map { length } @lines ];
+    is( join( q{}, @lines[ 0 .. $#lines - 1 ] ),               $long,            'and loses nothing of the long line' );
+    is( $lines[-1],                                            'short',          'and leaves a short line as it is' );
+    is( File::Slurper::read_text("$tmp/$DOMAIN.setup.log"),    "$long\nshort\n", 'the log keeps the long line whole' );
+    is( File::Slurper::read_text("$tmp/$DOMAIN.setup.status"), "3\n",            'and the status of make is still recorded' );
+};
+
 subtest 'setup.sh removes the apt hook of first boot once the upgrade is over' => sub {
     my ( $dir, undef ) = generated();
     my $setup  = File::Slurper::read_text("$dir/setup.sh");

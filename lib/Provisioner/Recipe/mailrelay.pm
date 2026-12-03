@@ -158,6 +158,12 @@ C<dns_records> publishes its public half.  So each relay signs with a key of
 its own, and nothing on this guest can sign for the domain of a guest behind
 it.
 
+postfix splits a line longer than C<smtp_line_length_limit>, 998 bytes, when
+it sends the message, which is after opendkim signs it.  That changes the body,
+and the signature fails.  A mail program encodes a long line, so this hits only
+a program that mails plain text, such as at(1).  F<setup.sh> wraps the output
+of the build that at(1) mails, and keeps each line whole in its log.
+
 =cut
 
 sub args {
