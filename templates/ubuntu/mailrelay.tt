@@ -41,4 +41,5 @@ doveconf -n > /dev/null
 grep -q '^relay-selftest:' /etc/aliases || printf '%s\n' 'relay-selftest: /dev/null' >> /etc/aliases
 newaliases
 [% script_dir %]/queue_postrun_task systemctl restart dovecot
+[% INCLUDE "files/sendmail_wrapper.tt" %]
 [% script_dir %]/queue_postrun_task systemctl restart postfix

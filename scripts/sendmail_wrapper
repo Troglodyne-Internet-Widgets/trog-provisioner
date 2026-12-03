@@ -1,0 +1,130 @@
+#!/usr/bin/perl
+
+package Trog::SendmailWrapper;
+
+use 5.014;
+
+use strict;
+use warnings FATAL => 'all';
+use File::Basename ();
+use IPC::Open3     ();
+use MIME::QuotedPrint();
+
+=head1 NAME
+
+sendmail_wrapper - encode a body line over 998 bytes before postfix signs the
+message
+
+=head1 SYNOPSIS
+
+    dpkg-divert --local --rename --divert /usr/sbin/sendmail.postfix --add /usr/sbin/sendmail
+    install -m 0755 sendmail_wrapper /usr/sbin/sendmail
+
+=head1 DESCRIPTION
+
+postfix splits a line over C<smtp_line_length_limit>, 998 bytes, when it sends
+a message, which is after opendkim signs it.  The split changes the body, so
+the signature fails at the next hop, and a DMARC policy of reject refuses the
+message.  A mail program encodes a long line, but a program that mails plain
+text, such as at(1) or cron, does not.
+
+This takes the place of F</usr/sbin/sendmail> on a guest that signs mail, and
+runs the sendmail of postfix, diverted to F</usr/sbin/sendmail.postfix>, with
+the same name and arguments.  When it delivers a message, and the message has
+a body line over 998 bytes and no MIME headers, it encodes the body as
+quoted-printable, which a mail program decodes back to the same lines.  The
+charset is UTF-8 unless the message names one.  Every other message, and every
+other mode, such as C<newaliases>, C<mailq> and C<-bs>, reaches postfix
+unchanged.  L<Provisioner::Recipe::mailrelay> has the account, under DKIM.
+
+=cut
+
+our $REAL  = '/usr/sbin/sendmail.postfix';
+our $LIMIT = 998;
+
+=head2 delivers(@args)
+
+Whether sendmail with C<@args> delivers a message that it reads from standard
+input.  False for a mode other than C<-bm>, a queue run with C<-q>, and C<-I>.
+Every argument after C<--> is a recipient.
+
+Returns a Bool.
+
+=cut
+
+sub delivers {
+    my (@args) = @_;
+    foreach my $arg (@args) {
+        last     if $arg eq '--';
+        return 0 if $arg =~ m/\A-b[^m]/ || $arg =~ m/\A-q/ || $arg eq '-I';
+    }
+    return 1;
+}
+
+=head2 encoded($message)
+
+C<$message> with its body encoded as quoted-printable when the body has a line
+over 998 bytes and the header has no C<MIME-Version> and no
+C<Content-Transfer-Encoding>.  Otherwise C<$message> as it is, byte for byte,
+also when it has no header and no body apart.
+
+Returns a Str.
+
+=cut
+
+sub encoded {
+    my ($message) = @_;
+    my ( $head, $body ) = $message =~ m/\A(.*?)\r?\n\r?\n(.*)\z/s or return $message;
+    return $message unless $body =~ m/^[^\r\n]{$LIMIT}[^\r\n]/m;
+    return $message if $head     =~ m/^(?:MIME-Version|Content-Transfer-Encoding):/mi;
+
+    $body =~ s/\r\n/\n/g;
+    my @added = ( 'MIME-Version: 1.0', 'Content-Transfer-Encoding: quoted-printable' );
+    push( @added, 'Content-Type: text/plain; charset=utf-8' ) unless $head =~ m/^Content-Type:/mi;
+    return join( "\n", $head, @added ) . "\n\n" . MIME::QuotedPrint::encode_qp( $body, "\n" );
+}
+
+=head2 run_real($message, @args)
+
+Runs the sendmail of postfix with C<@args>, and gives it C<$message> on
+standard input.  When C<$message> is undefined, it runs postfix in its place,
+under the name that this was run with, which chooses the mode of postfix, and
+postfix reads standard input itself.
+
+Returns Int, its exit status.
+
+=cut
+
+sub run_real {
+    my ( $message, @args ) = @_;
+    unless ( defined $message ) {
+        exec {$REAL} $0, @args;
+        die "Cannot run $REAL: $!\n";
+    }
+    my $pid = IPC::Open3::open3( my $to, '>&STDOUT', '>&STDERR', $REAL, @args );
+    binmode $to;
+    print {$to} $message;
+    close $to or die "Cannot give the message to $REAL: $!\n";
+    waitpid( $pid, 0 );
+
+    # A postfix killed by a signal has no exit status, and still failed.
+    return ( $? >> 8 ) || ( $? ? 1 : 0 );
+}
+
+sub main {
+    my (@args) = @_;
+    return run_real( undef, @args ) unless File::Basename::basename($0) eq 'sendmail' && delivers(@args);
+    binmode STDIN;
+
+    # <> would read the recipients in @ARGV as files.
+    my $message = do {
+        local $/;
+        <STDIN>;    ## no critic (InputOutput::ProhibitExplicitStdin) -- sendmail takes the message on standard input
+      }
+      // q{};
+    return run_real( encoded($message), @args );
+}
+
+exit main(@ARGV) unless caller;
+
+1;

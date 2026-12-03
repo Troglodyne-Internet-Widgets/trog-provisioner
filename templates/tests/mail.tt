@@ -93,6 +93,39 @@ ok(-s '/etc/opendkim/keys/[% domain %]/default.private', 'this domain has a DKIM
     system('doveadm', 'expunge', '-u', 'catchall@[% domain %]', 'mailbox', 'INBOX', 'subject', $subject);
 }
 
+# postfix splits a body line over 998 bytes after opendkim signs the message,
+# so scripts/sendmail_wrapper encodes such a body first, as at(1) and cron do
+# not.  Provisioner::Recipe::mailrelay has the account, under DKIM.
+{
+    my $true = `dpkg-divert --truename /usr/sbin/sendmail 2>&1`;
+    chomp $true;
+    is($true, '/usr/sbin/sendmail.postfix', 'the sendmail of postfix is diverted for the wrapper');
+    my $aliases = `newaliases 2>&1`;
+    is($?, 0, 'and newaliases still reaches postfix') or diag $aliases;
+
+    require MIME::QuotedPrint;
+    my $subject = 'long line probe of the guest tests';
+    my $long    = 'x' x 2365;
+    open( my $mail, '|-', '/usr/sbin/sendmail', '-oi', '-f', 'postmaster@[% domain %]', 'catchall@[% domain %]' ) or die "sendmail: $!";
+    print {$mail} "From: postmaster\@[% domain %]\nTo: catchall\@[% domain %]\nSubject: $subject\n\n$long\n";
+    close($mail) or die "sendmail exited $?";
+
+    my $headers = '';
+    foreach ( 1 .. 60 ) {
+        $headers = `doveadm fetch -u 'catchall\@[% domain %]' hdr mailbox INBOX subject '$subject' 2>&1`;
+        last if $headers =~ m/\S/;
+        sleep 1;
+    }
+    my $body = `doveadm fetch -u 'catchall\@[% domain %]' body mailbox INBOX subject '$subject' 2>&1`;
+    $body =~ s/\Abody:\n//;
+    like($headers, qr/^Content-Transfer-Encoding:\s*quoted-printable/mi, 'a body line over 998 bytes arrives encoded as quoted-printable') or diag $headers;
+    like($headers, qr/^DKIM-Signature:.*\bd=\Q[% domain %]\E;/msx, 'and signed') or diag $headers;
+    my @over = grep { length > 998 } split( /\r?\n/, $body );
+    is(scalar @over, 0, 'with no line over 998 bytes');
+    is(MIME::QuotedPrint::decode_qp($body) =~ s/\r\n/\n/gr, "$long\n", 'and decodes to the line that was sent');
+    system('doveadm', 'expunge', '-u', 'catchall@[% domain %]', 'mailbox', 'INBOX', 'subject', $subject);
+}
+
 # The publisher of the registrar puts the DKIM key in the zone of the domain,
 # wherever the zone is, once for each selector however many times the guest
 # has been provisioned.

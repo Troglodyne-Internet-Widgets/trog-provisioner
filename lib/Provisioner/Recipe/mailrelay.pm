@@ -158,6 +158,14 @@ C<dns_records> publishes its public half.  So each relay signs with a key of
 its own, and nothing on this guest can sign for the domain of a guest behind
 it.
 
+postfix splits a line longer than C<smtp_line_length_limit>, 998 bytes, when
+it sends a message, which is after opendkim signs it.  That changes the body,
+and the signature fails.  A mail program encodes a long line, but a program
+that mails plain text, such as at(1) or cron, does not.  So
+F<scripts/sendmail_wrapper> takes the place of F</usr/sbin/sendmail> here and
+on a mail guest, and encodes such a body as quoted-printable before postfix
+takes it.  Mail that comes in over SMTP does not pass through it.
+
 =cut
 
 sub args {
