@@ -496,12 +496,13 @@ subtest 'a backtick in a folder name is refused, and the shell never expands a n
     for my $echo (@echoes) { unlike( $echo, qr/\A"/, 'and the message is not in double quotes, where a backtick runs' ); }
 };
 
-subtest 'mailboxes takes the rule of a folder name' => sub {
-    foreach my $bad ( qw{a$b a`date`b a;b/c a.b}, q{a'b} ) {
-        like( exception { $recipe->validate( %BASE, names => { someuser => { password => 'x', gecos => 'Some User', mailboxes => [$bad] } } ) }, qr{mailboxes}, "a mailbox that a shell or a Maildir cannot hold is refused: $bad" );
+subtest 'mailboxes takes folder names, joined by a dot' => sub {
+    foreach my $bad ( qw{a$b a`date`b a;b/c .a a. a..b INBOX.a$b}, q{a'b}, 'INBOX. a', 'INBOX.a ' ) {
+        like( exception { $recipe->validate( %BASE, names => { someuser => { password => 'x', gecos => 'Some User', mailboxes => [$bad] } } ) }, qr{mailboxes}, "a mailbox that a shell or a Maildir cannot hold is refused: '$bad'" );
     }
-    my %ok = $recipe->validate( %BASE, script_dir => '/nonexistent', names => { someuser => { password => 'x', gecos => 'Some User', mailboxes => [ 'Archive', 'Old Mail' ] } } );
-    is_deeply( $ok{names}{someuser}{mailboxes}, [ 'Archive', 'Old Mail' ], 'a plain name and a name with a space are kept' );
+    my @boxes = ( 'Archive', 'Old Mail', 'INBOX.Lists', 'INBOX.Old Mail.2019' );
+    my %ok    = $recipe->validate( %BASE, script_dir => '/nonexistent', names => { someuser => { password => 'x', gecos => 'Some User', mailboxes => [@boxes] } } );
+    is_deeply( $ok{names}{someuser}{mailboxes}, \@boxes, 'a plain name, a name with a space and a folder under another are kept' );
 
     my $fragment = $recipe->render_raw( 'ubuntu/mail.tt', $recipe->enrich(%ok) );
     my $status   = qr/messages[ ]'Old[ ]Mail'[ ]/;

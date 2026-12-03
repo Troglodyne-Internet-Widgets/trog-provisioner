@@ -575,3 +575,10 @@ Bool
 sysv
 pid
 parsers
+blocklists
+recurses
+RBL
+URIBL
+SASL
+mailrelay
+spamassassin
