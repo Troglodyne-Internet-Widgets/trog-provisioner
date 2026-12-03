@@ -37,3 +37,8 @@ relay_recipient_maps = texthash:/etc/postfix/mailrelay.d/mail.recipients
 policyd-spf_time_limit = 3600
 smtpd_milters = local:opendkim/opendkim.sock, local:opendmarc/opendmarc.sock
 milter_default_action = tempfail
+
+# opendkim signs the mail that this guest makes itself, its bounces and notices
+# with it.  Provisioner::Recipe::mailrelay has the whole account, under DKIM.
+non_smtpd_milters = local:opendkim/opendkim.sock
+internal_mail_filter_classes = bounce, notify

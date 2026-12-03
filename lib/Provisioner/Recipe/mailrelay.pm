@@ -112,7 +112,8 @@ message:
 =item * The SPF policy service, C<policyd-spf>, refuses a sender that fails
 SPF.  It adds nothing to the message.
 
-=item * opendkim verifies the signatures, and signs nothing.  It removes every
+=item * opendkim verifies the signatures, and signs nothing that comes in on
+25.  See L</DKIM>.  It removes every
 C<Authentication-Results> under the name of this guest that the message
 brought in, because the guests behind the relay trust that name.  Without it, a
 client could write a pass of its own under that name.
@@ -134,6 +135,28 @@ L<Provisioner::Recipe::openvpnclient> puts each guest at its address in the
 pool.  Neither is the address that the zone publishes.  So a drop-in turns that
 off, and DNS answers come from DNS.  Programs that resolve a name through
 C<getaddrinfo>, such as ssh and apt, still read F</etc/hosts>.
+
+=head2 DKIM
+
+opendkim signs the mail that this guest makes itself, as the domain of this
+guest: what cron, a local program or C<sendmail> sends, and the bounces and
+notices of postfix.  That mail has a C<From> in the domain of this guest, so
+the DMARC policy of its parent domain judges it.  It leaves over the tunnel
+from an address that no SPF record can name, so without a signature DMARC
+fails, and a policy of reject refuses it, also on the mail guest behind this
+one.
+
+postfix gives that mail to opendkim through C<non_smtpd_milters>, and
+C<internal_mail_filter_classes> adds the bounces and the notices.  opendkim
+signs only for a client in its C<InternalHosts>, which is C<127.0.0.1> by
+default, so it signs nothing from port 25.  The port of the relay runs no
+filter, because the guests sign their own mail.
+
+The key is the one that L<Provisioner::Recipe::mail> keeps for a mail domain,
+from the secret store, under the name of this guest, with its two selectors.
+C<dns_records> publishes its public half.  So each relay signs with a key of
+its own, and nothing on this guest can sign for the domain of a guest behind
+it.
 
 =cut
 
@@ -438,14 +461,16 @@ sub template_files {
     my ($self) = @_;
     return (
         $self->SUPER::template_files(),
-        'mailrelay.postfix.main.tt'   => 'mailrelay.postfix.main',
-        'mailrelay.postfix.master.tt' => 'mailrelay.postfix.master',
-        'mailrelay.dovecot.tt'        => 'mailrelay.dovecot.conf',
-        'mailrelay.policyd_spf.tt'    => 'mailrelay.policyd_spf',
-        'mailrelay.opendkim.tt'       => 'mailrelay.opendkim.conf',
-        'mailrelay.opendmarc.tt'      => 'mailrelay.opendmarc.conf',
-        'mailrelay.ufw.conf.tt'       => 'mailrelay_ufw.conf',
-        'mailrelay.resolved.tt'       => 'mailrelay-resolved.conf',
+        'mail.opendkim-keytable.tt'     => 'mailrelay.opendkim.KeyTable',
+        'mail.opendkim-signingtable.tt' => 'mailrelay.opendkim.SigningTable',
+        'mailrelay.postfix.main.tt'     => 'mailrelay.postfix.main',
+        'mailrelay.postfix.master.tt'   => 'mailrelay.postfix.master',
+        'mailrelay.dovecot.tt'          => 'mailrelay.dovecot.conf',
+        'mailrelay.policyd_spf.tt'      => 'mailrelay.policyd_spf',
+        'mailrelay.opendkim.tt'         => 'mailrelay.opendkim.conf',
+        'mailrelay.opendmarc.tt'        => 'mailrelay.opendmarc.conf',
+        'mailrelay.ufw.conf.tt'         => 'mailrelay_ufw.conf',
+        'mailrelay.resolved.tt'         => 'mailrelay-resolved.conf',
     );
 }
 
@@ -464,6 +489,42 @@ F</etc/systemd/resolved.conf.d>, as a list.
 
 sub resolver_files {
     return ( 'mailrelay-resolved.conf' => 'trog-mailrelay.conf' );
+}
+
+=head2 $recipe->dns_records(%opts)
+
+The TXT records of the public half of the DKIM key of this guest, as
+C<dkim_records> in L<Provisioner::Recipe::mail> makes them.  See L</DKIM>.  It
+reads only C<$opts{domain}>.
+
+Returns the records, as a list of hash references, or an empty list where the
+secret store holds no key.
+
+    my @records = $recipe->dns_records( domain => 'relay.test.test' );
+
+=cut
+
+sub dns_records {
+    my ( $self, %opts ) = @_;
+    return Provisioner::Cookbook->load('mail')->dkim_records( $opts{domain} );
+}
+
+=head2 $recipe->guest_secrets($install_dir, $domain)
+
+The DKIM key of this guest, from the secret store, where
+C<guest_secrets> in L<Provisioner::Recipe::mail> puts the key of a mail domain.
+See L</DKIM>.
+
+Returns the path of the key on the guest and how to get it, as a list of a path
+and a hash reference.
+
+    my %files = $recipe->guest_secrets( '/path/to/install', 'relay.test.test' );
+
+=cut
+
+sub guest_secrets {
+    my ( $self, $install_dir, $domain ) = @_;
+    return Provisioner::Cookbook->load('mail')->guest_secrets( $install_dir, $domain );
 }
 
 sub tests {
