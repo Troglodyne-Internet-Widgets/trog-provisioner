@@ -551,4 +551,20 @@ subtest 'trusted_clients skip the checks of the client and the sender, and nothi
     is_deeply( { $recipe->machine_wide() },                                                  { trusted_clients => q{} },                      'and a domain that names none compares as empty' );
 };
 
+# Spamhaus answers 127.255.255.x to a query that it refuses, and postfix counts
+# any answer as a listing unless the entry names the codes that are one.
+subtest 'port 25 asks Spamhaus about the client and the domain of the sender, and only a listing rejects' => sub {
+    my $main  = Provisioner::Cookbook->load( 'mail', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => '/nonexistent', distro => 'ubuntu' )->render_file( 'files/postfix.smtpd_restrictions.tt', %BASE, trusted_clients => [] );
+    my %lists = map { m/^(smtpd_\w+_restrictions)[ ]=[ ](.*)$/ ? ( $1 => [ split /,[ ]*/, $2 ] ) : () } split /\n/, $main;
+
+    my @client = grep { index( $_, 'spamhaus' ) >= 0 } @{ $lists{smtpd_client_restrictions} };
+    is_deeply( \@client, ['reject_rbl_client zen.spamhaus.org=127.0.0.[2..255]'], 'the client is asked of ZEN, which lists in 127.0.0.2 and up' );
+
+    my @sender = @{ $lists{smtpd_sender_restrictions} };
+    my ($dbl) = grep { $sender[$_] eq 'reject_rhsbl_sender dbl.spamhaus.org=127.0.1.[2..99]' } 0 .. $#sender;
+    ok( defined $dbl, 'the domain of the sender is asked of the DBL, which lists in 127.0.1.2 to 127.0.1.99' ) or diag explain \@sender;
+    my ($auth) = grep { $sender[$_] eq 'permit_sasl_authenticated' } 0 .. $#sender;
+    cmp_ok( $dbl // -1, '>', $auth, 'after an authenticated sender is let through, so that only mail from outside is asked' );
+};
+
 done_testing();
