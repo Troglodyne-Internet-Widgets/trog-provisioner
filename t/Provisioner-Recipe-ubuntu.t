@@ -272,6 +272,40 @@ subtest 'setup.sh waits for the secrets of a domain that has any' => sub {
     like( File::Slurper::read_text("$tmp/$DOMAIN.setup.log"), qr/\Q$marker\E/, 'with a log that names the marker it waited for' );
 };
 
+# A fetch that fails leaves no makefile, and make then says only that it found
+# none.  The fetch is run here under sh, with an rsync of our own first on PATH
+# and the logs moved into a temporary dir.
+subtest 'setup.sh records why the payload did not arrive' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    mkdir "$tmp/bin" or die "$tmp/bin: $!";
+
+    my ( $dir, undef ) = generated();
+    my $setup = File::Slurper::read_text("$dir/setup.sh");
+    my ($fetch) = $setup =~ m/^(if[ ]![ ]rsync[ ].*?^fi\n)/ms;
+    ok( defined $fetch,                                       'the fetch of the payload is checked' ) or return diag $setup;
+    ok( index( $setup, $fetch ) < index( $setup, 'make -j' ), 'before make' );
+
+    $fetch =~ s{/var/log/}{$tmp/}g;
+    $fetch =~ s{[ ]/var/tmp[ ]}{ $tmp/ }g;
+    my $run = sub ($rsync) {
+        File::Slurper::Temp::write_text( "$tmp/bin/rsync", "#!/bin/sh\n$rsync\n" );
+        chmod 0755, "$tmp/bin/rsync" or die "$tmp/bin/rsync: $!";
+        unlink "$tmp/$DOMAIN.setup.status";
+        my $out = q{};
+        IPC::Run3::run3( [ 'sh', '-c', "PATH=$tmp/bin:\$PATH\n$fetch" ], \undef, \$out, \$out );
+        return $? >> 8;
+    };
+
+    is( $run->('exit 0'), 0, 'a fetch that works lets it go on' );
+    ok( !-e "$tmp/$DOMAIN.setup.status", 'and records no result, which make does later' );
+
+    is( $run->(q{echo '@ERROR: access denied to module payload' >&2; exit 5}), 1,     'a fetch that fails stops it' );
+    is( File::Slurper::read_text("$tmp/$DOMAIN.setup.status"),                 "1\n", 'recording a failed build, which bin/provision reads' );
+    my $log = File::Slurper::read_text("$tmp/$DOMAIN.setup.log");
+    like( $log, qr/^\@ERROR:[ ]access[ ]denied/m,                           'with what rsync said in the log' );
+    like( $log, qr/transfer\@192[.]168[.]122[.]251::payload[.]\Q$DOMAIN\E/, 'and the module that it fetched from' );
+};
+
 subtest 'setup.sh removes the apt hook of first boot once the upgrade is over' => sub {
     my ( $dir, undef ) = generated();
     my $setup  = File::Slurper::read_text("$dir/setup.sh");

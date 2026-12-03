@@ -2234,6 +2234,51 @@ Elsewhere, see the user.max_user_namespaces sysctl.
 FIX
 }
 
+=head2 $hv->check_transfer_reach()
+
+Checks that the account that guests fetch as can enter the directory of
+domains and the data source, and each directory above them.  The sandbox of
+the rsync of a guest runs as that account and reads the payload there, so
+without it the guest gets no makefile.  See
+L<Trog::Local/transfer_reach_error>.  The account is C<transfer_user> of the
+C<_global> of C<_base>, or this account.  It asks only this machine, because
+the guest fetches from here.  It passes when the account is not on this
+machine, because then guests fetch from another machine that shares the
+directories, which only that machine can judge.
+
+Returns HashRef, the answer of C<verdict>.
+
+    my $result = $hv->check_transfer_reach();
+
+=cut
+
+sub check_transfer_reach {
+    my ($self) = @_;
+
+    my $local       = Trog::Local->new();
+    my $account     = eval { Provisioner::Cookbook->base_globals()->{transfer_user} } || $local->transfer_user;
+    my $data_source = eval { Provisioner::Cookbook->base_data_source } // q{};
+    my @dirs        = grep { $_ ne q{} } $self->domain_dir, $data_source;
+    return $self->verdict( 1, "$account is no account of this machine, so the machine that guests fetch from has to let it reach the payload", q{} )
+      unless defined getpwnam $account;
+
+    my $why = $local->transfer_reach_error( $account, @dirs );
+    return $self->verdict( 1, "$account can reach the payload of a guest", q{} ) unless $why;
+
+    return $self->verdict( 0, "A guest cannot fetch its payload: $why", <<'FIX' );
+The rsync of each guest runs as the account that guests connect as, and opens
+the payload by its path under the directory of domains and the data source.
+Give that account search permission on the directory, usually through a group
+that it is in:
+
+    chmod g+x DIR
+
+A scratch configuration is under TMPDIR, so a harness that runs sessions
+must give its group search permission there too: App::Clod makes the
+TMPDIR of a run 0710.
+FIX
+}
+
 =head2 $hv->check_gpg()
 
 Checks that this machine has a gpg that L<Provisioner::Packager::Deb> can read

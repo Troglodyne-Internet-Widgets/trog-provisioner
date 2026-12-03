@@ -321,6 +321,43 @@ subtest 'a machine where bubblewrap cannot make a sandbox is one that no guest c
     like( $result->{fix},  qr/AppArmor/,                         'and what refuses it when it is installed' );
 };
 
+subtest 'a guest whose fetch account cannot enter the payload gets no makefile' => sub {
+    my $local    = Test::MockModule->new('Trog::Local');
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    my @asked;
+    my $why;
+    $local->redefine( transfer_reach_error => sub ( $self, @args ) { @asked = @args; return $why } );
+    my $me = getpwuid $<;
+    $local->redefine( transfer_user => sub { $me } );
+    $cookbook->redefine( base_globals     => sub { return { transfer_user => 'nobody' } } );
+    $cookbook->redefine( base_data_source => sub { '/bogus/data' } );
+
+    my $hv = Trog::HV->new();
+    my ($result) = quietly( sub { $hv->check_transfer_reach } );
+    ok( $result->{ok}, 'an account that can enter them passes' );
+    is_deeply( \@asked, [ 'nobody', $hv->domain_dir, '/bogus/data' ], 'asked of the account that the installation names, for the directory of domains and the data source' );
+
+    $why = 'nobody cannot enter /bogus/scratch, because its group has no search permission there (mode 0700)';
+    ($result) = quietly( sub { $hv->check_transfer_reach } );
+    ok( !$result->{ok}, 'one that cannot fails' );
+    is( $result->{what}, "A guest cannot fetch its payload: $why", 'with the directory and why' );
+    like( $result->{fix}, qr{chmod[ ]g\+x}, 'and how to open it' );
+
+    $cookbook->redefine( base_globals     => sub { return {} } );
+    $cookbook->redefine( base_data_source => sub { die "no recipes.yaml\n" } );
+    $why = undef;
+    quietly( sub { $hv->check_transfer_reach } );
+    is_deeply( \@asked, [ $me, $hv->domain_dir ], 'and with no account named, this one, and no data source when the settings name none' );
+
+    $cookbook->redefine( base_globals => sub { return { transfer_user => 'bogus-no-such-account' } } );
+    $why   = 'never asked';
+    @asked = ();
+    ($result) = quietly( sub { $hv->check_transfer_reach } );
+    ok( $result->{ok}, 'an account that is not on this machine passes, because the machine that guests fetch from is another one' );
+    like( $result->{what}, qr{\Abogus-no-such-account[ ]is[ ]no[ ]account}, 'and says so' );
+    is_deeply( \@asked, [], 'without judging the directories here' );
+};
+
 subtest 'a machine without a gpg that reads keys cannot trust an archive' => sub {
     my $deb = Test::MockModule->new('Provisioner::Packager::Deb');
 

@@ -1867,7 +1867,7 @@ subtest 'the build payload is not somewhere tmpfs will cover it over' => sub {
         }
     );
 
-    like( $setup, qr{data\.tar\.gz[ ]/var/tmp$}m,                  'the payload is fetched into /var/tmp' );
+    like( $setup, qr{data\.tar\.gz[ ]/var/tmp(?:[ ]|$)}m,          'the payload is fetched into /var/tmp' );
     like( $setup, qr{tar[ ]-zxf[ ]data\.tar\.gz[ ]-C[ ]/var/tmp/}, 'unpacked there' );
     like( $setup, qr{^cd[ ]/var/tmp/domainsetup_}m,                'and make runs from there' );
 
