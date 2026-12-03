@@ -336,6 +336,23 @@ subtest 'the DKIM key comes from the store, and its public half is a record' => 
     ok( ( grep { $_->{name} eq 'default._domainkey.mail.test.test' } $mail->dns_records( domain => 'mail.test.test' ) ), 'and among the records of mail' );
 };
 
+subtest 'the DMARC record asks for reject, unless the domain names another policy' => sub {
+    my $mail     = Provisioner::Cookbook->load('mail');
+    my $cookbook = Test::MockModule->new( 'Provisioner::Cookbook', no_auto => 1 );
+    my %config   = ( 'mail.test.test' => { mail => {} } );
+    $cookbook->redefine( configuration => sub { return \%config } );
+
+    my $dmarc = sub {
+        return [ map { $_->{content} } grep { $_->{name} eq '_dmarc.mail.test.test' } $mail->dns_records( domain => 'mail.test.test' ) ];
+    };
+    is_deeply( $dmarc->(), ['v=DMARC1; p=reject'], 'a domain that names no policy publishes reject' );
+    foreach my $policy (qw{none quarantine reject}) {
+        $config{'mail.test.test'}{mail}{dmarc_policy} = $policy;
+        is_deeply( $dmarc->(), ["v=DMARC1; p=$policy"], "and one that names $policy publishes it" );
+    }
+    like( exception { $recipe->validate( %BASE, dmarc_policy => 'bogus' ) }, qr{dmarc_policy}, 'a policy that DMARC does not have is refused' );
+};
+
 subtest 'spam_folders is a list that defaults to none, and takes no quote or percent sign' => sub {
     my %account = ( password => 'x', gecos => 'Me' );
     my %none    = $recipe->validate( %BASE, names => { me => {%account} } );

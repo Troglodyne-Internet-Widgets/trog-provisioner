@@ -695,6 +695,13 @@ sub args {
 
             trusted_clients => { $class->trusted_clients_arg },
 
+            dmarc_policy => {
+                type        => 'string',
+                enum        => [qw{none quarantine reject}],
+                default     => 'reject',
+                description => 'The p= of the DMARC record of the domain: what a receiver does with mail that claims the domain in its From and has neither its DKIM signature nor its SPF.  This guest signs the mail that it sends, also through a mail relay.',
+            },
+
             # No default, because it depends on the guest: enrich turns it on
             # where main_ip is a public address.  A default here would say one
             # thing for every guest.
@@ -854,7 +861,8 @@ The MX of the domain, which names C<mail.DOMAIN>, its SPF and DMARC policies,
 the records that point a mail client at its settings, an SRV record for each
 port that a client sends or reads mail on, and C<dkim_records>.  See L<Provisioner::Recipe>.
 The SPF policy passes the address of the domain and of its MX, which is the
-address of a mail relay where the domain has one.
+address of a mail relay where the domain has one.  The DMARC policy is
+C<dmarc_policy> of the configuration of the domain.
 
 Returns the records, as a list of hash references.
 
@@ -866,12 +874,14 @@ sub dns_records {
     my ( $self, %opts ) = @_;
     my $domain = $opts{domain};
     my $mx     = "mail.$domain.";
+    my %args   = $self->args;
+    my $dmarc  = ( Provisioner::Cookbook->domain_config($domain)->{mail} // {} )->{dmarc_policy} // $args{properties}{dmarc_policy}{default};
 
     my %srv = ( imaps => 993, pop3s => 995, submissions => 465, submission => 587 );
     return (
         { type => 'MX',  name => $domain,                      content => "10 $mx" },
         { type => 'TXT', name => $domain,                      content => 'v=spf1 +a +mx -all',                                       match => 'v=spf1' },
-        { type => 'TXT', name => "_dmarc.$domain",             content => 'v=DMARC1; p=none',                                         match => 'v=DMARC1' },
+        { type => 'TXT', name => "_dmarc.$domain",             content => "v=DMARC1; p=$dmarc",                                       match => 'v=DMARC1' },
         { type => 'TXT', name => $domain,                      content => "mailconf=https://autoconfig.$domain/mail/config-v1.1.xml", match => 'mailconf=' },
         { type => 'SRV', name => "_autodiscover._tcp.$domain", content => "0 0 443 autodiscover.$domain.",                            match => q{} },
         ( map { { type => 'SRV', name => "_$_._tcp.$domain", content => "0 0 $srv{$_} $mx", match => q{} } } sort keys %srv ),
