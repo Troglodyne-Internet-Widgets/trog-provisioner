@@ -1,9 +1,14 @@
-# opendkim on the relay verifies, and signs nothing: the guests sign their own
-# mail.  It removes every Authentication-Results under the name of this guest
-# that a client sent, before opendmarc reads the message, because the guests
-# behind the relay trust that name.  Provisioner::Recipe::mailrelay has the
-# whole account, under SPF.
-Mode                    v
+# opendkim on the relay verifies what comes in on 25, and signs only the mail
+# that this guest makes itself, with a key of its own.  It removes every
+# Authentication-Results under the name of this guest that a client sent,
+# before opendmarc reads the message, because the guests behind the relay
+# trust that name.  Provisioner::Recipe::mailrelay has the whole account,
+# under SPF and DKIM.
+Mode                    sv
+KeyTable                /etc/opendkim/KeyTable
+SigningTable            refile:/etc/opendkim/SigningTable
+Canonicalization        relaxed/simple
+OversignHeaders         From
 AuthservID              [% domain %]
 RemoveARFrom            [% domain %]
 RemoveARAll             yes

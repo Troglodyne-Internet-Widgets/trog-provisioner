@@ -20,6 +20,8 @@ use Test::MockModule qw{strict};
 use FindBin::libs;
 
 use Provisioner::Cookbook();
+use Crypt::PK::RSA();
+use MIME::Base64();
 
 my $relay = Provisioner::Cookbook->load('mailrelay');
 
@@ -80,6 +82,24 @@ subtest 'the relay listens at the address where the guests reach it, on its port
     $config{'relay.test.test'} = { mailrelay => { relay_port => 3587 } };
     is( $relay->relay_port_of('relay.test.test'), 3587, 'the port that the relay sets' );
     is( $relay->relay_port_of('other.test.test'), 2587, 'or the default' );
+};
+
+subtest 'the relay signs its own mail with a key of its own, and publishes it under its own name' => sub {
+    my %files = $relay->guest_secrets( '/bogus', 'relay.test.test' );
+    my $entry = $files{'/etc/opendkim/keys/relay.test.test/default.private'};
+    is( $entry->{ref}, 'secret:mail/relay.test.test-dkim-key/password', 'the key comes from the store, under the name of the relay' ) or diag explain \%files;
+
+    my $key     = Crypt::PK::RSA->new( \$entry->{generate}->() );
+    my $public  = MIME::Base64::encode_base64( $key->export_key_der('public'), q{} );
+    my $secrets = Test::MockModule->new('Trog::Secrets');
+    $secrets->redefine( held => sub { my ( $class, $ref ) = @_; return $ref eq $entry->{ref} ? $key->export_key_pem('private') : undef } );
+
+    my @records = $relay->dns_records( domain => 'relay.test.test' );
+    is_deeply( [ map { $_->{name} } @records ], [qw{default._domainkey.relay.test.test mail._domainkey.relay.test.test}], 'one record for each selector, under the name of the relay' );
+    is( scalar( grep { index( $_->{content}, "p=$public" ) >= 0 } @records ), 2, 'each with the public half of that key' ) or diag explain \@records;
+
+    $secrets->redefine( held => sub { return } );
+    is_deeply( [ $relay->dns_records( domain => 'relay.test.test' ) ], [], 'and none where the store holds no key' );
 };
 
 Test::NoWarnings::had_no_warnings();

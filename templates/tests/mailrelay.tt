@@ -79,6 +79,31 @@ unlike( $kept, qr/^delete_header \d+ Authentication-Results$/m, 'and one under a
 my $written = milter_probe( %probe, socket => '/var/spool/postfix/opendmarc/opendmarc.sock' );
 like( $written, qr/^(?:add|insert)_header (?:\d+ )?Authentication-Results: \Q[% domain %]\E; spf=/m, 'opendmarc writes its SPF verdict under the name of this guest' ) or diag $written;
 
+# opendkim signs the mail that this guest makes itself, as its own domain, and
+# not what a client on 25 sends in the name of that domain.
+my $signed = milter_probe( ip => '127.0.0.1', from => 'cron@[% domain %]', socket => '/var/spool/postfix/opendkim/opendkim.sock' );
+like( $signed, qr/^(?:add|insert)_header (?:\d+ )?DKIM-Signature:.*?\bd=\Q[% domain %]\E;/ms, 'opendkim signs a message from this guest as [% domain %]' ) or diag $signed;
+my $unsigned = milter_probe( ip => '203.0.113.9', from => 'someone@[% domain %]', socket => '/var/spool/postfix/opendkim/opendkim.sock' );
+unlike( $unsigned, qr/DKIM-Signature/, 'and not one from a client on 25' ) or diag $unsigned;
+
+subtest 'postfix gives the mail that this guest makes itself to opendkim' => sub {
+    my $since = time;
+    my $id    = "dkim-selftest-$$-$since\@[% domain %]";
+    open( my $mail, '|-', '/usr/sbin/sendmail', '-f', 'cron@[% domain %]', 'relay-selftest@[% domain %]' ) or return fail("Cannot run sendmail: $!");
+    print {$mail} "From: cron\@[% domain %]\nTo: relay-selftest\@[% domain %]\nSubject: DKIM selftest\nMessage-ID: <$id>\n\nA probe.\n";
+    close $mail or return fail( 'sendmail exited ' . ( $? >> 8 ) );
+
+    my ( $queue_id, $log );
+    for ( 1 .. 30 ) {
+        $log = `journalctl --since \@$since --no-pager -o cat -t postfix/cleanup -t opendkim 2>&1`;
+        ($queue_id) = $log =~ m/^(\w+): message-id=<\Q$id\E>/m;
+        last if defined $queue_id && $log =~ m/^\Q$queue_id\E: DKIM-Signature field added/m;
+        sleep 1;
+    }
+    ok( defined $queue_id, 'postfix takes a message from sendmail' ) or return diag $log;
+    like( $log, qr/^\Q$queue_id\E: DKIM-Signature field added \(s=\w+, d=\Q[% domain %]\E\)/m, 'and opendkim signs it as [% domain %]' ) or diag $log;
+};
+
 # postfix.service is a wrapper that stays active when the instance does not
 # start, so ask the instance, and ask postfix what it makes of main.cf.
 is( system('systemctl is-active --quiet postfix@-'), 0, 'the postfix instance runs, not only its wrapper' );

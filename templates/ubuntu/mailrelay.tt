@@ -20,6 +20,12 @@ install -m 0644 -o root -g root mailrelay.policyd_spf /etc/postfix-policyd-spf-p
 install -d -m 0755 -o root -g root /etc/opendkim.conf.d /etc/opendmarc.conf.d
 install -m 0600 -o root -g root mailrelay.opendkim.conf /etc/opendkim.conf.d/30-mailrelay
 install -m 0600 -o root -g root mailrelay.opendmarc.conf /etc/opendmarc.conf.d/30-mailrelay
+[%# The key that signs the mail of this guest.  guest_secrets placed it before
+    the makefile ran, as root, because opendkim was not installed yet. -%]
+install -d -m 0755 -o opendkim -g opendkim /etc/opendkim /etc/opendkim/keys /etc/opendkim/keys/[% domain %]
+install -m 0644 -o opendkim -g opendkim mailrelay.opendkim.KeyTable /etc/opendkim/KeyTable
+install -m 0644 -o opendkim -g opendkim mailrelay.opendkim.SigningTable /etc/opendkim/SigningTable
+find /etc/opendkim/keys -type f -exec chown opendkim:opendkim {} + -exec chmod 0600 {} +
 install -d -m 0770 -o opendkim -g postfix /var/spool/postfix/opendkim
 install -d -m 0770 -o opendmarc -g postfix /var/spool/postfix/opendmarc
 [% script_dir %]/queue_postrun_task systemctl restart opendkim
