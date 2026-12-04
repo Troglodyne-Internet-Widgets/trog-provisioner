@@ -56,9 +56,12 @@ subtest 'the mail relay takes the login of the machine, for a sender of its doma
     my $smtp = Net::SMTP->new( '[% login.address %]', Port => [% login.port %], Hello => $machine, Timeout => 20 ) or return fail("Cannot reach the relay at [% login.address %]:[% login.port %]: $@");
     ok( $smtp->starttls( SSL_verify_mode => 0 ), 'the relay speaks TLS' ) or return diag $smtp->message;
     ok( $smtp->auth( $machine, $password ), 'and takes the login of the machine' ) or return diag $smtp->message;
-    ok( $smtp->mail("root\@$machine"), 'with root of the machine as the sender' ) and ok( $smtp->to("postmaster\@$machine"), 'and a recipient' ) or diag $smtp->message;
+    # The relay holds a recipient in a domain that it serves, or a subdomain of
+    # one, to its own table, so the probe sends to a reserved name.
+    my $rcpt = 'postmaster@mailsender-selftest.test';
+    ok( $smtp->mail("root\@$machine"), 'with root of the machine as the sender' ) and ok( $smtp->to($rcpt), 'and a recipient outside every domain of the relay' ) or diag $smtp->message;
     $smtp->reset;
-    ok( !( $smtp->mail('someone@mailsender-selftest.test') && $smtp->to("postmaster\@$machine") ), 'but not with a sender of another domain' );
+    ok( !( $smtp->mail('someone@mailsender-selftest.test') && $smtp->to($rcpt) ), 'but not with a sender of another domain' );
     $smtp->quit;
 };
 [% ELSE -%]
