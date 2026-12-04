@@ -932,7 +932,7 @@ sub dkim_records {
     my $private = Trog::Secrets->held( $self->dkim_key_ref($domain) ) // return;
 
     my $public = MIME::Base64::encode_base64( Crypt::PK::RSA->new( \$private )->export_key_der('public'), q{} );
-    my $record = "v=DKIM1; h=sha256; k=rsa; t=y; p=$public";
+    my $record = "v=DKIM1; h=sha256; k=rsa; p=$public";
     return map { { type => 'TXT', name => "$_._domainkey.$domain", content => $record, match => 'v=DKIM1' } } qw{default mail};
 }
 
