@@ -14,9 +14,10 @@ Provisioner::Recipe::Ubuntu::mailsender - Ubuntu's C<deps> for L<Provisioner::Re
 
 =head2 $recipe->deps()
 
-C<postfix>, and C<libsasl2-modules>, with which postfix logs in to a mail
-relay.  C<libio-socket-ssl-perl> and C<libauthen-sasl-perl> are for the guest
-test, which logs in to the relay with L<Net::SMTP>, over TLS.
+C<postfix>, C<opendkim>, which signs the mail, and C<libsasl2-modules>, with
+which postfix logs in to a mail relay.  C<libio-socket-ssl-perl> and
+C<libauthen-sasl-perl> are for the guest test, which logs in to the relay with
+L<Net::SMTP>, over TLS.
 
 Returns a list of Str, the names of the packages.
 
@@ -25,7 +26,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{postfix libsasl2-modules libio-socket-ssl-perl libauthen-sasl-perl};
+    return qw{postfix opendkim libsasl2-modules libio-socket-ssl-perl libauthen-sasl-perl};
 }
 
 =head2 $recipe->dep_conflicts()

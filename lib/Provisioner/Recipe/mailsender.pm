@@ -65,6 +65,26 @@ domain sets C<spf> itself.  A guest without the registrar publishes no records,
 and does not gain it here.  See
 L<Provisioner::Recipe::registrar/The SPF record of the domain>.
 
+=head2 DKIM
+
+opendkim signs every message that the guest sends, as the name of the machine.
+A receiver that checks SPF against the address that a message came from does
+not see the relay when it sits behind the relay, such as a mail guest that the
+relay reaches over a tunnel.  For such a receiver, the signature is what passes
+DMARC.  The relay signs nothing of its logins, because a relay that can sign
+for every guest behind it can sign for a guest that it should not.  See
+L<Provisioner::Recipe::mailrelay/DKIM>.
+
+The key is the one that L<Provisioner::Recipe::mail> keeps for a mail domain,
+from the secret store, under the name of the machine, with its two selectors.
+C<dns_records> publishes its public half on a guest that runs the registrar.
+opendkim signs what a program of the guest sends to C<sendmail>, what reaches
+postfix on the loopback addresses, and the bounces and notices of postfix.
+F<scripts/sendmail_wrapper> takes the place of F</usr/sbin/sendmail>, as on a
+mail relay, so that postfix does not split a long line after opendkim signs
+it.  While opendkim does not answer, postfix keeps each message in its queue,
+because the receiver would refuse a message without the signature.
+
 =head2 A guest that runs a mail server
 
 L<Provisioner::Recipe::mail> and L<Provisioner::Recipe::mailrelay> run postfix
@@ -141,6 +161,14 @@ my sub relay_of ( $domain, %opts ) {
     return $host;
 }
 
+# Whether this recipe signs the mail of $domain: the domain of its machine,
+# where no mail server keeps a key for it.
+my sub signs ($domain) {
+    return 0 unless Provisioner::Cookbook->machine_of($domain) eq $domain;
+    my $config = Provisioner::Cookbook->domain_config($domain);
+    return ( any { exists $config->{$_} } qw{mail mailrelay} ) ? 0 : 1;
+}
+
 =head2 $recipe->grants($domain, %opts)
 
 With C<relay.host>, the login of C<$domain> on that guest, as C<grants> in
@@ -201,9 +229,47 @@ sub required_recipes {
     return ( registrar => sub { return ( spf => "v=spf1 a:$relay -all" ) } );
 }
 
+=head2 $recipe->guest_secrets($install_dir, $domain)
+
+The DKIM key of C<$domain>, as C<guest_secrets> in
+L<Provisioner::Recipe::mail> places it, when C<$domain> is the domain of its
+machine and runs no mail server.  See L</DKIM>.
+
+Returns the path of the key on the guest and how to get it, as a list of a path
+and a hash reference, or an empty list.
+
+    my %files = $recipe->guest_secrets( '/path/to/install', 'test.test' );
+
+=cut
+
+sub guest_secrets {
+    my ( $self, $install_dir, $domain ) = @_;
+    return () unless signs($domain);
+    return Provisioner::Cookbook->load('mail')->guest_secrets( $install_dir, $domain );
+}
+
+=head2 $recipe->dns_records(%opts)
+
+The TXT records of the public half of the key that C<guest_secrets> places, as
+C<dkim_records> in L<Provisioner::Recipe::mail> makes them.  It reads only
+C<$opts{domain}>.
+
+Returns the records, as a list of hash references, or an empty list.
+
+    my @records = $recipe->dns_records( domain => 'test.test' );
+
+=cut
+
+sub dns_records {
+    my ( $self, %opts ) = @_;
+    return () unless signs( $opts{domain} );
+    return Provisioner::Cookbook->load('mail')->dkim_records( $opts{domain} );
+}
+
 =head2 $recipe->template_files()
 
-The F<main.cf> of postfix, and the profile of the firewall for the way out.
+The F<main.cf> of postfix, the configuration of opendkim, and the profile of
+the firewall for the way out.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -214,8 +280,9 @@ renders in the configuration directory.
 
 sub template_files {
     return (
-        'mailsender.main.cf.tt' => 'mailsender.main.cf',
-        'mailsender.ufw.tt'     => 'mailsender_ufw.conf',
+        'mailsender.main.cf.tt'  => 'mailsender.main.cf',
+        'mailsender.opendkim.tt' => 'mailsender.opendkim.conf',
+        'mailsender.ufw.tt'      => 'mailsender_ufw.conf',
     );
 }
 

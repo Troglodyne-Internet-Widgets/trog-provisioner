@@ -1,7 +1,7 @@
 [%# The sendmail of postfix moves aside for scripts/sendmail_wrapper, which
     encodes a body line over 998 bytes before opendkim signs the message.  The
     diversion keeps the wrapper in place when postfix is upgraded.  Included by
-    mail and mailrelay.  Provisioner::Recipe::mailrelay has the account, under
-    DKIM. -%]
+    mail, mailrelay and mailsender.  Provisioner::Recipe::mailrelay has the
+    account, under DKIM. -%]
 dpkg-divert --local --rename --divert /usr/sbin/sendmail.postfix --add /usr/sbin/sendmail
 install -m 0755 -o root -g root [% script_dir %]/sendmail_wrapper /usr/sbin/sendmail
