@@ -1,0 +1,28 @@
+[%# The main.cf of a guest that only sends its own mail.
+    Provisioner::Recipe::mailsender has the whole account. -%]
+compatibility_level = 3.6
+myhostname = [% machine %]
+myorigin = $myhostname
+mydestination = $myhostname, localhost
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+
+# Mail from the guest itself only.
+inet_interfaces = loopback-only
+mynetworks = 127.0.0.0/8 [::1]/128
+smtpd_relay_restrictions = permit_mynetworks, reject
+
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+[% IF login -%]
+
+# The login of this machine on its mail relay.  The relay takes a login only
+# over TLS, and is reached by its address, so no name can be verified.
+relayhost = [[% login.address %]]:[% login.port %]
+smtp_tls_security_level = encrypt
+smtp_sasl_auth_enable = yes
+smtp_sasl_security_options = noanonymous
+smtp_sasl_tls_security_options = noanonymous
+smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd
+[% ELSE -%]
+smtp_tls_security_level = may
+[% END -%]

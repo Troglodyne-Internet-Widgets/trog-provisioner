@@ -729,7 +729,7 @@ sub targets_in_order {
     my (%args) = @_;
     my $state = $args{state_dir};
 
-    my @global = qw{sysctl packages scripts data ssl sendmail testdeps};
+    my @global = qw{sysctl packages scripts data ssl testdeps};
     unshift( @global, 'service_user' ) if $args{user};
     unshift( @global, 'resolver' )     if $args{resolver};
     unshift( @global, 'state' );

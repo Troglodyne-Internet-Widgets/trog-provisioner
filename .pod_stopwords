@@ -590,3 +590,7 @@ snapname
 fstype
 zfs
 pubkey
+NFS
+zswap
+oomd
+hostnames

@@ -1,0 +1,8 @@
+[%# Outbound, where the mail of this guest goes.  setup-ufw-rules issues an
+    allow out for every profile, and opens the port inbound too, where postfix
+    does not listen, because it listens on the loopback addresses only.
+    Provisioner::Recipe::mailsender has the whole account. -%]
+[mailsender]
+title=Mail of the guest
+description=Where this guest sends its own mail
+ports=[% IF login %][% login.port %][% ELSE %]25[% END %]/tcp

@@ -262,8 +262,9 @@ subtest 'a recipe that names rate limits depends on ufw for them' => sub {
     is_deeply( \%bound, { 6379 => { q{::} => { redis => 1 } } }, 'and * is every address' );
 
     # Most recipes listen on nothing, or reach the network through nginx.
-    my $tmpfs = 'Provisioner::Recipe::tmpfs'->new(%prov);
-    ok( !( $tmpfs->required_recipes( domain => 'd.test' ) )[0], 'a recipe that binds no port requires nothing for it' );
+    my $tmpfs          = 'Provisioner::Recipe::tmpfs'->new(%prov);
+    my %tmpfs_requires = $tmpfs->required_recipes( domain => 'd.test' );
+    ok( !exists $tmpfs_requires{ufw}, 'a recipe that binds no port requires no ufw for it' );
 
     # Provisioner::Cookbook asks the base class and the override, and merges the two.
     my $plex = 'Provisioner::Recipe::plexmediaserver'->new(%prov);

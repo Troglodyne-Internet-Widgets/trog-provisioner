@@ -463,6 +463,25 @@ subtest 'mail register: a domain registers a login for the relay, and releases i
     is( File::Slurper::read_text("$relay/mail.transport"), "other.test.test smtp:[192.0.2.11]:25\n", 'and its route in, leaving the others' );
 };
 
+subtest 'mail register: a domain that only sends gets a login and no route in' => sub {
+    my $relay = fresh_relay('mail');
+    client(qw{mail register other.test.test 192.0.2.11});
+    client( 'mail', 'register', $DOMAIN, '192.0.2.10' );
+
+    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN );
+    is( $rc, 0, 'it exits 0 without an address' ) or diag $err;
+    chomp( my $password = $out );
+    like( File::Slurper::read_text("$relay/mail.passwd"),  qr/^\Q$DOMAIN\E:\{ARGON2ID\}hash-of-\Q$password\E$/m, 'the domain gets a login' );
+    like( File::Slurper::read_text("$relay/mail.senders"), qr/^\@\Q$DOMAIN\E[ ]\Q$DOMAIN\E$/m,                   'which owns every sender in the domain' );
+    foreach my $table (qw{relay_domains transport recipients}) {
+        unlike( File::Slurper::read_text("$relay/mail.$table"), qr/\Q$DOMAIN\E/, "and the $table of the relay lose the route in that the domain had" );
+        like( File::Slurper::read_text("$relay/mail.$table"), qr/other[.]test[.]test/, 'and keep those of the others' );
+    }
+
+    my ( undef, undef, $bad ) = client( 'mail', 'register', $DOMAIN, 'not-an-address' );
+    isnt( $bad, 0, 'an address that is not one is still refused' );
+};
+
 subtest 'mail register-clients: a domain registers the names of its mail clients, and gets a key for its bans' => sub {
     my $dir   = fresh_relay('mail');
     my @names = ( $DOMAIN, "mail.$DOMAIN" );
@@ -540,15 +559,14 @@ subtest 'mail release: a postfix that is not up does not stop a release' => sub 
 subtest 'mail: it refuses what it cannot put in a table of postfix' => sub {
     fresh_relay('mail');
     my %bad = (
-        'a registration without the address of the guest' => [ 'register', $DOMAIN ],
-        'and one with a name for an address'              => [ 'register', $DOMAIN, 'web.test.test' ],
-        'and one with more'                               => [ 'register', $DOMAIN, '192.0.2.10', 'extra' ],
-        'and a domain in upper case'                      => [qw{register WEB.test 192.0.2.10}],
-        'and a release with more than the domain'         => [ 'release',          $DOMAIN, 'extra' ],
-        'and the mail clients of no name'                 => [ 'register-clients', $DOMAIN, $ADDRESS,        @PORTS ],
-        'and of a name for the address'                   => [ 'register-clients', $DOMAIN, 'web.test.test', $DOMAIN,          @PORTS ],
-        'and of a name in upper case'                     => [ 'register-clients', $DOMAIN, $ADDRESS,        'Mail.test.test', @PORTS ],
-        'and of no port'                                  => [ 'register-clients', $DOMAIN, $ADDRESS,        $DOMAIN ],
+        'a registration with a name for an address' => [ 'register', $DOMAIN, 'web.test.test' ],
+        'and one with more'                         => [ 'register', $DOMAIN, '192.0.2.10', 'extra' ],
+        'and a domain in upper case'                => [qw{register WEB.test 192.0.2.10}],
+        'and a release with more than the domain'   => [ 'release',          $DOMAIN, 'extra' ],
+        'and the mail clients of no name'           => [ 'register-clients', $DOMAIN, $ADDRESS,        @PORTS ],
+        'and of a name for the address'             => [ 'register-clients', $DOMAIN, 'web.test.test', $DOMAIN,          @PORTS ],
+        'and of a name in upper case'               => [ 'register-clients', $DOMAIN, $ADDRESS,        'Mail.test.test', @PORTS ],
+        'and of no port'                            => [ 'register-clients', $DOMAIN, $ADDRESS,        $DOMAIN ],
     );
     foreach my $case ( sort keys %bad ) {
         like( exception { Trog::RelayClient::main( 'mail', @{ $bad{$case} } ) }, qr/\Ausage:/, $case );

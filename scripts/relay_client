@@ -117,9 +117,11 @@ of DOMAIN, and its media key.
 C<register> lets the guest of DOMAIN send its mail out through this guest.  It
 makes a new password for the login DOMAIN, keeps only its hash, and prints the
 password on one line.  The relay takes mail from that login only with a sender
-in DOMAIN.  dovecot makes the hash, with its C<ARGON2ID> scheme.  It also makes
-this guest relay the mail for DOMAIN that comes in from the internet to
-ADDRESS, the IPv4 address of the guest, on port 25.  See
+in DOMAIN.  dovecot makes the hash, with its C<ARGON2ID> scheme.  With
+ADDRESS, the IPv4 address of the guest, it also makes this guest relay the
+mail for DOMAIN that comes in from the internet to ADDRESS, on port 25.
+Without ADDRESS, the guest only sends, and this guest takes no mail for DOMAIN
+from the internet.  See
 L<Provisioner::Recipe::mailrelay/Mail out> and
 L<Provisioner::Recipe::mailrelay/Mail in>.
 
@@ -134,7 +136,7 @@ C<release> also removes the login and the route in.
 my $USAGE = "usage: relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...]
 " . "       relay_client nginx media-key DOMAIN ADDRESS
 " . "       relay_client nginx cert DOMAIN
-" . "       relay_client mail register DOMAIN ADDRESS
+" . "       relay_client mail register DOMAIN [ADDRESS]
 " . "       relay_client mail register-clients DOMAIN ADDRESS NAME [NAME ...] --port PORT=GUEST_PORT:NAME,... [--port ...]
 " . "       relay_client RELAY release DOMAIN
 " . "       relay_client RELAY upgrade
@@ -513,7 +515,7 @@ sub hash_password {
 sub mail_register {
     my ( $domain,  @args ) = @_;
     my ( $address, @rest ) = @args;
-    die $USAGE if @rest || !defined $address || !Trog::RelayFiles::upstream("$address:25");
+    die $USAGE if @rest || ( defined $address && !Trog::RelayFiles::upstream("$address:25") );
 
     # Only the mail relay installs CryptX, so the web relay must not load it.
     require Crypt::PRNG;
@@ -521,14 +523,15 @@ sub mail_register {
     my %file     = mail_files_of($domain);
     my $password = Crypt::PRNG::random_bytes_hex(24);
 
-    Trog::RelayFiles::write_file( $file{passwd},        "$domain:" . hash_password($password) . "\n", oct 600 );
-    Trog::RelayFiles::write_file( $file{senders},       "\@$domain $domain\n" );
-    Trog::RelayFiles::write_file( $file{relay_domains}, "$domain OK\n" );
-    Trog::RelayFiles::write_file( $file{transport},     "$domain smtp:[$address]:25\n" );
+    Trog::RelayFiles::write_file( $file{passwd}, "$domain:" . hash_password($password) . "\n", oct 600 );
+    Trog::RelayFiles::write_file( $file{senders}, "\@$domain $domain\n" );
 
     # The guest takes mail for any address in its domain, which its catchall
-    # delivers.  So the relay takes every recipient there too.
-    Trog::RelayFiles::write_file( $file{recipients}, "\@$domain OK\n" );
+    # delivers.  So the relay takes every recipient there too.  A guest that
+    # only sends gets no route in, and loses one that it had.
+    Trog::RelayFiles::write_file( $file{relay_domains}, defined $address ? "$domain OK\n"                 : undef );
+    Trog::RelayFiles::write_file( $file{transport},     defined $address ? "$domain smtp:[$address]:25\n" : undef );
+    Trog::RelayFiles::write_file( $file{recipients},    defined $address ? "\@$domain OK\n"               : undef );
     write_tables();
     reload('postfix');
 

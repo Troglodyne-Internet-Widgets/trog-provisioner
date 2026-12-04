@@ -1,0 +1,70 @@
+use strict;
+use warnings;
+
+use Test::More;
+use Net::SMTP();
+
+# The postfix of a guest that only sends its own mail.
+# Provisioner::Recipe::mailsender has the whole account.
+
+[% IF mail_server -%]
+ok( !-e '/etc/ufw/applications.d/mailsender', 'the mail server of this guest sends its mail, and this recipe installs nothing' );
+[% ELSE -%]
+my $machine = '[% machine %]';
+
+# postfix.service is a wrapper that stays active when the instance does not
+# start, so ask the instance, and ask postfix what it makes of main.cf.
+is( system('systemctl is-active --quiet postfix@-'), 0, 'the postfix instance runs, not only its wrapper' );
+my $check = `postfix check 2>&1`;
+unlike( $check, qr/^(?:postfix: )?(?:fatal|error):/mi, 'postfix accepts its configuration' ) or diag $check;
+ok( !-e '/etc/mail/sendmail.conf', 'and sendmail is not installed beside it' );
+
+my @listening = grep { m/:25\s/ } split( m/\n/, `ss -Hltn 2>&1` );
+ok( scalar(@listening), 'postfix listens on 25' );
+my @outside = grep { !m/\s(?:127[.]0[.]0[.]1|\[::1\]):25\s/ } @listening;
+is_deeply( \@outside, [], 'on the loopback addresses only, so it takes no mail from another host' ) or diag join "\n", @listening;
+
+subtest 'postfix delivers mail for the machine on the guest' => sub {
+    my $since = time;
+    my $id    = "mailsender-selftest-$$-$since\@$machine";
+    open( my $mail, '|-', '/usr/sbin/sendmail', '-f', "root\@$machine", '[% admin_user %]' ) or return fail("Cannot run sendmail: $!");
+    print {$mail} "From: root\@$machine\nTo: [% admin_user %]\@$machine\nSubject: mailsender selftest\nMessage-ID: <$id>\n\nA probe.\n";
+    close $mail or return fail( 'sendmail exited ' . ( $? >> 8 ) );
+
+    my ( $queue_id, $log );
+    for ( 1 .. 30 ) {
+        $log = `journalctl --since \@$since --no-pager -o cat -t postfix/cleanup -t postfix/local 2>&1`;
+        ($queue_id) = $log =~ m/^(\w+): message-id=<\Q$id\E>/m;
+        last if defined $queue_id && $log =~ m/^\Q$queue_id\E: .*status=sent/m;
+        sleep 1;
+    }
+    ok( defined $queue_id, 'postfix takes a message from sendmail' ) or return diag $log;
+    like( $log, qr/^\Q$queue_id\E: to=<\Q[% admin_user %]\E\@\Q$machine\E>.*relay=local.*status=sent/m, 'and delivers it to the mailbox of [% admin_user %]' ) or diag $log;
+};
+
+my $relayhost = `postconf -h relayhost 2>&1`;
+chomp $relayhost;
+my $profile = do { local ( @ARGV, $/ ) = ('/etc/ufw/applications.d/mailsender'); <> } // q{};
+[% IF login -%]
+is( $relayhost, '[[% login.address %]]:[% login.port %]', 'postfix sends every message to the mail relay' );
+like( $profile, qr{^ports=[% login.port %]/tcp$}m, 'and the firewall lets the guest out to its port' );
+
+# A session that ends before the message, so the test sends no mail.  It is the
+# session that postfix holds with the relay: TLS, the login, and the sender.
+subtest 'the mail relay takes the login of the machine, for a sender of its domain only' => sub {
+    my ($password) = `cat /etc/postfix/sasl_passwd` =~ m/^\S+\s+\Q$machine\E:(\S+)$/m or return fail('/etc/postfix/sasl_passwd holds no login of the machine');
+    my $smtp = Net::SMTP->new( '[% login.address %]', Port => [% login.port %], Hello => $machine, Timeout => 20 ) or return fail("Cannot reach the relay at [% login.address %]:[% login.port %]: $@");
+    ok( $smtp->starttls( SSL_verify_mode => 0 ), 'the relay speaks TLS' ) or return diag $smtp->message;
+    ok( $smtp->auth( $machine, $password ), 'and takes the login of the machine' ) or return diag $smtp->message;
+    ok( $smtp->mail("root\@$machine"), 'with root of the machine as the sender' ) and ok( $smtp->to("postmaster\@$machine"), 'and a recipient' ) or diag $smtp->message;
+    $smtp->reset;
+    ok( !( $smtp->mail('someone@mailsender-selftest.test') && $smtp->to("postmaster\@$machine") ), 'but not with a sender of another domain' );
+    $smtp->quit;
+};
+[% ELSE -%]
+is( $relayhost, q{}, 'postfix delivers straight to the MX of each recipient' );
+like( $profile, qr{^ports=25/tcp$}m, 'and the firewall lets the guest out on 25' );
+[% END -%]
+[% END -%]
+
+done_testing;
