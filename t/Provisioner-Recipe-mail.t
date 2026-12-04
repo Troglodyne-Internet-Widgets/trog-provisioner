@@ -331,8 +331,8 @@ subtest 'the DKIM key comes from the store, and its public half is a record' => 
     my @records = $mail->dkim_records('mail.test.test');
     is_deeply( [ map { $_->{name} } @records ], [qw{default._domainkey.mail.test.test mail._domainkey.mail.test.test}], 'with it, a record for each selector of the key table' );
     my $public = MIME::Base64::encode_base64( $key->export_key_der('public'), q{} );
-    is( $records[0]{content}, "v=DKIM1; h=sha256; k=rsa; t=y; p=$public", 'holding the public half of that key' );
-    is( $records[0]{match},   'v=DKIM1',                                  'matched by its start, so that a new key replaces it' );
+    is( $records[0]{content}, "v=DKIM1; h=sha256; k=rsa; p=$public", 'holding the public half of that key, with no testing flag' );
+    is( $records[0]{match},   'v=DKIM1',                             'matched by its start, so that a new key replaces it' );
     ok( ( grep { $_->{name} eq 'default._domainkey.mail.test.test' } $mail->dns_records( domain => 'mail.test.test' ) ), 'and among the records of mail' );
 };
 
