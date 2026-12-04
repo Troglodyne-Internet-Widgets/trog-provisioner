@@ -5,6 +5,7 @@ use strict;
 use warnings FATAL => 'all';
 
 use re '/aasx';
+no autovivification;
 
 =head1 NAME
 
@@ -19,6 +20,7 @@ use Test::Fatal      qw{exception};
 use Test::MockModule qw{strict};
 use File::Temp       qw{tempdir};
 use File::Slurper();
+use Crypt::PK::RSA();
 
 use FindBin::libs;
 
@@ -61,6 +63,7 @@ sub generated {
     return (
         main     => File::Slurper::read_text("$dir/mailsender.main.cf"),
         ufw      => File::Slurper::read_text("$dir/mailsender_ufw.conf"),
+        opendkim => File::Slurper::read_text("$dir/mailsender.opendkim.conf"),
         fragment => $self->render_global(%vars),
         test     => $self->render_raw( 'tests/mailsender.tt', $self->validated(%vars) ),
     );
@@ -115,6 +118,40 @@ subtest 'a domain that shares a guest sends through the postfix of its machine' 
     is( [ $recipe->grants( $TENANT, relay => { host => $RELAY } ) ]->@*, 0, 'it holds no login, because the machine sends its mail' );
     is_deeply( { $recipe->required_recipes( domain => $TENANT, relay => { host => $RELAY } ) }, {},                  'and hands the registrar nothing' );
     is_deeply( { $recipe->machine_wide( relay => { host => $RELAY } ) },                        { relay => $RELAY }, 'and must name the relay of its machine' );
+};
+
+subtest 'opendkim signs the mail of the machine, with a key from the secret store' => sub {
+    my %got = generated();
+    like( $got{main},     qr{^non_smtpd_milters[ ]=[ ]local:opendkim/opendkim[.]sock$}m,     'postfix gives the mail of the guest to opendkim' );
+    like( $got{main},     qr{^smtpd_milters[ ]=[ ]local:opendkim/opendkim[.]sock$}m,         'and what reaches it on the loopback addresses' );
+    like( $got{main},     qr/^milter_default_action[ ]=[ ]tempfail$/m,                       'and holds a message while opendkim does not answer' );
+    like( $got{opendkim}, qr/^Domain\s+\Q$DOMAIN\E$/m,                                       'opendkim signs as the name of the machine' );
+    like( $got{opendkim}, qr{^KeyFile\s+/etc/opendkim/keys/\Q$DOMAIN\E/default[.]private$}m, 'with the key that the store gives the guest' );
+    my $conf = qr{/etc/opendkim[.]conf};
+    like( $got{fragment}, qr{^install[ ].*mailsender[.]opendkim[.]conf[ ]$conf$}m,  'the fragment installs its configuration' );
+    like( $got{fragment}, qr{^install[ ].*sendmail_wrapper[ ]/usr/sbin/sendmail$}m, 'and the wrapper that encodes a long line before opendkim signs it' );
+
+    my %secrets = $recipe->guest_secrets( '/bogus', $DOMAIN );
+    my $path    = "/etc/opendkim/keys/$DOMAIN/default.private";
+    is_deeply( [ keys %secrets ], [$path], 'the store places the key of the machine' );
+    is( $secrets{$path}{ref}, "secret:mail/$DOMAIN-dkim-key/password", 'as mail keeps the key of a mail domain' );
+
+    my $key = Crypt::PK::RSA->new;
+    $key->generate_key( 128, 65537 );
+    my $private = $key->export_key_pem('private');
+    my $secrets = Test::MockModule->new('Trog::Secrets');
+    $secrets->redefine( held => sub { my ( undef, $ref ) = @_; return $ref eq $secrets{$path}{ref} ? $private : undef } );
+    my @records = $recipe->dns_records( domain => $DOMAIN );
+    is_deeply( [ map { $_->{name} } @records ], [ "default._domainkey.$DOMAIN", "mail._domainkey.$DOMAIN" ], 'the registrar publishes its public half under both selectors' );
+
+    is( [ $recipe->guest_secrets( '/bogus', $TENANT ) ]->@*, 0, 'a domain that shares the guest gets no key, because the machine signs' );
+    is( [ $recipe->dns_records( domain => $TENANT ) ]->@*,   0, 'and publishes no record' );
+    foreach my $server (qw{mail mailrelay}) {
+        $CONFIG{$DOMAIN} = { $server => {} };
+        is( [ $recipe->guest_secrets( '/bogus', $DOMAIN ) ]->@*, 0, "with $server, the mail server keeps the key" );
+        is( [ $recipe->dns_records( domain => $DOMAIN ) ]->@*,   0, 'and mailsender publishes no record beside its own' );
+    }
+    $CONFIG{$DOMAIN} = {};
 };
 
 subtest 'a relay must run mailrelay' => sub {

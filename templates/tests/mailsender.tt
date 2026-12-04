@@ -24,11 +24,18 @@ ok( scalar(@listening), 'postfix listens on 25' );
 my @outside = grep { !m/\s(?:127[.]0[.]0[.]1|\[::1\]):25\s/ } @listening;
 is_deeply( \@outside, [], 'on the loopback addresses only, so it takes no mail from another host' ) or diag join "\n", @listening;
 
-subtest 'postfix delivers mail for the machine on the guest' => sub {
+is( system('systemctl is-active --quiet opendkim'), 0, 'opendkim runs' );
+my $true = `dpkg-divert --truename /usr/sbin/sendmail 2>&1`;
+chomp $true;
+is( $true, '/usr/sbin/sendmail.postfix', 'the sendmail of postfix is diverted for the wrapper' );
+
+# The From of the probe has no domain, as the From that cron writes has none,
+# so this also shows that opendkim sees the From after postfix completes it.
+subtest 'postfix delivers mail for the machine on the guest, signed as the machine' => sub {
     my $since = time;
     my $id    = "mailsender-selftest-$$-$since\@$machine";
     open( my $mail, '|-', '/usr/sbin/sendmail', '-f', "root\@$machine", '[% admin_user %]' ) or return fail("Cannot run sendmail: $!");
-    print {$mail} "From: root\@$machine\nTo: [% admin_user %]\@$machine\nSubject: mailsender selftest\nMessage-ID: <$id>\n\nA probe.\n";
+    print {$mail} "From: root (mailsender selftest)\nTo: [% admin_user %]\@$machine\nSubject: mailsender selftest\nMessage-ID: <$id>\n\nA probe.\n";
     close $mail or return fail( 'sendmail exited ' . ( $? >> 8 ) );
 
     my ( $queue_id, $log );
@@ -39,7 +46,13 @@ subtest 'postfix delivers mail for the machine on the guest' => sub {
         sleep 1;
     }
     ok( defined $queue_id, 'postfix takes a message from sendmail' ) or return diag $log;
-    like( $log, qr/^\Q$queue_id\E: to=<\Q[% admin_user %]\E\@\Q$machine\E>.*relay=local.*status=sent/m, 'and delivers it to the mailbox of [% admin_user %]' ) or diag $log;
+    like( $log, qr/^\Q$queue_id\E: to=<\Q[% admin_user %]\E\@\Q$machine\E>.*relay=local.*status=sent/m, 'and delivers it to the mailbox of [% admin_user %]' ) or return diag $log;
+
+    # The message as it arrived, because opendkim, as configured here, logs no
+    # line for a signature that it adds.
+    my $mbox = do { local ( @ARGV, $/ ) = ('/var/mail/[% admin_user %]'); <> } // q{};
+    my ($delivered) = grep { m/^Message-ID: <\Q$id\E>/mi } split( m/^(?=From )/m, $mbox );
+    like( $delivered // q{}, qr/^DKIM-Signature:.*?\bd=\Q$machine\E;\s*s=default;/msi, 'and opendkim signed it as the machine' ) or diag $delivered // $mbox;
 };
 
 my $relayhost = `postconf -h relayhost 2>&1`;

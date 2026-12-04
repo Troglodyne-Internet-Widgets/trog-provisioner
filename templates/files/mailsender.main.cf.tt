@@ -12,6 +12,14 @@ inet_interfaces = loopback-only
 mynetworks = 127.0.0.0/8 [::1]/128
 smtpd_relay_restrictions = permit_mynetworks, reject
 
+# opendkim signs every message, also the bounces and notices of postfix.  A
+# message waits in the queue while opendkim does not answer, because a
+# receiver can refuse it without the signature.
+smtpd_milters = local:opendkim/opendkim.sock
+non_smtpd_milters = local:opendkim/opendkim.sock
+internal_mail_filter_classes = bounce, notify
+milter_default_action = tempfail
+
 smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
 [% IF login -%]
 

@@ -1,0 +1,16 @@
+[%# opendkim signs the mail that this guest makes itself, as the name of the
+    machine.  It signs only for a client in InternalHosts, which is 127.0.0.1
+    by default.  The directory of the socket keeps out every account but
+    postfix, so the socket itself needs no mask.
+    Provisioner::Recipe::mailsender has the whole account, under DKIM. -%]
+Mode                    s
+Domain                  [% machine %]
+Selector                default
+KeyFile                 /etc/opendkim/keys/[% machine %]/default.private
+Canonicalization        relaxed/simple
+OversignHeaders         From
+Syslog                  yes
+UserID                  opendkim:opendkim
+UMask                   000
+Socket                  local:/var/spool/postfix/opendkim/opendkim.sock
+PidFile                 /run/opendkim/opendkim.pid
