@@ -134,6 +134,17 @@ my %CASES = (
         [ "48h\n",                        0, 'a newline at the end' ],
         [ "4\N{ARABIC-INDIC DIGIT ONE}h", 0, 'a digit that is not ASCII' ],
     ],
+    CRON_SCHEDULE => [
+        $Trog::Patterns::CRON_SCHEDULE,
+        [ '15 2 * * *',          1, 'five fields, with spaces' ],
+        [ "15\t2\t*\t*\t*",      1, 'with tabs' ],
+        [ '*/5 1-3 * * mon,fri', 1, 'with steps, ranges and lists' ],
+        [ '15 2 * *',            0, 'four fields' ],
+        [ '15 2 * * * *',        0, 'six fields' ],
+        [ "15\n2 * * *",         0, 'a newline between fields, which splits the cron line' ],
+        [ "15 2 * * *\n",        0, 'a newline at the end' ],
+        [ ' 15 2 * * *',         0, 'a space first' ],
+    ],
     NGINX_SIZE => [
         $Trog::Patterns::NGINX_SIZE,
         [ '512000',                       1, 'bytes' ],

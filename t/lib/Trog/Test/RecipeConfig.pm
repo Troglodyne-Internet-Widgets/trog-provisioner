@@ -68,6 +68,9 @@ sub required_config {
         logshipper => { host     => 'logs.test.test' },
         ossecagent => { manager  => 'ossec.test.test' },
 
+        # A darkpan with an uploader, so that its guest test uploads a probe.
+        cpanmirror => { darkpan => { uploaders => [ { name => 'probe', password => 'not-a-real-password' } ] } },
+
         # Full releases on purpose.  The archives they come from publish one
         # artifact per release, so a series like 7.1 or 11.4 is a 404 that the
         # recipe cannot do anything useful with.

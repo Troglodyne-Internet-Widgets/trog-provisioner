@@ -1,0 +1,112 @@
+use strict;
+use warnings;
+
+use Test::More;
+use Archive::Tar;
+use File::Temp qw{tempdir};
+use IO::Uncompress::Gunzip qw{gunzip};
+
+# This asserts the configuration and the darkpan, never that the mirror is
+# full.  The first sync runs in the background, after the build.
+
+my $spool   = '[% spool %]';
+my $path    = '[% path %]';
+my $darkpan = '[% darkpan_dir %]';
+my $listen  = '[% main_ip %]';
+my $domain  = '[% domain %]';
+
+# --- nginx serves both copies -------------------------------------------------
+chomp( my $nginx_active = `systemctl is-active nginx 2>/dev/null` );
+is( $nginx_active, 'active', 'nginx is running' );
+
+my $nginx_t = `nginx -t 2>&1`;
+like( $nginx_t, qr/test is successful/, 'and its configuration is valid' ) or diag $nginx_t;
+
+# By address on 80, for a guest with no resolver, and by name on 443.
+chomp( my $code80 = `curl -s -o /dev/null -w '%{http_code}' -H 'Host: $listen' 'http://127.0.0.1$path/' 2>/dev/null` );
+is( $code80, '200', "the mirror answers at $path on port 80 for a request addressed by IP" );
+chomp( my $code443 = `curl -sk -o /dev/null -w '%{http_code}' --resolve '$domain:443:127.0.0.1' 'https://$domain$path/' 2>/dev/null` );
+is( $code443, '200', 'and on port 443 by name' );
+chomp( my $codepan = `curl -s -o /dev/null -w '%{http_code}' -H 'Host: $listen' 'http://127.0.0.1[% darkpan.path %]/' 2>/dev/null` );
+is( $codepan, '200', 'the darkpan answers at [% darkpan.path %]' );
+
+# --- minicpan is configured ---------------------------------------------------
+ok( -x '/usr/bin/minicpan', 'minicpan is installed' );
+my $conf = do { open( my $fh, '<', '/etc/cpanmirror/minicpanrc' ) or die $!; local $/; <$fh> };
+like( $conf, qr{^local: \Q$spool\E/mirror$}m, 'minicpanrc points at the spool' );
+
+my @mirror = stat("$spool/mirror");
+is( scalar getpwuid( $mirror[4] // -1 ), 'cpanmirror', 'the copy belongs to the account of the sync' );
+
+chomp( my $loaded = `systemctl show -p LoadState --value cpanmirror.service 2>/dev/null` );
+is( $loaded, 'loaded', 'the sync is a systemd unit' );
+chomp( my $timeout = `systemctl show -p TimeoutStartUSec --value cpanmirror.service 2>/dev/null` );
+is( $timeout, 'infinity', 'and systemd will not time it out' );
+
+# --- it refreshes -------------------------------------------------------------
+my $cron = eval { do { open( my $fh, '<', '/etc/cron.d/cpanmirror' ) or die $!; local $/; <$fh> } } // '';
+like( $cron, qr/\Q[% refresh %]\E root systemctl start --no-block cpanmirror\.service/, 'the refresh is scheduled through the same unit' );
+my @cron_stat = stat('/etc/cron.d/cpanmirror');
+is( $cron_stat[4], 0, 'the cron file is root-owned, or cron would ignore it' );
+is( sprintf( '%04o', $cron_stat[2] & 07777 ), '0644', 'and is not group or world writable, for the same reason' );
+
+# --- room for the copy --------------------------------------------------------
+[% IF require_free_gb %]
+chomp( my $free_kb = `df -Pk '$spool' 2>/dev/null | awk 'NR==2 {print \$4}'` );
+my $free_gb = int( ( $free_kb || 0 ) / 1024 / 1024 );
+cmp_ok( $free_gb, '>=', [% require_free_gb %], 'at least [% require_free_gb %]GB free for the mirror' )
+  or diag "Only ${free_gb}GB free under $spool.  Raise `size` in the _global of this domain.";
+[% END %]
+
+# --- the darkpan takes uploads ------------------------------------------------
+chomp( my $darkpan_active = `systemctl is-active cpanmirror-darkpan.service 2>/dev/null` );
+is( $darkpan_active, 'active', 'the upload application is running' );
+ok( -S '/run/cpanmirror-darkpan/starman.sock', 'and listens on its socket' );
+
+my @users_stat = stat('/etc/cpanmirror/darkpan.users');
+is( sprintf( '%04o', ( $users_stat[2] // 0 ) & 07777 ), '0600', 'the file of uploaders is readable by its owner alone' );
+is( scalar getpwuid( $users_stat[4] // -1 ), 'darkpan', 'which is the account of the darkpan' );
+
+# A distribution that nothing depends on, made here and removed again below.
+my $work  = tempdir( CLEANUP => 1 );
+my $probe = "$work/Acme-TrogProvisionerProbe-0.001.tar.gz";
+my $tar   = Archive::Tar->new();
+$tar->add_data( 'Acme-TrogProvisionerProbe-0.001/lib/Acme/TrogProvisionerProbe.pm', "package Acme::TrogProvisionerProbe;\nour \$VERSION = '0.001';\n1;\n" );
+$tar->write( $probe, Archive::Tar::COMPRESS_GZIP() ) or die $tar->error;
+
+# The credentials go to curl on its standard input, not in its arguments.
+sub upload {
+    my ($user) = @_;
+    $user =~ s/(["\\])/\\$1/g;    # the escapes of a quoted value in a curl config
+    open( my $curl, '-|', 'sh', '-c', qq{printf 'user = "%s"\\n' "\$1" | curl -sk -K - -o /dev/null -w '%{http_code}' --resolve '$domain:443:127.0.0.1' -F 'pause99_add_uri_httpupload=\@$probe' -F 'HIDDENNAME=probe' 'https://$domain/authenquery'}, 'upload', $user ) or die $!;
+    chomp( my $answer = do { local $/; <$curl> } // '' );
+    close $curl;
+    return $answer;
+}
+
+is( upload('nobody:wrong'), '401', 'an upload without the password of an uploader is refused' );
+
+my ($uploader) = do { open( my $fh, '<', '/etc/cpanmirror/darkpan.users' ) or die $!; grep { m/:/ } <$fh> };
+SKIP: {
+    skip 'no uploader is configured, so no upload can succeed', 3 unless $uploader;
+    chomp $uploader;
+
+    is( upload($uploader), '200', 'an upload from an uploader is taken' );
+    my $index = "$darkpan/modules/02packages.details.txt.gz";
+    gunzip( $index => \my $packages ) or diag "Cannot read $index";
+    like( $packages // '', qr/^Acme::TrogProvisionerProbe\s+0\.001\s/m, 'and indexed, so cpanm can find it' );
+
+    # Out of the darkpan again, which every reader of it shares.
+    unlink glob("$darkpan/authors/id/*/*/*/Acme-TrogProvisionerProbe-0.001.tar.gz");
+    system( 'runuser', '-u', 'darkpan', '--', '/opt/perl5/current/bin/orepan2-indexer', $darkpan );
+    gunzip( $index => \my $after ) or diag "Cannot read $index";
+    unlike( $after // '', qr/^Acme::TrogProvisionerProbe\s/m, 'and the probe is gone from the index again' );
+}
+
+# The progress of the sync, for the provision log.  Not an assertion, because
+# the mirror is empty on the build that created it.
+chomp( my $syncing = `systemctl is-active cpanmirror.service 2>/dev/null` );
+my $last = eval { do { open( my $fh, '<', "$spool/var/last_sync" ) or die $!; local $/; <$fh> } };
+diag( "cpanmirror is '$syncing'; last completed sync: " . ( $last // 'none yet' ) );
+
+done_testing();

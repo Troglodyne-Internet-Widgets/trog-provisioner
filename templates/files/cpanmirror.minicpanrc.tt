@@ -1,0 +1,7 @@
+[%# Read by minicpan -C, which takes no comments, so this one is in the template.
+    dirmode: CPAN::Mini makes its directories 0711, and nginx, which runs as
+    another account, cannot list one.  minicpan converts the string with oct. -%]
+local: [% spool %]/mirror
+remote: [% remote | mark_raw %]
+skip_perl: 1
+dirmode: 0755

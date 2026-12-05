@@ -1,0 +1,35 @@
+[%# The accounts of the sync and of the upload application. -%]
+id -u cpanmirror >/dev/null 2>&1 || useradd -r -d '[% spool %]' -s /usr/sbin/nologin cpanmirror
+id -u darkpan >/dev/null 2>&1 || useradd -r -d [% darkpan_dir %] -s /usr/sbin/nologin darkpan
+[%# The spool is outside install_dir, for the reason that aptmirror gives.
+    Its directories are made as their owner, so that no chown -R walks the copy. -%]
+mkdir -p '[% spool %]'
+chown cpanmirror:cpanmirror '[% spool %]'
+runuser -u cpanmirror -- mkdir -p '[% spool %]/mirror' '[% spool %]/var'
+install -d -o root -g root -m 0755 /etc/cpanmirror
+install -o root -g root -m 0644 cpanmirror.minicpanrc /etc/cpanmirror/minicpanrc
+install -o root -g root -m 0644 cpanmirror.service /etc/systemd/system/cpanmirror.service
+[%# The data target put a salvaged darkpan back before this target, owned by
+    root.  This recipe made the directory, and it is small, so a chown -R is
+    cheap here. -%]
+mkdir -p [% darkpan_dir %]
+chown -R darkpan:darkpan [% darkpan_dir %]
+install -o darkpan -g darkpan -m 0600 cpanmirror.darkpan.users [% users_file %]
+install -o root -g root -m 0644 cpanmirror.darkpan.psgi /etc/cpanmirror/darkpan.psgi
+install -o root -g root -m 0644 cpanmirror.darkpan.service /etc/systemd/system/cpanmirror-darkpan.service
+systemctl daemon-reload
+systemctl enable cpanmirror-darkpan.service
+[%# Deferred.  Starman and OrePAN2::Server come with the target of the perl
+    recipe, which runs after this one. -%]
+[% script_dir %]/queue_postrun_task systemctl restart cpanmirror-darkpan.service
+install -o root -g root -m 0644 cpanmirror.nginx.conf /etc/nginx/sites-enabled/[% domain %]-cpanmirror.conf
+[%# Deferred, as in aptmirror: the global configuration of nginx is not in
+    place until its own target runs, after this one. -%]
+[% script_dir %]/queue_postrun_task systemctl restart nginx
+[%# Started without a wait, because a first sync takes longer than a build may.
+    See "The first sync does not block the build" in
+    Provisioner::Recipe::cpanmirror. -%]
+systemctl start --no-block cpanmirror.service
+echo 'cpanmirror: the first sync runs in the background.'
+echo 'cpanmirror: watch it with "journalctl -u cpanmirror -f" here,'
+echo 'cpanmirror: or ask from anywhere with "curl http://[% domain %]/mirror-status".'

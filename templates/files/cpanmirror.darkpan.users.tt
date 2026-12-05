@@ -1,0 +1,5 @@
+[%# One uploader on each line, as name:password.  mark_raw, because Xslate
+    escapes for HTML, and a password can hold an &. -%]
+[% FOR uploader IN darkpan.uploaders -%]
+[% uploader.name %]:[% uploader.password | mark_raw %]
+[% END -%]

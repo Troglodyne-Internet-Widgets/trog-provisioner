@@ -340,29 +340,31 @@ foreach my $recipe (@available) {
 # What the secret store holds for this test, by reference.  A secret is a value
 # that the store holds, and nothing else is worth keeping out of the log.
 my %STORE = (
-    'secret:test/admincode/token'  => 'SeCrEt-admincode-token',
-    'secret:test/github/token'     => 'SeCrEt-github-token',
-    'secret:test/gogs/password'    => 'SeCrEt-gogs-password',
-    'secret:test/grafana/password' => 'SeCrEt-grafana-password',
-    'secret:test/koan/github'      => 'SeCrEt-koan-github',
-    'secret:test/koan/matrix'      => 'SeCrEt-koan-matrix',
-    'secret:test/koan/pickle'      => 'SeCrEt-koan-pickle',
-    'secret:test/ldap/password'    => 'SeCrEt-ldap-password',
-    'secret:test/mariadb/password' => 'SeCrEt-mariadb-password',
-    'secret:test/matrix/password'  => 'SeCrEt-matrix-password',
-    'secret:test/matrix/smtp'      => 'SeCrEt-matrix-smtp',
-    'secret:test/pdns/key'         => 'SeCrEt-pdns-key',
-    'secret:test/plex/claim'       => 'claim-SeCrEt-plex',
+    'secret:test/admincode/token'     => 'SeCrEt-admincode-token',
+    'secret:test/cpanmirror/password' => 'SeCrEt-cpanmirror-password',
+    'secret:test/github/token'        => 'SeCrEt-github-token',
+    'secret:test/gogs/password'       => 'SeCrEt-gogs-password',
+    'secret:test/grafana/password'    => 'SeCrEt-grafana-password',
+    'secret:test/koan/github'         => 'SeCrEt-koan-github',
+    'secret:test/koan/matrix'         => 'SeCrEt-koan-matrix',
+    'secret:test/koan/pickle'         => 'SeCrEt-koan-pickle',
+    'secret:test/ldap/password'       => 'SeCrEt-ldap-password',
+    'secret:test/mariadb/password'    => 'SeCrEt-mariadb-password',
+    'secret:test/matrix/password'     => 'SeCrEt-matrix-password',
+    'secret:test/matrix/smtp'         => 'SeCrEt-matrix-smtp',
+    'secret:test/pdns/key'            => 'SeCrEt-pdns-key',
+    'secret:test/plex/claim'          => 'claim-SeCrEt-plex',
 );
 
 # The configuration of each recipe that takes a secret, with a reference where
 # an operator would write one.
 my %WITH_SECRETS = (
-    admincode => { repos_from     => [ { api_url => 'https://git.test.test/api', token => 'secret:test/admincode/token', repos_for => ['someone'] } ] },
-    github    => { github_token   => 'secret:test/github/token' },
-    gogs      => { admin_password => 'secret:test/gogs/password' },
-    grafana   => { admin_password => 'secret:test/grafana/password' },
-    koan      => {
+    admincode  => { repos_from     => [ { api_url => 'https://git.test.test/api', token => 'secret:test/admincode/token', repos_for => ['someone'] } ] },
+    cpanmirror => { darkpan        => { uploaders => [ { name => 'someone', password => 'secret:test/cpanmirror/password' } ] } },
+    github     => { github_token   => 'secret:test/github/token' },
+    gogs       => { admin_password => 'secret:test/gogs/password' },
+    grafana    => { admin_password => 'secret:test/grafana/password' },
+    koan       => {
         github_token       => 'secret:test/koan/github',
         messaging_provider => 'matrix',
         matrix_homeserver  => 'https://matrix.test.test',
@@ -2423,7 +2425,7 @@ subtest 'the services that cannot be told about a second domain are named here' 
     # marked without cause.  bin/new_config refuses these for a domain being
     # layered onto another; everything else writes per domain, or goes through
     # configd, and does not care how many domains the guest holds.
-    my %cannot = map { $_ => 1 } qw{aptmirror deluged distrowatch garage gogs grafana grafanalynis grafanaossec grafanaotel grafanasyslog koan ldap logcollector matrix openvpn ossec trogrunner};
+    my %cannot = map { $_ => 1 } qw{aptmirror cpanmirror deluged distrowatch garage gogs grafana grafanalynis grafanaossec grafanaotel grafanasyslog koan ldap logcollector matrix openvpn ossec trogrunner};
 
     foreach my $name ( sort Provisioner::Cookbook->names() ) {
         my $recipe = eval { Provisioner::Cookbook->load( $name, distro => $DISTRO ) } or next;
