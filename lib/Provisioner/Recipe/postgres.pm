@@ -18,6 +18,8 @@ use parent qw{Provisioner::Recipe};
         postgres:
             dumps:
                 - path/to/dump/in/datadir
+            extensions:
+                - pgvector
 
 =head2 DESCRIPTION
 
@@ -26,6 +28,15 @@ PostgreSQL project, or the major version that C<version> names.
 L<Provisioner::Recipe::Ubuntu::postgres> says how it finds the newest.  It puts back
 the databases that the replaced guest had.  If a domain never had a database,
 it loads the configured dumps instead.
+
+=head3 Extensions
+
+C<extensions> installs the package of each extension that it names, and no
+more.  The extension is then in C<pg_available_extensions>, but no database
+has it.  The application, or the recipe that makes its database, runs
+C<CREATE EXTENSION> in that database.  The tables, the indexes and their
+migrations belong to the application too.  The nightly dump holds the
+C<CREATE EXTENSION> of each database, so a rebuild puts it back.
 
 =head3 What a rebuild keeps
 
@@ -82,6 +93,13 @@ sub args {
             },
 
             version => { type => 'integer', minimum => 1, description => 'The major version of postgres to install, such as 16.  Unset installs the newest one the PGDG repository offers.' },
+
+            extensions => {
+                type        => 'array',
+                uniqueItems => 1,
+                items       => { type => 'string', enum => ['pgvector'] },
+                description => 'Extensions to make available, from the PGDG repository at the major version of the server.  Each database that wants one still runs CREATE EXTENSION itself.',
+            },
         },
     );
 }
