@@ -540,6 +540,31 @@ subtest 'each limit that is set goes to the vhost of the domain, with its counte
     is_deeply( limited()->{fragment}, ['rm -f /etc/nginx/limits/web.test.test.conf /etc/nginx/conf.d/limits-web.test.test.conf'], 'with no limits the fragment only removes those of the last build' );
 };
 
+# nginx refuses a second server block that gives the options of a listening
+# socket again, so on a guest of two domains the vhosts of one must give none.
+subtest 'only the domain of the machine gives the backlog of a listening socket' => sub {
+    my $mock = Test::MockModule->new('Provisioner::Cookbook');
+    $mock->redefine( host_of => sub ( $class, $domain, @ ) { return $domain eq 'tenant.test.test' ? 'host.test.test' : undef } );
+
+    my $nginx = 'Provisioner::Recipe::nginx';
+    is( $nginx->listen_backlog( domain => 'host.test.test',   backlog => 32768 ), 32768, 'the machine gives the backlog of its configuration' );
+    is( $nginx->listen_backlog( domain => 'tenant.test.test', backlog => 32768 ), 0,     'and a tenant on it gives none' );
+
+    # Each recipe that writes a vhost, with what its enrich needs and nothing else.
+    my %needs = (
+        nginxdirindex => { install_dir => '/bogus' },
+        nginxproxy    => { install_dir => '/bogus', proxy_uri => 'http://127.0.0.1:1' },
+        aptmirror     => { upstream    => 'http://mirror.test.test/ubuntu', spool => '/bogus', releases => ['noble'], pockets => [q{}] },
+    );
+    foreach my $name ( sort keys %needs ) {
+        my $recipe = Provisioner::Cookbook->load($name);
+        my %host   = $recipe->enrich( %{ $needs{$name} }, domain => 'host.test.test',   backlog => 32768 );
+        my %tenant = $recipe->enrich( %{ $needs{$name} }, domain => 'tenant.test.test', backlog => 32768 );
+        is( $host{backlog},   32768, "$name gives the vhost of the machine its backlog" );
+        is( $tenant{backlog}, 0,     'and the vhost of a tenant none' );
+    }
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

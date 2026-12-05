@@ -11,6 +11,8 @@ no autovivification;
 
 use parent qw{Provisioner::Recipe};
 
+use Provisioner::Cookbook();
+
 =head1 Provisioner::Recipe::nginxproxy
 
 =head2 CONFIGURATION
@@ -186,6 +188,11 @@ Returns %opts ready for the templates.
 
 =item *
 
+C<backlog> becomes what C<listen_backlog> of L<Provisioner::Recipe::nginx>
+gives, which is 0 for a tenant.
+
+=item *
+
 If vhosts is not set and proxy_uri or static_dir is, it makes vhosts from them
 as the CONFIGURATION describes.
 
@@ -232,6 +239,8 @@ An upstream has no URI part, so neither error applies.
 
 sub enrich {
     my ( $self, %opts ) = @_;
+
+    $opts{backlog} = Provisioner::Cookbook->load('nginx')->listen_backlog(%opts);
 
     # The template loops over vhosts, so make them for the flat interface.
     if ( !$opts{vhosts} && ( $opts{proxy_uri} || $opts{static_dir} ) ) {

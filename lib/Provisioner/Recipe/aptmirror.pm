@@ -11,6 +11,7 @@ use re '/aasx';
 use parent qw{Provisioner::Recipe};
 
 use Trog::Patterns();
+use Provisioner::Cookbook();
 use URI();
 
 =head1 NAME
@@ -332,6 +333,8 @@ cannot replace it.  The vhost and the fragment must both use C<mirror_root>.
 
 Returns C<%opts>, with C<upstream_host> and C<mirror_root> as strings, and
 C<suites> as an array reference of each release with each pocket.
+C<backlog> becomes what C<listen_backlog> of L<Provisioner::Recipe::nginx>
+gives, which is 0 for a tenant.
 
     my %opts = $recipe->enrich(
         upstream => 'http://mirror.test.test/ubuntu',
@@ -362,6 +365,8 @@ sub enrich {
 
     # Every release with every pocket: apt-mirror wants a line for each, and the
     # guest test counts them.
+    $opts{backlog} = Provisioner::Cookbook->load('nginx')->listen_backlog(%opts);
+
     $opts{suites} = [
         map {
             my $release = $_;
