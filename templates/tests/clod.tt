@@ -28,18 +28,24 @@ is($kill, 'mixed', 'a stop of the worker leaves its jobs to finish');
 my $sock = "$home/run/clod.sock";
 ok(-S $sock, 'the socket of the health page is there') or diag "no socket at $sock";
 
-# The page is behind basic authentication, so a request without it is a 401
-# from the application itself, and not a 502 from nginx.
-my $code = `curl -s -o /dev/null -w '%{http_code}' --unix-socket '$sock' http://localhost/ 2>&1`;
-is($code, '401', 'the application answers on it, and asks who is there');
+# A request with no login gets an answer from the application itself, and not
+# a 502 from nginx: the 401 of basic authentication, or with github_oauth, a
+# redirect to the page that logs a person in with GitHub.
+[% IF github_oauth -%]
+my ($asks, $asked) = (qr{\A302 \S+/login\z}, 'a redirect to /login');
+[% ELSE -%]
+my ($asks, $asked) = (qr{\A401 \z}, 'the 401');
+[% END -%]
+my $code = `curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --unix-socket '$sock' http://localhost/ 2>&1`;
+like($code, $asks, "the application answers on it, and asks who is there with $asked");
 
 my $vhost = do { local (@ARGV, $/) = '/etc/nginx/sites-enabled/[% domain %].conf'; <> } // '';
 like($vhost, qr{\Qserver unix:$sock\E}, 'and nginx has an upstream for it') or diag $vhost;
 
 # The request above is root at the socket.  This one goes through nginx, which
 # runs as www-data and must pass through the domain directory to the socket.
-my $proxied = `curl -sk -o /dev/null -w '%{http_code}' --resolve '[% domain %]:443:127.0.0.1' 'https://[% domain %]/' 2>&1`;
-is($proxied, '401', 'and nginx reaches it, so a request to the page gets the 401 and not a 502');
+my $proxied = `curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' --resolve '[% domain %]:443:127.0.0.1' 'https://[% domain %]/' 2>&1`;
+like($proxied, $asks, "and nginx reaches it, so a request to the page gets $asked and not a 502");
 
 # The service user reads its secrets and cannot change them.
 foreach my $file ("$home/clod.conf", "$home/clod.env") {
