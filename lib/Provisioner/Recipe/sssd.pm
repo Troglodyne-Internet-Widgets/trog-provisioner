@@ -10,6 +10,7 @@ use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
 use Trog::Patterns();
+use URI();
 
 =head1 Provisioner::Recipe::sssd
 
@@ -104,6 +105,40 @@ sub template_files {
 
 sub tests {
     return qw{sssd.tt};
+}
+
+=head2 $recipe->required_recipes(%opts)
+
+For each server in C<ldap_uri>, asks L<Provisioner::Recipe::ufw> to let the
+guest connect out to it on the port of the URI.  That is 636 for C<ldaps> and
+389 for C<ldap>, unless the URI names a port.  The guest denies outgoing
+traffic by default, so without the rule SSSD stays offline and knows no user
+of the directory.  A URI with no host, such as C<ldapi:///>, asks for nothing.
+
+=over 4
+
+=item ldap_uri - Str - one URI, or a list of them separated by commas, as sssd-ldap(5) takes it
+
+=back
+
+Returns a list of pairs, from C<ufw> to a CodeRef that returns its options.
+
+    my %required = $recipe->required_recipes( ldap_uri => 'ldaps://ldap.test.test' );
+
+=cut
+
+sub required_recipes {
+    my ( $self, %opts ) = @_;
+
+    my %egress;
+    for my $listed ( split /[\s,]+/, $opts{ldap_uri} // '' ) {
+        my $uri = URI->new($listed);
+        next if !$uri->can('host') || ( $uri->host // '' ) eq '';
+        $egress{ $uri->host }{ $uri->port } = 1;
+    }
+    return () unless %egress;
+
+    return ( ufw => sub { return ( egress => \%egress ) } );
 }
 
 1;
