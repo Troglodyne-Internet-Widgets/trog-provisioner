@@ -482,16 +482,14 @@ subtest 'find' => sub {
 
 # --- guest_of -----------------------------------------------------------------
 subtest 'guest_of leaves $_ to its caller' => sub {
-    my $dir = tempdir( CLEANUP => 1 );
-    mkdir("$dir/vm.example.test") or die "mkdir: $!";
-    File::Slurper::Temp::write_text( "$dir/vm.example.test/provision.conf", "        distro=ubuntu\n        admin_user=someadmin\n" );
-
+    my $dir      = tempdir( CLEANUP => 1 );
     my $fleet    = Test::MockModule->new('Trog::Hypervisors');
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     my $guest    = Test::MockModule->new('Trog::Guest');
     my $hv       = Test::MockModule->new('Trog::HV');
     $fleet->redefine( load => sub { return bless {}, 'GuestOfFleet' } );
-    $cookbook->redefine( machine_of => sub { return $_[1] } );
+    $cookbook->redefine( machine_of    => sub { return $_[1] } );
+    $cookbook->redefine( global_config => sub { return { admin_user => 'someadmin' } } );
     $guest->redefine( key_path => sub { return '/bogus/key.rsa' } );
     $hv->redefine( new => sub { return bless {}, 'GuestOfHV' } );
     no warnings 'once';
@@ -502,22 +500,20 @@ subtest 'guest_of leaves $_ to its caller' => sub {
 
     # As in a map over grants, where $_ is the grant.
     my @said = map { local ($_) = $_; my $found = Trog::Hypervisors->guest_of('vm.example.test'); [ $_, $found->{user} ] } ('the grant');
-    is( $said[0][0], 'the grant', 'the caller still has its $_ after the provision.conf is read' );
-    is( $said[0][1], 'someadmin', 'and the guest gets the admin of the provision.conf' );
+    is( $said[0][0], 'the grant', 'the caller still has its $_ after the guest is found' );
+    is( $said[0][1], 'someadmin', 'and the guest gets the admin of the configuration' );
 };
 
 subtest 'guest_of_with_agent logs in to the guest of the host through the agent, with no key' => sub {
     my $dir = tempdir( CLEANUP => 1 );
-    mkdir("$dir/host.example.test") or die "mkdir: $!";
-    File::Slurper::Temp::write_text( "$dir/host.example.test/provision.conf", "        distro=ubuntu\n        admin_user=someadmin\n" );
-
-    my ( @machine_of, @addressed );
+    my ( @machine_of, @addressed, @configured );
     my $fleet    = Test::MockModule->new('Trog::Hypervisors');
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     my $guest    = Test::MockModule->new('Trog::Guest');
     my $hv       = Test::MockModule->new('Trog::HV');
     $fleet->redefine( load => sub { return bless {}, 'GuestOfFleet' } );
-    $cookbook->redefine( machine_of => sub { push( @machine_of, $_[1] ); return 'host.example.test' } );
+    $cookbook->redefine( machine_of    => sub { push( @machine_of, $_[1] ); return 'host.example.test' } );
+    $cookbook->redefine( global_config => sub { push( @configured, $_[1] ); return { admin_user => 'someadmin' } } );
     $guest->redefine( key_path => sub { die "key_path was asked, which opens the store\n" } );
     $hv->redefine( new => sub { return bless {}, 'GuestOfHV' } );
     no warnings 'once';
@@ -530,26 +526,25 @@ subtest 'guest_of_with_agent logs in to the guest of the host through the agent,
     my $found = Trog::Hypervisors->guest_of_with_agent('tenant.example.test');
     is_deeply( \@machine_of, ['tenant.example.test'], 'the domain is mapped to the machine that runs it' );
     is_deeply( \@addressed,  ['host.example.test'],   'and the address is of that machine' );
-    is( $found->{name},     'host.example.test', 'the guest is the host' );
-    is( $found->{user},     'someadmin',         'as the admin of its provision.conf' );
-    is( $found->{key_path}, undef,               'with no key, so ssh offers the keys of the agent' );
+    is( $found->{name}, 'host.example.test', 'the guest is the host' );
+    is( $found->{user}, 'someadmin',         'as the admin that the configuration names' );
+    is_deeply( \@configured, ['host.example.test'], 'of the host, not of the tenant' );
+    is( $found->{key_path}, undef, 'with no key, so ssh offers the keys of the agent' );
 
     delete local $ENV{SSH_AUTH_SOCK};
     like( exception { Trog::Hypervisors->guest_of_with_agent('tenant.example.test') }, qr/SSH_AUTH_SOCK[ ]is[ ]not[ ]set/, 'with no agent, it dies rather than reaching for a key' );
 };
 
 subtest 'guest_of reaches the address from the hypervisor, with the key of the store or through the agent' => sub {
-    my $dir = tempdir( CLEANUP => 1 );
-    mkdir("$dir/vm.example.test") or die "mkdir: $!";
-    File::Slurper::Temp::write_text( "$dir/vm.example.test/provision.conf", "admin_user=someadmin\n" );
-
+    my $dir      = tempdir( CLEANUP => 1 );
     my $fleet    = Test::MockModule->new('Trog::Hypervisors');
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     my $guest    = Test::MockModule->new('Trog::Guest');
     my $hv       = Test::MockModule->new('Trog::HV');
     my @keyed;
     $fleet->redefine( load => sub { return bless {}, 'GuestOfFleet' } );
-    $cookbook->redefine( machine_of => sub { return $_[1] } );
+    $cookbook->redefine( machine_of    => sub { return $_[1] } );
+    $cookbook->redefine( global_config => sub { return { admin_user => 'someadmin' } } );
     $guest->redefine( key_path => sub { push( @keyed, $_[1] ); return '/bogus/key.rsa' } );
     $hv->redefine( new => sub { return bless {}, 'GuestOfHV' } );
     no warnings 'once';
@@ -591,7 +586,8 @@ subtest 'locate_guest falls back to the name in DNS only when asked to, and only
     my $hv       = Test::MockModule->new('Trog::HV');
     my $socket   = Test::MockModule->new('Socket');
     $fleet->redefine( load => sub { return bless {}, 'LocateFleet' } );
-    $cookbook->redefine( machine_of => sub { return $_[1] eq 'tenant.test.test' ? 'host.test.test' : $_[1] } );
+    $cookbook->redefine( machine_of    => sub { return $_[1] eq 'tenant.test.test' ? 'host.test.test' : $_[1] } );
+    $cookbook->redefine( global_config => sub { return {} } );
     $hv->redefine( default_domain_dir => sub { return $dir } );
     $socket->redefine( getaddrinfo => resolver( { 'vm.test.test' => '192.0.2.9', 'host.test.test' => '192.0.2.8' }, \@asked ) );
     no warnings 'once';
@@ -618,7 +614,7 @@ subtest 'locate_guest falls back to the name in DNS only when asked to, and only
     $where  = Trog::Hypervisors->locate_guest( 'vm.test.test', fall_back_to_name => 1 );
     is( $where->{host}, '192.0.2.9',         'none has it, and with fall_back_to_name the guest is at the address of its name' );
     is( $where->{dir},  "$dir/vm.test.test", 'its directory is in the default domain directory, as no hypervisor has one for it' );
-    is( $where->{user}, 'root',              'and the admin is root, as it has no provision.conf' );
+    is( $where->{user}, 'root',              'and the admin is root, as the configuration names none' );
     like( "@warned", qr/vm\.test\.test[ ]resolves/, 'and it says why it went to DNS' );
 
     ( $hosting, $address ) = ( bless( {}, 'LocateHV' ), sub { die "Nothing was typed for the store\n" } );

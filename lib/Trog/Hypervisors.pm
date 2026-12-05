@@ -9,7 +9,6 @@ use re '/aasx';
 no autovivification;
 use parent 'Trog::Hypervisors::Config';
 use List::Util qw{any reduce};
-use Config::Simple();
 use Socket();
 use Trog::Guest();
 use Trog::HV();
@@ -464,10 +463,11 @@ sub guest_of_with_agent {
 # Where the guest of C<$domain> is, for C<guest_of> and C<guest_of_with_agent>.
 #
 # The guest of a domain in C<_shared> is the guest of its host, which
-# C<host_of()> of L<Provisioner::Cookbook> names.  The admin user comes from the
-# F<provision.conf> of the guest, and is C<root> without one.  The address is the
-# guest itself, also for a domain behind a relay, whose public names reach the
-# relay.  Without a hypervisor that has the guest, the directory is under
+# C<host_of()> of L<Provisioner::Cookbook> names.  The admin user is the
+# C<admin_user> that C<global_config()> there gives for that machine, and C<root>
+# when the configuration names none.  The address is the guest itself, also for
+# a domain behind a relay, whose public names reach the relay.  Without a
+# hypervisor that has the guest, the directory is under
 # L<Trog::HV/default_domain_dir>.
 #
 # With C<fall_back_to_name>, when no hypervisor says an address for the guest,
@@ -529,13 +529,10 @@ sub locate_guest {
     }
     return unless $host;
 
-    # Config::Simple reads into $_ without a local of its own, and a caller
-    # can be inside a map.  Trog::Hypervisors::Config has the same guard.
-    local $_;
-    my $dir    = ( $hv ? $hv->domain_dir : Trog::HV->default_domain_dir ) . "/$machine";
-    my $config = eval { Config::Simple->new("$dir/provision.conf") };
+    my $dir  = ( $hv ? $hv->domain_dir : Trog::HV->default_domain_dir ) . "/$machine";
+    my $user = Provisioner::Cookbook->global_config($machine)->{admin_user};
 
-    return { name => $machine, host => $host, user => ( $config ? $config->param('admin_user') : undef ) // 'root', dir => $dir };
+    return { name => $machine, host => $host, user => $user // 'root', dir => $dir };
 }
 
 =head2 place($domain, %needs)
