@@ -378,4 +378,31 @@ subtest 'a tenant ships its logs with its host, and runs its agent of OSSEC' => 
     ok( !-f "$domains/$TENANT/Makefile", 'and nothing is generated for the tenant' );
 };
 
+# The build of a tenant can be the first run of the global half of a recipe on
+# its guest, so the secrets of the machine that the global half reads must come
+# with it.
+subtest 'a tenant places the secrets of its host that the global half of a recipe reads' => sub {
+    my $nosnap = Test::MockModule->new('Provisioner::Recipe::nosnap');
+    $nosnap->redefine(
+        guest_secrets => sub ( $self, $install_dir, $domain, %opts ) {
+            return ( "/bogus/$domain.key" => { ref => "secret:bogus/$domain/password", generate => sub { return "the key of $domain\n" } } );
+        }
+    );
+    $nosnap->redefine( render_global => sub { return "true\n" } );
+
+    my $held = sub ($domains) { return YAML::XS::LoadFile("$domains/$TENANT/guest-secrets.yaml") };
+
+    $nosnap->redefine( has_global_template => sub { return 1 } );
+    my ( $err, $domains ) = generate();
+    is( $err, undef, 'the generation runs to the end' ) or return diag $err;
+    ok( $held->($domains)->{"/bogus/$HOST.key"},   'the tenant places the secret that the host has for a recipe with a global half' );
+    ok( $held->($domains)->{"/bogus/$TENANT.key"}, 'beside its own' );
+
+    $nosnap->redefine( has_global_template => sub { return 0 } );
+    ( $err, $domains ) = generate();
+    is( $err, undef, 'the generation runs to the end' ) or return diag $err;
+    ok( !exists $held->($domains)->{"/bogus/$HOST.key"}, 'but not the secret of a recipe that has none' );
+    ok( $held->($domains)->{"/bogus/$TENANT.key"},       'and still its own' );
+};
+
 done_testing;

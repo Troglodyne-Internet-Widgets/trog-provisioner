@@ -287,6 +287,10 @@ our %MACHINE_WIDE;
 # own domain, in the form of ufw's listeners.  See handle_domain.
 our %MACHINE_LISTENERS;
 
+# What guest_secrets of each recipe with a global half gave the host, keyed by
+# the host and the recipe.  See handle_domain.
+our %MACHINE_SECRETS;
+
 =head2 salvage_gaps()
 
 Returns the salvages of the last C<main> that got nothing from a guest that
@@ -1289,10 +1293,24 @@ sub handle_domain {
     # key.  See held in Trog::Secrets.  Collected for one lookup, so that a run
     # asks for the password of the store one time.  They go through the store,
     # not the payload.
+    #
+    # The global half of a recipe configures the machine, and the build of a
+    # tenant runs it too, which can be its first run on a guest built before
+    # the recipe existed.  So a tenant also places what guest_secrets gave the
+    # host for each such recipe.  Not its grants, which the issuer would issue
+    # anew.
     my %guest_secrets;
     foreach my $module (@modules) {
-        my $pconf = $rconf->{$domain}{$module};
-        %guest_secrets = ( %guest_secrets, $builders{$module}->guest_secrets( $global_config->{install_dir}, $fqdn, %$global_config, %$pconf ), $builders{$module}->granted_secrets( $fqdn, %$pconf ) );
+        my $pconf  = $rconf->{$domain}{$module};
+        my %placed = $builders{$module}->guest_secrets( $global_config->{install_dir}, $fqdn, %$global_config, %$pconf );
+        %guest_secrets = ( %guest_secrets, %placed, $builders{$module}->granted_secrets( $fqdn, %$pconf ) );
+        next unless $builders{$module}->has_global_template();
+        if ($depends_on) {
+            %guest_secrets = ( %{ $MACHINE_SECRETS{$depends_on}{$module} // {} }, %guest_secrets );
+        }
+        else {
+            $MACHINE_SECRETS{$domain}{$module} = \%placed;
+        }
     }
     write_guest_secrets( $cfg_dir, $fqdn, \%guest_secrets, $sfile, $keepass );
     write_known_hosts( $fqdn, get_recipe_config() );
