@@ -10,6 +10,7 @@ use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
 
+use Provisioner::Cookbook();
 use Trog::Patterns();
 
 =head1 Provisioner::Recipe::nginxdirindex
@@ -95,7 +96,9 @@ sub args {
 =head2 $recipe->enrich(%opts)
 
 Returns C<%opts> with C<root> set to the domain directory, C<install_dir> and
-C<domain> of C<%opts>, when it is not set.
+C<domain> of C<%opts>, when it is not set.  C<backlog> becomes what
+C<listen_backlog> of L<Provisioner::Recipe::nginx> gives, which is 0 for a
+tenant.
 
     my %vars = $recipe->enrich( install_dir => '/opt/domains', domain => 'test.test' );
 
@@ -104,6 +107,7 @@ C<domain> of C<%opts>, when it is not set.
 sub enrich {
     my ( $self, %opts ) = @_;
     $opts{root} //= "$opts{install_dir}/$opts{domain}";
+    $opts{backlog} = Provisioner::Cookbook->load('nginx')->listen_backlog(%opts);
     return %opts;
 }
 
