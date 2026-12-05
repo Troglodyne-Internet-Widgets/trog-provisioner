@@ -48,6 +48,10 @@ sub bashrc {
 sub shell_says {
     my ($command) = @_;
     local $ENV{HOME} = $home;
+
+    # Ubuntu's /etc/bash.bashrc prints a hint about sudo to a member of sudo
+    # whose home has no .hushlogin, ahead of anything the .bashrc says.
+    File::Slurper::Temp::write_text( "$home/.hushlogin", q{} );
     IPC::Run3::run3( [ 'bash', '-ic', $command ], \undef, \my $out, \my $err );
     return $out;
 }
