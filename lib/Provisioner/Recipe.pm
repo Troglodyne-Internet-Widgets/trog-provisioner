@@ -1792,6 +1792,10 @@ alone, and reads only the references.  If the recipe returns nothing for a
 domain, no secret is placed or generated for it.  Most recipes have an
 unconditional secret and can ignore C<%opts>.
 
+A recipe with a global half can return a secret of the machine for the domain
+of the machine only.  The build of a tenant runs the global half too, so it
+places what this returned for its host as well as its own.
+
 C<owner> is the final owner of the file, not the owner it lands with.
 Placement happens before the makefile runs, so the account usually belongs to
 a package that is not installed yet.  C<mode> keeps the secret private until
