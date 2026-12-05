@@ -17,6 +17,9 @@ use Test::Fatal      qw{exception};
 use Test::MockModule qw{strict};
 use File::Temp       qw{tempdir};
 use File::Slurper::Temp();
+use File::Basename qw{dirname};
+use File::Spec();
+use Fcntl qw{S_IXOTH};
 
 use FindBin::libs;
 
@@ -201,12 +204,31 @@ subtest 'the key of a guest is a file of its own, which sshd can read' => sub {
     like( $this_machine->guest_keys_error, qr{not[ ]known:[ ]The[ ]settings.*/guest_keys}s, 'and settings that name no valid directory are the reason, not a death' );
 };
 
+# Whether the rest may search $dir and each directory above it, which is what
+# nobody needs of the directories that the test did not make.
+sub rest_may_search ($dir) {
+    my @chain = ($dir);
+    push @chain, dirname( $chain[-1] ) while $chain[-1] ne dirname( $chain[-1] );
+    foreach my $step (@chain) {
+        return 0 unless ( ( stat $step )[2] // 0 ) & S_IXOTH;
+    }
+    return 1;
+}
+
 # The account of the test owns the directories, so nobody, which is in none of
-# its groups, stands in for the account that guests fetch as.
+# its groups, stands in for the account that guests fetch as.  The check walks
+# up to /, so the directories go where the rest may search everything above
+# them, which the TMPDIR of the run need not allow.
 subtest 'whether the account that guests fetch as can enter the directories of the payload' => sub {
+    my $top;
+    foreach my $base ( File::Spec->tmpdir, '/tmp' ) {
+        next unless rest_may_search($base);
+        last if $top = eval { tempdir( DIR => $base, CLEANUP => 1 ) };
+    }
+    plan skip_all => 'no directory to write in that the rest may search, and everything above it' unless defined $top;
+
     my $this_machine = Trog::Local->new();
     my $me           = getpwuid $<;
-    my $top          = tempdir( CLEANUP => 1 );
     my $payload      = "$top/scratch/domains";
     mkdir "$top/scratch" or die "$top/scratch: $!";
     mkdir $payload       or die "$payload: $!";
