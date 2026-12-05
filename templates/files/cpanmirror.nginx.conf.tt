@@ -1,0 +1,61 @@
+[%# The mirror and the darkpan, on ports 80 and 443.
+
+    Reads on port 80 too, because cpanm asks CPAN over plain http, and a guest
+    whose certificate is self-signed is still a mirror.  Uploads only on 443,
+    because each one carries the password of an uploader.
+
+    server_name holds the address as well as the names, as in the vhost of
+    aptmirror, for a guest that has no resolver yet. -%]
+[% FOR port IN [80, 443] -%]
+server {
+    listen [% port %][% IF port == 443 %] ssl[% END %][% IF backlog %] backlog=[% backlog %][% END %];
+[% IF ipv6 -%]
+    listen [::]:[% port %][% IF port == 443 %] ssl[% END %][% IF backlog %] backlog=[% backlog %][% END %];
+[% END -%]
+    server_name [% main_ip %];
+    include /etc/nginx/names/[% domain %].conf;
+    include /etc/nginx/limits/[% domain %].conf*;
+[%# The listener for a proxy, when a public name names this vhost.  See
+    Provisioner::Recipe::nginx. -%]
+    include /etc/nginx/proxied/[% domain %].[% port %].conf*;
+[% IF port == 443 -%]
+    ssl_certificate     /etc/ssl/certs/[% domain %].pem;
+    ssl_certificate_key /etc/ssl/private/[% domain %].pem;
+[% END -%]
+
+    access_log off;
+
+    location [% path %]/ {
+        alias [% spool %]/mirror/;
+        autoindex on;
+        autoindex_exact_size off;
+        sendfile on;
+        sendfile_max_chunk 1m;
+        tcp_nopush on;
+    }
+
+    location [% darkpan.path %]/ {
+        alias [% darkpan_dir %]/;
+        autoindex on;
+        autoindex_exact_size off;
+    }
+
+[%# The time that the last sync finished.  404 until the first one does. -%]
+    location = /mirror-status {
+        alias [% spool %]/var/last_sync;
+        default_type text/plain;
+        add_header Cache-Control no-store;
+    }
+[% IF port == 443 %]
+
+[%# Where CPAN::Uploader posts, as upload_uri.  The upload application checks
+    the password and the upload.  See Provisioner::Recipe::cpanmirror. -%]
+    location = /authenquery {
+        client_max_body_size [% darkpan.max_upload_mb %]m;
+        proxy_pass http://unix:/run/cpanmirror-darkpan/starman.sock;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+[% END -%]
+}
+[% END -%]

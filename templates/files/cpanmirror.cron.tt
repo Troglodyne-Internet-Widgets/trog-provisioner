@@ -1,0 +1,10 @@
+# Refresh the CPAN mirror.
+#
+# This starts the unit and does not run minicpan itself.  If a refresh starts
+# during a long sync, systemd queues it.
+#
+# Failures go to the journal, not to cron mail: journalctl -u cpanmirror.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+[% refresh %] root systemctl start --no-block cpanmirror.service

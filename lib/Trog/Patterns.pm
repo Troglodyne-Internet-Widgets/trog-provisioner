@@ -124,6 +124,18 @@ in an offset, not in a size.
 
 our $NGINX_SIZE = qr/\A [[:digit:]]+ [kKmM]? \z/;
 
+=head2 $CRON_SCHEDULE
+
+The five time fields of a line of cron, such as C<15 2 * * *>.  Between the
+fields only a space or a tab will do.  C<\s> takes a newline, which would split
+the line in two, and cron then refuses the whole file, with every other job in
+it.  The space is C<\x20>, because under C</xx> a space in a bracket class is
+ignored.  The schedules of aptmirror and cpanmirror are each one.
+
+=cut
+
+our $CRON_SCHEDULE = qr/\A \S+ (?: [\x20\t]+ \S+ ){4} \z/;
+
 =head2 $SSHD_PATH
 
 An absolute path that a line of sshd can hold unquoted: letters, digits and

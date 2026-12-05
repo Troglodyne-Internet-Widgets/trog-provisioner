@@ -1,0 +1,45 @@
+# The upload application of the darkpan of the cpanmirror recipe.  It takes a
+# distribution that CPAN::Uploader sends from an uploader in the file below,
+# and gives it to the server of OrePAN2, which writes it and its index.
+use strict;
+use warnings;
+
+use Plack::Builder;
+use Plack::Request;
+use OrePAN2::Server;
+
+# The unit sets umask 0000 so that nginx can write to the socket, which the
+# master of Starman makes.  Each worker loads this, so the files of an upload
+# get 022.
+umask 022;
+
+my %password;
+open( my $fh, '<', '[% users_file %]' ) or die "Cannot read [% users_file %]: $!\n";
+while ( my $line = <$fh> ) {
+    chomp $line;
+    my ( $name, $secret ) = split /:/, $line, 2;
+    $password{$name} = $secret if defined $secret;
+}
+close $fh;
+
+my $orepan = OrePAN2::Server->uploader( directory => '[% darkpan_dir %]', compress_index => 1 );
+
+# Only an upload under a plain file name goes through.  Given a module
+# parameter, the server of OrePAN2 fetches a git or http URL or copies a file of
+# the guest, and it joins the name of an upload to a directory as sent.
+my $uploads_only = sub {
+    my ($env) = @_;
+    my $upload = Plack::Request->new($env)->upload('pause99_add_uri_httpupload');
+    return $orepan->($env) if $upload && $upload->filename =~ m/\A [[:alnum:]] [[:alnum:]._+-]* \z/x;
+    return [ 400, [ 'Content-Type' => 'text/plain' ], ["Send one distribution as pause99_add_uri_httpupload, as CPAN::Uploader does.\n"] ];
+};
+
+builder {
+    mount '/authenquery' => builder {
+        enable 'Auth::Basic', authenticator => sub {
+            my ( $name, $secret ) = @_;
+            return defined $password{$name} && $secret eq $password{$name};
+        };
+        $uploads_only;
+    };
+};

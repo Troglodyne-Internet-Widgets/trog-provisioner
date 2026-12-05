@@ -1,0 +1,20 @@
+[Unit]
+Description=Mirror the newest release of each distribution of [% remote | mark_raw %]
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cpanmirror
+Group=cpanmirror
+UMask=0022
+ExecStart=/usr/bin/minicpan -q -C /etc/cpanmirror/minicpanrc
+# A oneshot runs this only when minicpan succeeded.  nginx serves the file as
+# /mirror-status.
+ExecStart=/bin/sh -c 'date -Is > [% spool %]/var/last_sync'
+# The default is ninety seconds, and a first sync takes far longer.  A killed
+# sync leaves a partial copy that nginx serves as a mirror.
+TimeoutStartSec=0
+# A sync uses hours of disk and network, and nothing waits for it.
+Nice=10
+IOSchedulingClass=idle

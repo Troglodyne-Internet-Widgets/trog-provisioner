@@ -1,0 +1,27 @@
+[Unit]
+Description=Uploads to the darkpan of the CPAN mirror
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=darkpan
+Group=darkpan
+[%# The directory and the socket are for nginx to reach, so they are open to
+    every user.  The application sets its own umask for the files that it
+    writes, and every request needs the password of an uploader. -%]
+RuntimeDirectory=cpanmirror-darkpan
+RuntimeDirectoryMode=0755
+UMask=0000
+[%# One worker, because each upload rewrites the one index of the darkpan. -%]
+ExecStart=/opt/perl5/current/bin/starman --listen /run/cpanmirror-darkpan/starman.sock --workers 1 /etc/cpanmirror/darkpan.psgi
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=[% darkpan_dir %]
+
+[Install]
+WantedBy=multi-user.target

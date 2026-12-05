@@ -97,6 +97,7 @@ OpenLDAP
 OpenPGP
 OpenSSH
 OpenStack
+OrePAN
 OpenTelemetry
 OpenVPN
 OpenZFS
@@ -236,6 +237,7 @@ configs
 cpan
 cpanm
 cpanmetadb
+cpanmirror
 cpm
 cpu
 cpuid
@@ -246,6 +248,7 @@ crons
 crontabs
 crt
 csplit
+darkpan
 datadir
 datadirs
 datagram
@@ -359,6 +362,7 @@ maxmemory
 memoized
 microversion
 milters
+minicpan
 mirrorlist
 misconfigured
 mistyped
@@ -518,6 +522,8 @@ unix
 unlinked
 untuned
 upgrader
+uploader
+uploaders
 uri
 useradd
 uuid

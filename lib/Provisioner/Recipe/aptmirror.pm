@@ -10,6 +10,7 @@ use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
 
+use Trog::Patterns();
 use Provisioner::Cookbook();
 use URI();
 
@@ -183,12 +184,6 @@ Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
 =cut
 
-# The five fields of a cron schedule.  Between fields only a space or a tab
-# will do: \s takes a newline, which would split the cron line in two and make
-# cron refuse the whole file.  Under /xx a space in a bracket class is ignored,
-# hence \x20.
-my $CRON_SCHEDULE = qr/\A \S+ (?: [\x20\t]+ \S+ ){4} \z/;
-
 sub args {
     return (
         type       => 'object',
@@ -240,7 +235,7 @@ sub args {
             refresh => {
                 type        => 'string',
                 default     => '15 2 * * *',
-                pattern     => "$CRON_SCHEDULE",
+                pattern     => "$Trog::Patterns::CRON_SCHEDULE",
                 description => 'Cron schedule for the refresh, in the five usual fields.',
             },
             nthreads => {
