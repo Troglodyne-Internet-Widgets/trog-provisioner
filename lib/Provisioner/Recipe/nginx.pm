@@ -430,6 +430,34 @@ sub cert_deployer {
     return "/etc/dehydrated/deployers/nginxrelay-$domain";
 }
 
+=head2 $recipe->listen_backlog(%opts)
+
+The C<backlog> that a vhost of C<domain> gives each of its C<listen> lines.
+nginx takes the options of a listening socket once per address and port, and
+refuses a second server block that gives them again, even the same ones.  So
+on a guest with more than one domain, only the domain of the machine gives
+them.  A tenant gives none, and its vhosts share the sockets of the machine.
+If the machine has no vhost on a port, nginx listens there with its default
+backlog.
+
+=over 4
+
+=item domain - Str - the domain of the vhost
+
+=item backlog - Int - the C<backlog> of its configuration
+
+=back
+
+Returns Int: C<backlog>, or 0 for a tenant.  A vhost gives no C<backlog> for 0.
+
+    my $backlog = $recipe->listen_backlog( domain => 'test.test', backlog => 32768 );
+
+=cut
+
+sub listen_backlog ( $, %opts ) {
+    return Provisioner::Cookbook->machine_of( $opts{domain} ) eq $opts{domain} ? $opts{backlog} : 0;
+}
+
 sub args {
     return (
         properties => {
