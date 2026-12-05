@@ -41,6 +41,11 @@ fi
 
 systemctl stop slapd
 
+# The ldap target starts slapd several times in the seconds before this.  Clear
+# the start counter of systemd, or it refuses the start below with
+# start-limit-hit.
+systemctl reset-failed slapd
+
 # Move the packaged database aside, do not delete it.  slapadd can fail on one
 # bad entry, and then this puts the packaged database back.
 STASH=/var/lib/ldap.packaged

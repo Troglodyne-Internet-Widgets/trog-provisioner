@@ -8,7 +8,6 @@ DEBIAN_FRONTEND=noninteractive [% script_dir %]/serially dpkg-reconfigure slapd
     as a bare ldaps:///. -%]
 # Enable LDAPS on the configured port
 sed -i 's|^SLAPD_SERVICES=.*|SLAPD_SERVICES="ldap:/// ldaps://:[% port %]/ ldapi:///"|' /etc/default/slapd
-systemctl restart slapd
 
 # Configure TLS for LDAPS with the certificate that the ssl target links.
 #
@@ -26,7 +25,10 @@ adduser openldap ssl-cert
 chown root:ssl-cert /etc/ssl/private/[% domain %].pem
 chmod 0640 /etc/ssl/private/[% domain %].pem
 [%# Restart after adduser and before the modify.  A process gets its groups
-    when it starts, and the slapd started above is not in ssl-cert. -%]
+    when it starts, and the slapd that dpkg-reconfigure started is not in
+    ssl-cert.  The same restart binds the SLAPD_SERVICES above.  Do not add a
+    restart: systemd refuses a sixth start of slapd in ten seconds, and
+    ldap-reload.sh still has a start to make. -%]
 systemctl restart slapd
 ldapmodify -Y EXTERNAL -H ldapi:/// -f tls.ldif
 rm -f tls.ldif
