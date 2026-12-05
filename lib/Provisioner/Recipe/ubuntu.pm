@@ -482,8 +482,8 @@ each run of C<dpkg>, it asks C<needrestart> whether a service still runs code th
 the upgrade replaced, and if one does, it makes F</run/reboot-required>.
 cloud-init reboots after its upgrade only when that file is there, and Ubuntu
 makes it for a new kernel or C library but not for a new systemd.  Without the
-reboot, rkhunter reports C<systemd-logind> as a process that uses a deleted
-file every night.
+reboot, C<systemd-logind> runs on with a deleted file, the code that the
+upgrade replaced.
 
 C<ssh_host_key> is the private host key of the guest, which
 C<host_key_ref()> of L<Provisioner::Recipe::sshd> names, as C<held> in

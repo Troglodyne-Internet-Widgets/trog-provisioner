@@ -45,20 +45,11 @@ subtest 'enrich' => sub {
 subtest 'deps' => sub {
     my $ubuntu = 'Provisioner::Recipe::Ubuntu::cron'->new( output_dir => '/bogus', libdir => '.', target_packager => 'deb' );
     my $ossec  = Test::MockModule->new('Provisioner::Recipe::ossec');
-    my %asked;
-    my $answer;
-    $ossec->redefine( watches => sub { my ( undef, $domain ) = @_; $asked{$domain}++; return $answer } );
-
-    $answer = 1;
-    is_deeply( [ sort $ubuntu->deps( domain => 'guest.test.test' ) ], [qw{cronie debsums sysstat}], 'where OSSEC watches the guest, its agent runs rootcheck, so the guest gets no rkhunter' );
-    is_deeply( \%asked,                                               { 'guest.test.test' => 1 },   'and the recipe asks about this domain' );
-
-    $answer = 0;
-    is_deeply( [ sort $ubuntu->deps( domain => 'guest.test.test' ) ], [qw{cronie debsums rkhunter sysstat}], 'and where it does not, the guest gets rkhunter' );
-
-    %asked = ();
-    is_deeply( [ sort $ubuntu->deps() ], [qw{cronie debsums rkhunter sysstat}], 'and so does a caller that names no domain' );
-    is_deeply( \%asked,                  {},                                    'without a question about a domain that it did not name' );
+    foreach my $answer ( 1, 0 ) {
+        $ossec->redefine( watches => sub { return $answer } );
+        my $where = $answer ? 'where OSSEC watches the guest' : 'and where it does not';
+        is_deeply( [ sort $ubuntu->deps( domain => 'guest.test.test' ) ], [qw{cronie debsums sysstat}], "$where, the guest gets the same packages" );
+    }
 };
 
 had_no_warnings();
