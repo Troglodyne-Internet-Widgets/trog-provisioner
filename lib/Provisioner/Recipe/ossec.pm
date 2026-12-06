@@ -135,8 +135,8 @@ Active response is off.  fail2ban stays, and the manager blocks nothing.
 The manager mails only the alerts of the rules that do the jobs of the log
 watchers.  See L</The rules that replace the log watchers>.
 
-syscheck and rootcheck are off on the manager.  The collector keeps rkhunter,
-as L<Provisioner::Recipe::cron/Where OSSEC watches the guest> says.
+syscheck and rootcheck are off on the manager, so the collector has no scan
+for rootkits.  See L<Provisioner::Recipe::cron/Where OSSEC watches the guest>.
 
 =head2 The rules that replace the log watchers
 

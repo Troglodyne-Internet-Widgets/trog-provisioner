@@ -4,7 +4,7 @@ use warnings;
 use Test::More;
 
 # Both files in cron.d: the one for this domain, and the one for the guest that
-# the global half installs with the SAR, rkhunter and watcher jobs.  The guest
+# the global half installs with the SAR and watcher jobs.  The guest
 # file is written once, by the first domain built on the guest, so its MAILFROM
 # names that domain, which need not be this one.
 subtest '/etc/cron.d/[% domain %]' => sub { check_crontab( '/etc/cron.d/[% domain %]', '[% from %]' ) };
@@ -36,29 +36,6 @@ subtest '/etc/cron.d/[% name %]' => sub { check_recipe_file('/etc/cron.d/[% name
 my $status = `systemctl is-active cronie 2>/dev/null || systemctl is-active cron 2>/dev/null`;
 like($status, qr/active/, 'cron is running');
 
-[%# Where OSSEC watches the guest, its agent runs rootcheck, and the guest has
-    no rkhunter.  See Provisioner::Recipe::cron. -%]
-[% UNLESS ossec_watches -%]
-# A fresh guest is the baseline, so every warning here is a false positive that
-# would reach the admin each night.  --rwo prints the warnings and nothing else.
-# The makefile runs as an at job, and atd deletes the file of the job while it
-# runs.  So every process under the build, this test among them, holds that
-# deleted file, and rkhunter says so.  A nightly scan runs under cron.
-my $rkhunter = `rkhunter --check --sk --rwo --nocolors 2>&1`;
-( my $warnings = $rkhunter ) =~ s{^\s+Process:[^\n]*File:\s+/var/spool/cron/atjobs/[^\n]*\n}{}mg;
-$warnings =~ s{^Warning: The following processes are using deleted files:\n(?!\s+Process:)}{}mg;
-is($warnings, '', 'rkhunter finds nothing to warn about on a fresh guest') or diag $rkhunter;
-
-# The hook of the package records the file properties again after an apt run
-# when /etc/default/rkhunter allows it, so an upgrade is not a warning.
-my $db = '/var/lib/rkhunter/db/rkhunter.dat';
-utime( 0, 0, $db );
-my $hook = `apt-config dump DPkg::Post-Invoke 2>&1`;
-my @hooks = $hook =~ m/^DPkg::Post-Invoke:: "(.*)";$/mg;
-system( 'sh', '-c', $_ ) for grep { m/rkhunter/ } @hooks;
-cmp_ok( ( stat $db )[9] // 0, '>', 0, 'the apt hook of rkhunter records the file properties again' ) or diag $hook;
-[% END -%]
-
 subtest 'changed_packaged_files' => sub {
     my $script = '[% script_dir %]/changed_packaged_files';
 
@@ -67,12 +44,6 @@ subtest 'changed_packaged_files' => sub {
     my $said = `$script 2>&1`;
     is($?, 0, 'it runs');
     is($said, '', 'and reports nothing on a fresh guest') or diag $said;
-
-    require $script;
-    my %expected = map { $_ => 1 } Trog::ChangedPackagedFiles::expected();
-[% UNLESS ossec_watches -%]
-    ok($expected{'/var/lib/rkhunter/db/mirrors.dat'}, 'it expects the database of mirrors that rkhunter rewrites to change');
-[% END -%]
 
     # A file of the debsums package, which every guest with this recipe has,
     # and which nothing runs while this test changes it.

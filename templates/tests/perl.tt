@@ -82,7 +82,7 @@ SKIP: {
     is(readlink $tidyrc, '/etc/perltidyrc', "$tidyrc links to the tidy config");
 }
 
-# suspscan of rkhunter is off, but a 240M tree in /tmp outlives the build.
+# A 240M source tree in /tmp would outlive the build.
 ok(!-e '/tmp/src', 'the build removed its source tree from /tmp');
 
 # Nothing links tools into the bin directory of an account.

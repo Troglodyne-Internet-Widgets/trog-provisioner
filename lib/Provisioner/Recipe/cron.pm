@@ -62,7 +62,6 @@ as one named after the domain.  cronie runs it.
 The cron jobs of root run:
 
     * SAR gathering
-    * rkhunter, where OSSEC does not watch the guest
     * Log watchers (OOMs, SEGVs, root access, new users, rsyslog drops,
       outgoing ufw blocks).  The watchers of OOMs, SEGVs, root access, new
       users and rsyslog drops do not run where an OSSEC manager reads the logs
@@ -74,8 +73,8 @@ The cron jobs of root run:
 
 A recipe that changes a file of a package on purpose lists it in a file of
 F</etc/changed_packaged_files.d>, named for the recipe, so that the scan does
-not report it.  This recipe lists the database of mirrors that rkhunter
-rewrites.  L<Provisioner::Recipe::lexicon> lists the files that it patches.
+not report it.  L<Provisioner::Recipe::lexicon> lists the files that it
+patches.
 
 =head2 Where OSSEC watches the guest
 
@@ -88,8 +87,8 @@ L<Provisioner::Recipe::ossecagent>.  There:
 =item * rules on the manager replace the watchers of OOMs, SEGVs, new users and
 rsyslog drops, and the agent runs root_access;
 
-=item * rootcheck in the agent replaces rkhunter, so the guest has no rkhunter
-package, configuration or job.
+=item * rootcheck in the agent looks for rootkits, and syscheck watches the
+programs that no package owns and the account files.
 
 =back
 
@@ -97,10 +96,12 @@ changed_packaged_files stays.  It compares each file with the checksums of its
 package, so an upgrade does not set it off.  syscheck in the agent sees every
 change, an upgrade included, so most of its alerts go to the dashboard and not
 to mail.  The manager mails the ones for the programs that no package owns and
-for the account files, which rkhunter also watched.
+for the account files.
 
-The collector runs the manager and no agent, so it keeps rkhunter.  So does a
-guest that ships its logs nowhere, or somewhere outside this installation.
+No guest runs rkhunter.  So the collector, which runs the manager and no
+agent, has no scan for rootkits.  Neither has a guest that ships its logs
+nowhere, or somewhere outside this installation.  L<Provisioner::Recipe::lynis>
+audits the hardening of a guest, and does not look for rootkits.
 
 They also run each configured C<root_scripts> entry, from a PATH that starts
 with C<script_dir>.  The service user runs each C<user_scripts> entry, from a
@@ -255,9 +256,8 @@ sub args {
 
 =head2 $recipe->template_files()
 
-The crontabs of root, of root for the domain and of the service user, the
-configuration and the defaults of rkhunter, and the job that checks the
-packaged files for changes, the same on every guest.
+The crontabs of root, of root for the domain and of the service user, the same
+on every guest.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -270,12 +270,9 @@ sub template_files {
     my ($self) = @_;
 
     return (
-        'cron.root.tt'                   => 'root.crontab',
-        'cron.root.domain.tt'            => 'root.domain.crontab',
-        'cron.user.tt'                   => 'user.crontab',
-        'cron.rkhunter.conf.tt'          => 'rkhunter.conf',
-        'cron.rkhunter.default.tt'       => 'rkhunter.default',
-        'cron.changed_packaged_files.tt' => 'cron.changed_packaged_files',
+        'cron.root.tt'        => 'root.crontab',
+        'cron.root.domain.tt' => 'root.domain.crontab',
+        'cron.user.tt'        => 'user.crontab',
     );
 }
 

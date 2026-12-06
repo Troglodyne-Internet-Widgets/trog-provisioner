@@ -600,3 +600,8 @@ NFS
 zswap
 oomd
 hostnames
+OOMs
+SEGVs
+checksums
+debsums
+sysstat
