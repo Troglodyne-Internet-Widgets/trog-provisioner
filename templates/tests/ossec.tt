@@ -54,6 +54,24 @@ subtest 'configd makes ossec.conf, with the rule files of the package in its ord
     is( $?, 0, 'and analysisd loads it' ) or diag $check;
 };
 
+# rootcheck runs inside syscheckd, which exits when both of its scans are off.
+# Agent 000 is the manager itself, and rootcheck_control names its last scan
+# once the first one has started.  Polls, because a postrun task restarts the manager, and the scan
+# starts a while after the start.
+subtest 'the manager scans the collector for rootkits, as an agent scans its guest' => sub {
+    my $status = `/var/ossec/bin/ossec-control status 2>&1`;
+    like( $status, qr/^ossec-syscheckd is running/m, 'ossec-syscheckd is running' ) or diag $status;
+
+    my $scans = q{};
+    foreach ( 1 .. 60 ) {
+        $scans = `/var/ossec/bin/rootcheck_control -i 000 -L 2>&1`;
+        last if $scans =~ m/^Last scan: 20\d\d /m;
+        sleep 5;
+    }
+    like( $scans, qr/^Last scan: 20\d\d /m, 'and rootcheck has scanned the collector' )
+      or diag $scans . `grep -h rootcheck /var/ossec/logs/ossec.log 2>/dev/null | tail -n 10`;
+};
+
 subtest 'none of the defaults of the package that the fragment clears' => sub {
     my $conf = conf('ossec.conf');
     unlike( $conf, qr{<active-response>},            'no active response, which would block addresses in the firewall of the collector' );
