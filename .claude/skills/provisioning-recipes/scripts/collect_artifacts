@@ -125,8 +125,8 @@ Override what would otherwise come from the configuration and the hypervisor.
 The host is the address that the hypervisor reports, which is the guest
 itself, also for a domain behind a relay.  When no hypervisor can say it, the
 host is the address that the name of the guest resolves to, with a warning
-that says why.  The user is the C<admin_user> of the F<provision.conf> of the
-guest, and C<root> without one.
+that says why.  The user is the C<admin_user> that the configuration gives
+for the guest, and C<root> when it names none.
 Without B<--key> or B<--agent>, the key of the guest comes out of the store,
 so the password of the store goes on standard input.
 
