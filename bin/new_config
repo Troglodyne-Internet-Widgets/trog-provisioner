@@ -1116,6 +1116,9 @@ sub handle_domain {
         # Given to every builder, so that none calls Trog::HV->new() and gets a
         # hypervisor other than the one that placement chose.
         hv => $hv,
+
+        # The fleet that placement read, for a recipe that reads it too.
+        hvconf => $hvconf // Trog::Hypervisors->default_path,
     );
 
     # An address, not a name, because the guest fetches before its DNS works.

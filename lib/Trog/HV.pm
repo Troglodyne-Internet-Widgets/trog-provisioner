@@ -24,13 +24,21 @@ use YAML::XS();
 use File::Which();
 use Time::Piece();
 use List::Util qw{any uniq};
+use Clone();
 use Module::Runtime();
 use Net::CIDR();
 use Net::IP();
 use Provisioner::Vars();
 
-# The pool and the gateway of one static adapter, by its bridge.  See NIC_KEY.
-our $NIC_KEY = qr/\A (?:ip_pool|ip_addresses|gateway|prefix) _ (.+) \z/;
+# The keys of one static adapter of a guest, each a prefix and the bridge of the
+# adapter after it.  See NIC_KEY and block_schema.
+my %NIC_SPEC = (
+    ip_pool      => { type => q{array},   items   => { type => q{string} } },
+    ip_addresses => { type => q{array},   items   => { type => q{string} } },
+    gateway      => { type => q{string},  format  => q{ipv4} },
+    prefix       => { type => q{integer}, minimum => 8, maximum => 30 },
+);
+our $NIC_KEY = do { my $prefixes = join( q{|}, sort keys %NIC_SPEC ); qr/\A (?:$prefixes) _ (.+) \z/ };
 
 =head1 NAME
 
@@ -82,8 +90,9 @@ below, so a backend must answer to each one:
 
 =over 4
 
-=item * C<build(%opts)> and C<config_keys>: how to make one, and which
-F<hypervisors.conf> keys make it.  C<marker>, the one option that says a block
+=item * C<build(%opts)> and C<block_keys>: how to make one, and which
+F<hypervisors.conf> keys make it, as the properties of an OpenAPIv3 schema.
+See L</block_schema($backend)>.  C<marker>, the one option that says a block
 is this kind: see L</backend_for(%opts)>.
 
 =item * C<is_local> and C<describe>, which every diagnostic prints.
@@ -190,7 +199,7 @@ object method" from somewhere in F<bin/provision>.
 If a method means nothing to a backend, the backend must die and say so.  It
 must not return an undef that the caller carries somewhere else before it fails.
 
-=for Pod::Coverage config_keys marker client_module annihilate_domain revert_snapshot inspection_address nat_address on_nat_network image_for_distro
+=for Pod::Coverage block_keys marker client_module annihilate_domain revert_snapshot inspection_address nat_address on_nat_network image_for_distro
 
 =head1 CLASS METHODS
 
@@ -462,14 +471,27 @@ empty list for a block that names none.
 
 =cut
 
-my @LIMIT_KEYS = qw{reserve_memory reserve_cpus reserve_disk max_guests cpu_overcommit};
+# The keys of every block, whatever its backend.  See block_schema.
+my %COMMON_KEYS = (
 
-# Where a guest of this hypervisor reaches us, which is any backend's question.
-my @TRANSFER_KEYS = qw{transfer_ip transfer_port};
+    # The limits of placement, which belongs to this class.
+    reserve_memory => { type => q{integer} },
+    reserve_cpus   => { type => q{integer} },
+    reserve_disk   => { type => q{integer} },
+    max_guests     => { type => q{integer} },
+    cpu_overcommit => { type => q{integer} },
 
-# The network of the guests of this hypervisor, and what they reach.  See
-# network, configured_resolvers and configured_cache.
-my @NETWORK_KEYS = qw{network resolvers cache};
+    # Where a guest of this hypervisor reaches the machine that reads the file,
+    # which is any backend's question.
+    transfer_ip   => { type => q{string},  q{x-reader} => 1 },
+    transfer_port => { type => q{integer}, minimum     => 1, maximum => 65_535, q{x-reader} => 1 },
+
+    # The network of the guests of this hypervisor, and what they reach.  See
+    # network, configured_resolvers and configured_cache.
+    network   => { type => q{string} },
+    resolvers => { type => q{array}, items => { type => q{string} }, minItems => 1 },
+    cache     => { type => q{string} },
+);
 
 # What took the place of each key of the two adapters that a guest used to
 # have.  See replaced_keys.
@@ -498,9 +520,119 @@ sub options_from_block {
         }
     }
 
-    $opts{$_} = $block->{$_} for grep { defined $block->{$_} } @LIMIT_KEYS, @TRANSFER_KEYS, @NETWORK_KEYS, grep { m/$NIC_KEY/ } keys %$block;
+    $opts{$_} = $block->{$_} for grep { defined $block->{$_} } ( sort keys %COMMON_KEYS ), grep { m/$NIC_KEY/ } keys %$block;
 
     return %opts;
+}
+
+=head2 takes_key($backend, $key)
+
+=over 4
+
+=item backend - Str - the class of a backend, as C<backends> returns it
+
+=item key - Str - a key of F<hypervisors.conf>
+
+=back
+
+Whether a block for C<$backend> reads C<$key>, which is whether
+C<block_schema> names it.
+
+Returns Bool.
+
+    my $reads = Trog::HV->takes_key( 'Trog::HV::Libvirt', 'ip_db' );
+
+=cut
+
+sub takes_key ( $class, $backend, $key ) {
+    return defined $class->key_schema( $backend, $key ) ? 1 : 0;
+}
+
+=head2 key_schema($backend, $key)
+
+=over 4
+
+=item backend - Str - the class of a backend, as C<backends> returns it
+
+=item key - Str - a key of F<hypervisors.conf>
+
+=back
+
+The schema of C<$key> in L</block_schema($backend)>: its property, or the
+pattern that it matches, such as the one of C<gateway_br0>.
+
+Returns a HashRef, new on each call, or undef for a key that a block for
+C<$backend> does not read.
+
+    my $spec = Trog::HV->key_schema( 'Trog::HV::Libvirt', 'static_nics' );
+
+=cut
+
+sub key_schema ( $class, $backend, $key ) {
+    my $schema = $class->block_schema($backend);
+    return $schema->{properties}{$key} if $schema->{properties}{$key};
+    my ($pattern) = grep { $key =~ m/$_/ } sort keys %{ $schema->{patternProperties} // {} };
+    return defined $pattern ? $schema->{patternProperties}{$pattern} : undef;
+}
+
+=head2 block_schema($backend)
+
+=over 4
+
+=item backend - Str - the class of a backend, as C<backends> returns it
+
+=back
+
+An OpenAPIv3 schema of a block of F<hypervisors.conf> for C<$backend>, in a new
+hash that the caller may change.  Its properties are the C<block_keys> of the
+backend and the keys that this class reads of every block, see
+L</options_from_block($block)>.  A backend that reads C<static_nics> also gets
+the keys of L</NIC_KEY>, as patterns.  It takes no other key.
+
+A value that holds a list is an array here.  Config::Simple gives a string for
+a list of one, so validate a block of the file after L</list_value($value)>.
+
+Two extensions mark a property.  C<x-option> is the name of the constructor
+option of the key, where it is not the key: C<uri> for C<libvirt_uri>.
+C<x-reader> marks a key about the machine that reads the file rather than
+about the hypervisor, such as C<transfer_ip>, which another machine must not
+take from this one.
+
+Returns a HashRef.
+
+    my $schema = Trog::HV->block_schema('Trog::HV::Libvirt');
+
+=cut
+
+sub block_schema ( $, $backend ) {
+    my %keys   = $backend->block_keys;
+    my $schema = {
+        type                 => 'object',
+        additionalProperties => 0,
+        properties           => Clone::clone( { %COMMON_KEYS, %keys } ),
+    };
+    if ( $keys{static_nics} ) {
+        foreach my $prefix ( sort keys %NIC_SPEC ) {
+            $schema->{patternProperties}{"^${prefix}_."} = Clone::clone( $NIC_SPEC{$prefix} );
+        }
+    }
+    return $schema;
+}
+
+=head2 config_keys
+
+The pairs of constructor option and F<hypervisors.conf> key that a backend
+reads, from its C<block_keys>: the C<x-option> of a key, or the key.
+
+Returns a list of pairs of Str.
+
+    my %key_of = Trog::HV::Libvirt->config_keys;
+
+=cut
+
+sub config_keys ($class) {
+    my %keys = $class->block_keys;
+    return map { ( $keys{$_}{'x-option'} // $_ ) => $_ } sort keys %keys;
 }
 
 =head2 from_config($config, %override)
@@ -669,7 +801,30 @@ name it.
 
 sub setting_list ( $self, $name ) {
     my $said = $self->setting($name) // return;
-    return grep { $_ ne q{} } map { split m/[\s,]+/ } ( ref $said eq 'ARRAY' ? @$said : $said );
+    return list_value($said);
+}
+
+=head2 list_value($value)
+
+=over 4
+
+=item value - Str|ArrayRef - a value of a key of F<hypervisors.conf> that holds
+a list
+
+=back
+
+The items of a list as F<hypervisors.conf> gives it.  Config::Simple gives an
+array for a value with commas, and a string for a value with none.  A string
+can still hold several items separated by blanks.  A function, not a method.
+
+Returns a list of Str, with no empty item.
+
+    my @nics = Trog::HV::list_value('br0, virbr1');
+
+=cut
+
+sub list_value ($value) {
+    return grep { $_ ne q{} } map { split m/[\s,]+/ } ( ref $value eq 'ARRAY' ? @$value : $value );
 }
 
 =head1 IDENTITY
@@ -1453,7 +1608,7 @@ sub abstract ( $self, $method ) {
 }
 
 sub build                 ( $self, @ ) { return abstract( $self, 'build' ) }
-sub config_keys           ( $self, @ ) { return abstract( $self, 'config_keys' ) }
+sub block_keys            ( $self, @ ) { return abstract( $self, 'block_keys' ) }
 sub marker                ( $self, @ ) { return abstract( $self, 'marker' ) }
 sub client_module         ( $self, @ ) { return abstract( $self, 'client_module' ) }
 sub domain_exists         ( $self, @ ) { return abstract( $self, 'domain_exists' ) }

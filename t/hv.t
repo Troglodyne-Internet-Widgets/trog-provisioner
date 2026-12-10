@@ -48,6 +48,8 @@ use Provisioner::Cookbook();
 # Loaded so Test::MockModule has a package to attach to: Trog::HV requires its
 # backend lazily, and it is named only as a string below.
 use Trog::HV::Libvirt();
+use Trog::HV::Linode();    ## no critic (ProhibitUnusedImports) -- takes_key asks the class by name for its config_keys
+use JSON::Validator::Schema::Troglodyne();
 
 # Every subtest wants a hypervisor of its own, and new() hands back the last one
 # it built unless you ask for something different.
@@ -149,7 +151,7 @@ subtest 'the default domain directory is the basedir that the configuration name
 
 subtest 'a backend that leaves something out is told what' => sub {
     my @owed = qw{
-      build config_keys capacity client_module
+      build block_keys capacity client_module
       domain_exists annihilate_domain guest_names guest_ssh_ip nat_address on_nat_network
       snapshot_names snapshot_current_name create_snapshot revert_snapshot
       prepare_host release_seed guest_volumes prune_base_images uri guest_disks
@@ -492,6 +494,63 @@ subtest 'from_config reads provision.conf, the command line wins' => sub {
         qr/now[ ]static_nics,[ ]pool_cidr,[ ]which/,
         'and a key that the adapters replaced is refused, with what to name instead'
     );
+};
+
+subtest 'takes_key: the keys that a block of each backend reads' => sub {
+    my $libvirt = 'Trog::HV::Libvirt';
+    ok( Trog::HV->takes_key( $libvirt,  'libvirt_uri' ),    'the key of its marker, by its name in the file' );
+    ok( Trog::HV->takes_key( $libvirt,  'ip_db' ),          'a key of its config_keys' );
+    ok( Trog::HV->takes_key( $libvirt,  'reserve_memory' ), 'a limit, which every block has' );
+    ok( Trog::HV->takes_key( $libvirt,  'resolvers' ),      'and a key of the network' );
+    ok( Trog::HV->takes_key( $libvirt,  'gateway_br0' ),    'a key of an adapter, for a backend that reads static_nics' );
+    ok( !Trog::HV->takes_key( $libvirt, 'uri' ),            'not the name of its option, which the file does not use' );
+    ok( !Trog::HV->takes_key( $libvirt, 'linode_token' ),   'nor a key of another backend' );
+
+    ok( Trog::HV->takes_key( 'Trog::HV::Linode',  'region' ),      'a key of the other backend, for it' );
+    ok( !Trog::HV->takes_key( 'Trog::HV::Linode', 'gateway_br0' ), 'and no key of an adapter, because its guests get the adapters of its service' );
+};
+
+subtest 'key_schema: the schema of one key of a block' => sub {
+    my $libvirt = 'Trog::HV::Libvirt';
+    is( Trog::HV->key_schema( $libvirt,           'static_nics' )->{type}, 'array',   'a property of the backend' );
+    is( Trog::HV->key_schema( $libvirt,           'prefix_br0' )->{type},  'integer', 'the pattern that the key of an adapter matches' );
+    is( Trog::HV->key_schema( $libvirt,           'linode_token' ),        undef,     'and none for a key that the backend does not read' );
+    is( Trog::HV->key_schema( 'Trog::HV::Linode', 'prefix_br0' ),          undef,     'nor for the key of an adapter, to a backend with no static adapters' );
+};
+
+subtest 'block_schema: each backend describes the block of hypervisors.conf that it reads' => sub {
+    my $libvirt = Trog::HV->block_schema('Trog::HV::Libvirt');
+    is( $libvirt->{additionalProperties},                0,         'a block takes no key that the schema does not name' );
+    is( $libvirt->{properties}{libvirt_uri}{'x-option'}, 'uri',     'with the option of a key whose name differs from it' );
+    is( $libvirt->{properties}{max_memory}{type},        'integer', 'and a type for each key of the backend' );
+    is( $libvirt->{properties}{reserve_cpus}{type},      'integer', 'and for each key of every block' );
+    ok( $libvirt->{properties}{transfer_ip}{'x-reader'}, 'which marks the keys about the machine that reads the file' );
+    ok( !$libvirt->{properties}{resolvers}{'x-reader'},  'and not those about the hypervisor' );
+    is_deeply( [ sort keys %{ $libvirt->{patternProperties} } ], [qw{^gateway_. ^ip_addresses_. ^ip_pool_. ^prefix_.}], 'and the keys of an adapter, as patterns' );
+
+    my $validator = JSON::Validator::Schema::Troglodyne->new;
+    my %block     = ( libvirt_uri => 'qemu:///system', resolvers => ['192.0.2.1'], static_nics => ['br0'], gateway_br0 => '192.0.2.1' );
+    is_deeply( [ $validator->validate( \%block, $libvirt ) ], [], 'a block of the file validates against it' );
+    ok( scalar $validator->validate( { %block, bogus       => 1 },        $libvirt ), 'and a key that no backend reads does not' );
+    ok( scalar $validator->validate( { %block, gateway_br0 => 'nope' },   $libvirt ), 'nor a gateway that is not an address' );
+    ok( scalar $validator->validate( { %block, static_nics => ['b r0'] }, $libvirt ), 'nor a bridge that is not the name of a link' );
+
+    my $linode = Trog::HV->block_schema('Trog::HV::Linode');
+    ok( !exists $linode->{patternProperties},       'a backend that does not read static_nics takes no key of an adapter' );
+    ok( !exists $linode->{properties}{libvirt_uri}, 'nor a key of another backend' );
+
+    $libvirt->{properties}{bogus} = {};
+    ok( !Trog::HV->block_schema('Trog::HV::Libvirt')->{properties}{bogus}, 'and each call gets a schema of its own to change' );
+
+    my %key_of = Trog::HV::Libvirt->config_keys;
+    is( $key_of{uri},   'libvirt_uri', 'config_keys pairs an option with its key from the schema' );
+    is( $key_of{ip_db}, 'ip_db',       'and a key with no x-option with itself' );
+};
+
+subtest 'list_value: a list as hypervisors.conf gives it' => sub {
+    is_deeply( [ Trog::HV::list_value('br0') ],                 ['br0'],          'one item, which Config::Simple gives as a string' );
+    is_deeply( [ Trog::HV::list_value( [ 'br0', 'virbr1' ] ) ], [qw{br0 virbr1}], 'several, which it gives as an array' );
+    is_deeply( [ Trog::HV::list_value('br0  virbr1,') ],        [qw{br0 virbr1}], 'and blanks and a trailing comma make no empty item' );
 };
 
 subtest 'a bridge nothing can find says where to name it' => sub {

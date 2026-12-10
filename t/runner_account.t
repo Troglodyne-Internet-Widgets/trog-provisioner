@@ -23,6 +23,7 @@ use Test::More;
 use Capture::Tiny    qw{capture_stdout};
 use Test::MockModule qw{strict};
 use Test::Fatal      qw{exception};
+use Test::Deep       qw{cmp_bag};
 use File::Temp       qw{tempdir};
 use File::Slurper::Temp();
 use File::Which();
@@ -390,8 +391,8 @@ subtest 'a run makes the account, and a second run finds nothing to do' => sub {
     like( $said, qr/Done:[ ]0[ ]step/,                                            'and says so' );
     like( $said, qr{libvirt_uri:[ ]qemu\+ssh://runner\@hv[.]test[.]test/session}, 'it prints the hypervisors entry, with the account and its session in the URI' );
     unlike( $said, qr/partition/, 'and no partition, which a session cannot have' );
-    my ($account) = $said =~ m/^([ ]+account:\n(?:[ ]+\w+:[^\n]*\n)+)/m;
-    is( $account // q{}, qq{            account:\n                quota: 500G\n                cores: 4\n                io_weight: 50\n}, 'and the account block that makes bin/provision keep it so' );
+    my ($account) = $said =~ m/^[ ]+account:\n((?:[ ]+\w+:[^\n]*\n)+)/m;
+    cmp_bag( [ map { s/\A\s+//r } split m/\n/, $account // q{} ], [ 'quota: 500G', 'cores: 4', 'io_weight: 50' ], 'and the account block that makes bin/provision keep it so' );
 
     # A changed quota is one step, not a rebuild.
     $state->{root} = [];

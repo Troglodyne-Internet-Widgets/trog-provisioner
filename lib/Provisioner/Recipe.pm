@@ -24,6 +24,7 @@ use File::Slurper::Temp();
 use JSON::Validator::Schema::Troglodyne;
 use Mojo::JSON::Pointer();
 use Provisioner::Cookbook();
+use Trog::Hypervisors::Config();
 
 =head1 NAME
 
@@ -2111,6 +2112,28 @@ Returns a list of HashRef, one step each.
 
 sub outside_steps {
     return ();
+}
+
+=head3 $recipe->hvconf()
+
+Returns the path of the fleet definition that this guest was placed from, as
+given to the constructor, or the F<hypervisors.conf> of the configuration
+directory.  C<bin/new_config> gives every builder the file of its
+C<--hvconf>, so a recipe that reads the fleet reads the file that placement
+read.
+
+Takes no arguments.
+
+Returns Str, the path.
+
+    my $fleet = Trog::Hypervisors->load( $recipe->hvconf );
+
+=cut
+
+sub hvconf {
+    my ($self) = @_;
+
+    return $self->{hvconf} // Trog::Hypervisors::Config->default_path;
 }
 
 =head3 $recipe->hv()

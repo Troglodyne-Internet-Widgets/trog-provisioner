@@ -291,10 +291,102 @@ sub hypervisor {
 
     $self->backend_of($name);
 
-    return $self->{built}{$name} //= Trog::HV->candidate(
-        name => $name,
-        Trog::HV->options_from_block( $self->{blocks}{$name} ),
-    );
+    return $self->{built}{$name} //= $self->from_block( $name, $self->{blocks}{$name} );
+}
+
+=head2 from_block($name, $block)
+
+=over 4
+
+=item name - Str - what to call the hypervisor
+
+=item block - HashRef - the keys of a block of F<hypervisors.conf>, from the
+file or from elsewhere
+
+=back
+
+Builds the hypervisor that C<$block> describes, as C<hypervisor> builds one of
+the file, and does not make it current.  A block that does not come from the
+file, such as one that a recipe writes into the F<hypervisors.conf> of another
+machine, gets the checks of its backend here.  No backend connects to anything
+to build.
+
+Returns a Trog::HV.  Dies as C<candidate> of L<Trog::HV> does.
+
+    my $hv = Trog::Hypervisors->from_block( hv1 => { libvirt_uri => 'qemu+ssh://runner@hv1.test.test/session' } );
+
+=cut
+
+sub from_block ( $, $name, $block ) {
+    return Trog::HV->candidate( name => $name, Trog::HV->options_from_block($block) );
+}
+
+=head2 $fleet->filled($name, $block)
+
+=over 4
+
+=item name - Str - the name of a block, which the fleet may not have
+
+=item block - HashRef - the keys of a block for another F<hypervisors.conf>
+
+=back
+
+A copy of C<$block>, with each key that it does not have from the block
+C<$name> of the fleet.  A block for a machine that builds on a hypervisor of the
+fleet then names only what differs for that machine.
+
+It takes only a key that the backend of the block of the fleet reads, see
+C<takes_key> of L<Trog::HV>, and no key that C<block_schema> marks
+C<x-reader>, because that one is about the machine that reads the fleet, and
+not about the hypervisor.  It takes the pool, the addresses, the gateway and
+the prefix of an adapter only for an adapter in the C<static_nics> of the
+copy.  A key of C<$block> whose value is undef keeps the value of the fleet
+out, and is not in the copy.  When the fleet has no block C<$name>, the copy
+has only what C<$block> gives.
+
+Each value of a key that C<block_schema> types as an array is a list in the
+copy, see C<list_value> of L<Trog::HV>, so the copy validates against
+C<block_schema>.  That backend is the one of the block of the fleet, or of
+C<$block> when the fleet has no block C<$name>.
+
+Returns a HashRef, the copy.  Dies as C<backend_of> does, for a block of the
+fleet that names no backend or two.
+
+    my $runner = $fleet->filled( hv1 => { libvirt_uri => 'qemu+ssh://runner@hv1.test.test/session' } );
+
+=cut
+
+sub filled ( $self, $name, $block ) {
+    my %copy    = %$block;
+    my $from    = $self->{blocks}{$name};
+    my $backend = $from ? $self->backend_of($name) : Trog::HV->backend_for( Trog::HV->options_from_block($block) );
+
+    if ($from) {
+        my @takes;
+        foreach my $key ( sort keys %$from ) {
+            next if exists $copy{$key};
+            my $spec = Trog::HV->key_schema( $backend, $key );
+            push @takes, $key if $spec && !$spec->{'x-reader'};
+        }
+
+        $copy{$_} = $from->{$_} for grep { !m/$Trog::HV::NIC_KEY/ } @takes;
+
+        my %adapter = map { $_ => 1 } Trog::HV::list_value( $copy{static_nics} // [] );
+        foreach my $key ( grep { m/$Trog::HV::NIC_KEY/ } @takes ) {
+            my ($nic) = $key =~ m/$Trog::HV::NIC_KEY/;
+            $copy{$key} = $from->{$key} if $adapter{$nic};
+        }
+    }
+
+    delete @copy{ grep { !defined $copy{$_} } keys %copy };
+
+    # Config::Simple gives a string for a list of one.
+    foreach my $key ( sort keys %copy ) {
+        my $spec = Trog::HV->key_schema( $backend, $key ) // next;
+        $copy{$key} = [ Trog::HV::list_value( $copy{$key} ) ] if ( $spec->{type} // q{} ) eq 'array';
+    }
+
+    return \%copy;
 }
 
 =head2 $fleet->backend_of($name)

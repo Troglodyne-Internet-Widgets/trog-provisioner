@@ -28,6 +28,9 @@ use Clone      qw{clone};
 use Trog::Utils();
 use Trog::Patterns();
 use Trog::KnownHosts();
+use Trog::Hypervisors();
+use Trog::HV();
+use Trog::HV::Libvirt();
 
 =head1 Provisioner::Recipe::trogrunner
 
@@ -345,10 +348,11 @@ With a C<partition> or an C<account>, the runner counts only its own guests.  C<
 caps how many the partition holds, and C<cpu_overcommit> is the vCPUs for each
 of the cores that the slice gets.  The runner still refuses a guest when
 the whole hypervisor has no vCPUs left after C<reserve_cpus>, so it cannot take
-the room of the guests outside its partition.  Give the hypervisor block the
-C<reserve_memory>, C<reserve_cpus> and C<cpu_overcommit> of the block in the
-F<hypervisors.conf> of the operator, because the runner gets no other copy of
-them.  Without either, every limit counts every guest on the hypervisor, so
+the room of the guests outside its partition.  The runner gets no other copy of
+C<reserve_memory>, C<reserve_cpus> and C<cpu_overcommit> than its hypervisor
+block.  So the block takes each one that it does not name from the block of
+the same name in the F<hypervisors.conf> of the operator, see L</validate>.
+Without a C<partition> or an C<account>, every limit counts every guest on the hypervisor, so
 a C<max_guests> of a few refuses every build on a busy one.  A C<max_memory>
 without either is refused.
 
@@ -369,9 +373,6 @@ runner has a cap.
 =cut
 
 my $ED25519_BITS = 256;
-
-# The keys of the pool and the gateway of a static adapter.
-my $NIC_KEY = qr/\A (?:ip_pool|ip_addresses|gateway|prefix) _ ./;
 
 my $REPO = 'https://github.com/Troglodyne-Internet-Widgets/trog-provisioner.git';
 
@@ -497,75 +498,21 @@ sub args {
             },
 
             # Empty means that the runner is its own hypervisor, which is what
-            # libvirt does when nothing says otherwise.
+            # libvirt does when nothing says otherwise.  Each block is what
+            # Trog::HV::Libvirt reads of hypervisors.conf, and the account of
+            # the runner on that hypervisor, which bin/provision makes and
+            # bin/destroy takes away.  See ACCOUNTS.
             hypervisors => {
                 type                 => 'object',
                 default              => {},
-                additionalProperties => {
-                    type              => 'object',
-                    required          => [qw{libvirt_uri resolvers}],
-                    patternProperties => {
-                        '^ip_pool_'      => { type => 'array',   items   => { type => 'string' } },
-                        '^ip_addresses_' => { type => 'array',   items   => { type => 'string' } },
-                        '^gateway_'      => { type => 'string',  format  => 'ipv4' },
-                        '^prefix_'       => { type => 'integer', minimum => 8, maximum => 30 },
-                    },
-                    properties => {
-                        libvirt_uri => { type => 'string' },
+                additionalProperties => do {
+                    my $block = Trog::HV->block_schema('Trog::HV::Libvirt');
+                    $block->{required} = [qw{libvirt_uri resolvers}];
 
-                        # What a guest of this hypervisor asks.  The runner
-                        # writes them into the block of its hypervisors.conf,
-                        # see configured_resolvers in Trog::HV.
-                        resolvers  => { type => 'array', items => { type => 'string' }, minItems => 1 },
-                        pool_path  => { type => 'string' },
-                        pool_name  => { type => 'string' },
-                        partition  => { type => 'string' },
-                        domain_dir => { type => 'string' },
-
-                        # The fetch cache of the guests of this hypervisor, by
-                        # the address that they reach it at, because the ip
-                        # pool of the runner does not hold it.  See
-                        # configured_cache in Trog::HV.
-                        cache => { type => 'string' },
-
-                        # The address database of this hypervisor, on the
-                        # hypervisor, and the perl that opens it there.  A
-                        # remote one with a static pool must name ip_db, see
-                        # enrich.  See ONE DATABASE FOR EACH HYPERVISOR in
-                        # Provisioner::IPPool.
-                        ip_db   => { type => 'string' },
-                        ip_perl => { type => 'string' },
-
-                        # The adapters of a guest, and the pool and the
-                        # gateway of each static one.  See ADAPTERS in
-                        # Trog::HV::Libvirt.
-                        dhcp_nics      => { type => 'array', items => { type => 'string', pattern => "$Trog::Patterns::LINK_NAME" }, uniqueItems => 1 },
-                        static_nics    => { type => 'array', items => { type => 'string', pattern => "$Trog::Patterns::LINK_NAME" }, uniqueItems => 1 },
-                        reserve_memory => { type => 'integer' },
-                        reserve_cpus   => { type => 'integer' },
-                        reserve_disk   => { type => 'integer' },
-                        cpu_overcommit => { type => 'integer' },
-                        max_guests     => { type => 'integer' },
-                        max_memory     => { type => 'integer', minimum => 1 },
-
-                        # The account of the runner on this hypervisor, which
-                        # bin/provision makes and bin/destroy takes away.  See
-                        # ACCOUNTS.  The user is the one in libvirt_uri, and
-                        # the pool and the slice are the keys above.
-                        account => {
-                            type       => 'object',
-                            required   => [qw{quota}],
-                            properties => {
-                                quota => { type => 'string' },
-
-                                # Of the host, which the vCPUs of guests are
-                                # not.  See ACCOUNTS.
-                                cores     => { type => 'integer', minimum => 1 },
-                                io_weight => { type => 'integer' },
-                            },
-                            additionalProperties => 0,
-                        },
-                    },
+                    # The user is the one in libvirt_uri, and the pool is the
+                    # one of the block.
+                    $block->{properties}{account} = Trog::HV::Libvirt->account_schema;
+                    $block;
                 },
             },
 
@@ -617,22 +564,62 @@ sub formatters {
     );
 }
 
+=head3 validate
+
+Fills each block of C<hypervisors> from the block of the same name in the
+fleet definition of C<hvconf> of L<Provisioner::Recipe>, then validates as
+L<Provisioner::Recipe/validate> does.  A block of the runner then names only
+what differs for the runner, such as the user in C<libvirt_uri>, its pool or
+its C<account>.  The fill comes before the schema, so a key that the schema
+requires, such as C<resolvers>, can come from the fleet.
+
+C<filled> of L<Trog::Hypervisors> says which keys come from the fleet, and
+gives each list as a list.  Give a key as C<~> to keep the value of the fleet
+out.  L</enrich> then builds each block as the runner will, so the checks of the
+backend refuse a bad block here.
+
+=over 4
+
+=item opts - HASH - as for L<Provisioner::Recipe/validate>
+
+=back
+
+Returns a list of pairs, as L<Provisioner::Recipe/validate> returns them.
+
+    my %vars = $recipe->validate( %config, domain => 'runner.test.test' );
+
+=cut
+
+sub validate {
+    my ( $self, %opts ) = @_;
+    my $hypervisors = $opts{hypervisors};
+    return $self->SUPER::validate(%opts) unless ref $hypervisors eq 'HASH' && %$hypervisors;
+
+    my $fleet  = Trog::Hypervisors->load( $self->hvconf );
+    my %filled = %$hypervisors;
+    foreach my $name ( grep { ref $filled{$_} eq 'HASH' } keys %filled ) {
+        $filled{$name} = $fleet->filled( $name, $filled{$name} );
+    }
+
+    return $self->SUPER::validate( %opts, hypervisors => \%filled );
+}
+
 =head3 enrich
 
 Fills in the identity of the runner from the identity of the guest, and folds
 C<config> into the C<_global> of C<_base> in C<recipes>, which is where the
 runner reads it.  A setting left empty is left out, so that the runner falls
-back to its own answer for it rather than to an empty string.  The adapters,
-pools and gateways are each hypervisor's, in its block of the
-F<hypervisors.conf> of the runner, and C<nic_lines> holds the pool and gateway
-keys of each static adapter, each as a C<key> and a C<value>, for the template.
+back to its own answer for it rather than to an empty string.  Each block of
+C<hypervisors> gets C<lines>, each key of it that C<takes_key> of L<Trog::HV>
+says that the runner reads, as a C<key> and a C<value>, for the template.
 
 Splits the URI of each hypervisor into the host, user and port that
 C<ssh-keyscan> needs.  Dies if C<checkout_dir> or C<store> is not a relative
 path under the domain directory, or if a hypervisor URI has no host or is
 remote without ssh.  Also dies if a hypervisor asks for an C<account> and its
-URI is not a session, or gives a C<partition> with a session URI.  See
-L</ACCOUNTS>.
+URI is not a session, see L</ACCOUNTS>.  Builds each block with C<from_block>
+of L<Trog::Hypervisors>, and dies with what the backend refuses, such as a
+C<partition> with a session URI, naming the block.
 
 Returns the options, with what it filled in.
 
@@ -714,9 +701,13 @@ sub enrich {
           unless defined $transport;
         @{$block}{qw{ssh_host ssh_user ssh_port}} = @server;
 
-        # The pool and the gateway of each static adapter, as the block of
-        # hypervisors.conf names them, by a key that the template cannot know.
-        $block->{nic_lines} = [ map { +{ key => $_, value => ref $block->{$_} ? join( ', ', @{ $block->{$_} } ) : $block->{$_} } } sort grep { m/$NIC_KEY/ } keys %$block ];
+        # Each key of the block that the runner reads, which the template
+        # writes as it comes, libvirt_uri first.
+        my @written;
+        foreach my $key ( sort { ( $a ne 'libvirt_uri' ) <=> ( $b ne 'libvirt_uri' ) || $a cmp $b } keys %$block ) {
+            push @written, $key if Trog::HV->takes_key( 'Trog::HV::Libvirt', $key );
+        }
+        $block->{lines} = [ grep { $_->{value} ne q{} } map { +{ key => $_, value => ref $block->{$_} ? join( ', ', @{ $block->{$_} } ) : $block->{$_} } } @written ];
 
         # Trog::HV needs the filesystem of a remote hypervisor as well as its
         # libvirt, so the runner must reach it over ssh.  Find that out here,
@@ -724,17 +715,15 @@ sub enrich {
         die "trogrunner: hypervisor '$name' is remote, so its libvirt_uri needs an ssh transport, e.g. qemu+ssh://user\@$block->{ssh_host}/system\n"
           if $block->{ssh_host} && $transport ne 'ssh';
 
-        # OpenAPIv3 cannot make one key need another, and Trog::HV::Libvirt
-        # would refuse these only on the runner.
-        my $session = $block->{libvirt_uri} =~ m{/session\z};
-        die "trogrunner: hypervisor '$name' gives max_memory and no partition, and a budget of memory is that of a partition or a session.  reserve_memory already caps the host.\n"
-          if $block->{max_memory} && !$block->{partition} && !$session;
-        die "trogrunner: hypervisor '$name' gives a partition, and $block->{libvirt_uri} is a session, whose guests run in the user slice of its account\n"
-          if $block->{partition} && $session;
+        # The runner builds this block with the same checks, so a block that
+        # it would refuse is refused here, not twenty minutes into its build.
+        my $hv = eval { Trog::Hypervisors->from_block( $name, $block ) }
+          or die "trogrunner: hypervisor '$name' of " . ( $opts{domain} // 'the guest' ) . ", with what [$name] of " . $self->hvconf . " fills in, is refused: $@";
+        my $session = $hv->is_session;
 
         # Provisioner::IPPool refuses the same block on the runner, at its
         # first address.  guest_pools there counts every static adapter.
-        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor\n"
+        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . $self->hvconf . " names one.\n"
           if $block->{ssh_host} && !$block->{ip_db} && @{ $block->{static_nics} // [] };
 
         next unless $block->{account};

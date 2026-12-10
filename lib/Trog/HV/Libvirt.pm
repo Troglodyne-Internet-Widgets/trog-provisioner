@@ -101,6 +101,9 @@ my sub has_appliance ($hv) { return $hv->file_exists("$GUESTFS_APPLIANCE/README.
 # a hypervisor: see runner_account_steps.
 our $IP_DB_GROUP = 'trog-ippool';
 
+# A size that zfs reads, as the quota of the pool of a runner account.
+my $ZFS_SIZE = qr/\A \d+ [KMGTP]? \z/;
+
 # The transports that also give us a shell on the hypervisor.
 my %SSH_TRANSPORT = map { $_ => 1 } qw{ssh libssh libssh2};
 
@@ -121,22 +124,38 @@ fleet with a libvirt hypervisor finds out that it has the wrong one.
 
     my $module = $hv->client_module;
 
-=head2 config_keys
+=head2 block_keys
 
-Returns the pairs of constructor option and F<hypervisors.conf> key that this
-backend reads.  A block with C<libvirt_uri> in it is a block for this backend.
+Returns the F<hypervisors.conf> keys that this backend reads, each with its
+schema, as pairs: see L<Trog::HV/block_schema($backend)>.  A block with
+C<libvirt_uri> in it is a block for this backend.
 
-    my %key_of = $hv->config_keys;
+    my %spec_of = $hv->block_keys;
 
 =cut
 
 sub marker        { return 'uri' }
 sub client_module { return 'Sys::Virt' }
 
-sub config_keys {
+sub block_keys {
+    my $bridges = { type => 'array', items => { type => 'string', pattern => "$Trog::Patterns::LINK_NAME" }, uniqueItems => 1 };
     return (
-        uri => 'libvirt_uri',
-        map { $_ => $_ } qw{pool_path pool_name domain_dir dhcp_nics static_nics partition max_memory ip_db ip_perl},
+        libvirt_uri => { type => 'string', 'x-option' => 'uri' },
+        pool_path   => { type => 'string' },
+        pool_name   => { type => 'string' },
+        domain_dir  => { type => 'string' },
+
+        # The adapters of a guest.  See ADAPTERS.
+        dhcp_nics   => {%$bridges},
+        static_nics => {%$bridges},
+        partition   => { type => 'string' },
+        max_memory  => { type => 'integer', minimum => 1 },
+
+        # The address database of this hypervisor, on the hypervisor, and the
+        # perl that opens it there.  See ONE DATABASE FOR EACH HYPERVISOR in
+        # Provisioner::IPPool.
+        ip_db   => { type => 'string' },
+        ip_perl => { type => 'string' },
     );
 }
 
@@ -145,7 +164,7 @@ sub config_keys {
 =over 4
 
 =item given - HashRef - the options of the block: C<uri>, and the keys of
-L</config_keys>
+L</block_keys>
 
 =back
 
@@ -5522,6 +5541,37 @@ $user ALL=(root) NOPASSWD: $lease ^del ip [0-9.]+\$
 SUDOERS
 }
 
+=head2 account_schema
+
+An OpenAPIv3 schema of the limits of the account of a runner: C<quota>,
+C<cores> and C<io_weight>, which C<runner_account_plan> takes and checks.
+C<quota> is required, because an account is made with one.  The C<account>
+of a trogrunner block is this schema, and the options of
+F<bin/runner_account> are its properties.  The user and the pool of an
+account are not in it, because each caller has them from elsewhere.
+
+Returns a HashRef, new on each call.
+
+    my $schema = Trog::HV::Libvirt->account_schema;
+
+=cut
+
+sub account_schema {
+    return {
+        type                 => 'object',
+        required             => [qw{quota}],
+        additionalProperties => 0,
+        properties           => {
+            quota => { type => 'string', pattern => "$ZFS_SIZE" },
+
+            # Of the host, which the vCPUs of guests are not.  See
+            # runner_account_plan.
+            cores     => { type => 'integer', minimum => 1 },
+            io_weight => { type => 'integer', minimum => 1, maximum => 10_000 },
+        },
+    };
+}
+
 =head2 runner_account_plan(%args)
 
 =over 4
@@ -5578,7 +5628,7 @@ sub runner_account_plan {
     die "pool_name '$args{pool_name}' has to be letters, digits, _ and -\n" unless $args{pool_name} =~ m/\A[\w-]+\z/;
     die "pool_path '$args{pool_path}' has to be an absolute path of letters, digits, _ . and -\n"
       if $args{pool_path} !~ m{\A(?:/[\w.-]+)+\z} || $args{pool_path} =~ m{/[.]{1,2}(?:/|\z)};
-    die "quota '$args{quota}' is not a size zfs reads, such as 500G\n" if defined $args{quota} && $args{quota} !~ m/\A\d+[KMGTP]?\z/;
+    die "quota '$args{quota}' is not a size zfs reads, such as 500G\n" if defined $args{quota} && $args{quota} !~ $ZFS_SIZE;
 
     die "cores '$args{cores}' has to be a whole number of cores, 1 or more, such as 16\n"
       if defined $args{cores} && ( $args{cores} !~ m/\A\d+\z/ || $args{cores} < 1 );

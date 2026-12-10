@@ -142,6 +142,54 @@ subtest 'a name the file does not have is an error' => sub {
     like( $err, qr/hv1,[ ]hv2/,                      'and says what there is' );
 };
 
+subtest 'filled: a block of another machine takes what it leaves out from the fleet' => sub {
+    my $fleet = Trog::Hypervisors->load( fleet_of(<<'CONF') );
+[hv1]
+libvirt_uri    = qemu+ssh://root@hv1.example.test/system
+resolvers      = 192.0.2.1, 9.9.9.9
+static_nics    = br0, virbr1
+ip_pool_br0    = 192.0.2.0/28
+gateway_br0    = 192.0.2.1
+ip_pool_virbr1 = 10.9.0.128/25
+reserve_memory = 4096
+max_guests     = 20
+ip_db          = /var/lib/trog-provisioner/ips.db
+transfer_ip    = 192.0.2.9
+
+[linode1]
+linode_token = secret:linode/token/password
+region       = us-test
+CONF
+
+    my $mine   = { libvirt_uri => 'qemu+ssh://runner@hv1.example.test/session', static_nics => ['br0'], max_guests => 4, reserve_memory => undef };
+    my $filled = $fleet->filled( hv1 => $mine );
+
+    is( $filled->{libvirt_uri}, $mine->{libvirt_uri},               'a key that the block names is its own' );
+    is( $filled->{max_guests},  4,                                  'also where the fleet names another' );
+    is( $filled->{ip_db},       '/var/lib/trog-provisioner/ips.db', 'a key that it leaves out comes from the fleet' );
+    is_deeply( $filled->{resolvers},   [ '192.0.2.1', '9.9.9.9' ], 'as the file gives it' );
+    is_deeply( $filled->{ip_pool_br0}, ['192.0.2.0/28'],           'and so does the pool of an adapter that it uses, as a list although the file gives one value' );
+    ok( !exists $filled->{ip_pool_virbr1}, 'but not the pool of an adapter that it does not use' );
+    ok( !exists $filled->{reserve_memory}, 'and a key given as undef keeps the value of the fleet out' );
+    ok( !exists $filled->{transfer_ip},    'nor a key about the machine that reads the fleet' );
+    ok( exists $mine->{reserve_memory},    'without a change to the block it was given' );
+    is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', max_guests  => undef } ),                { libvirt_uri => 'qemu:///system' }, 'a name the fleet does not have fills nothing' );
+    is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', static_nics => 'br0' } )->{static_nics}, ['br0'],                             'but still gives a list as a list, by the backend of the block' );
+    is( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', bogus => 'a, b' } )->{bogus}, 'a, b', 'and leaves a key that the backend does not read for the schema to refuse' );
+
+    my $cloud = $fleet->filled( linode1 => { libvirt_uri => 'qemu:///system' } );
+    is( $cloud->{region}, 'us-test', 'a key of the backend of the block of the fleet' );
+
+    my $hv = Trog::Hypervisors->from_block( hv1 => $filled );
+    is( $hv->name, 'hv1', 'from_block builds the filled block' );
+    ok( $hv->is_session, 'as the block says' );
+    like(
+        exception { Trog::Hypervisors->from_block( hv1 => { %$filled, partition => '/machine/hv1' } ) },
+        qr/session[ ]of[ ]libvirt.*cannot[ ]have[ ]a[ ]partition/,
+        'and refuses what the backend refuses'
+    );
+};
+
 # --- Finding a guest that already exists -------------------------------------
 subtest 'hosting asks each hypervisor' => sub {
     my $fleet = Trog::Hypervisors->load( fleet_file() );
