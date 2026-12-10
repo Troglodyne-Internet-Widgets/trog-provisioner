@@ -637,18 +637,18 @@ sub check_suite {
 
     my @answers;
     foreach my $index ( "$dists/InRelease", "$dists/Release.gpg" ) {
-        my $res = fetch( $index, 'HEAD' );
+        my $res = fetch($index);
         return $seen{$dists} = 1 if $res->{success};
         push @answers, "$index answered $res->{status} $res->{reason}";
     }
     die "The apt source $name has no suite $suite: " . join( ', and ', @answers ) . ".\n";
 }
 
-=head2 fetch($url, $method)
+=head2 fetch($url)
 
-An L<HTTP::Tiny> response for C<$url>, by C<GET> unless C<$method> says
-otherwise.  The one place this module reaches the network, so a test replaces
-it.
+An L<HTTP::Tiny> response to a C<GET> of C<$url>.  It does not send
+C<HEAD>, because some archives refuse it for a file that a C<GET> returns.
+The one place this module reaches the network, so a test replaces it.
 
 A function, not a method.
 
@@ -656,19 +656,17 @@ A function, not a method.
 
 =item url - Str - the URL
 
-=item method - Str - optional: the method, C<GET> by default
-
 =back
 
 Returns HashRef, the response.
 
-    my $res = Provisioner::Packager::Deb::fetch( 'https://apt.test.test/ubuntu/dists/noble/InRelease', 'HEAD' );
+    my $res = Provisioner::Packager::Deb::fetch('https://apt.test.test/ubuntu/dists/noble/InRelease');
 
 =cut
 
 sub fetch {
-    my ( $url, $method ) = @_;
-    return HTTP::Tiny->new( timeout => 30 )->request( $method // 'GET', $url );
+    my ($url) = @_;
+    return HTTP::Tiny->new( timeout => 30 )->get($url);
 }
 
 1;

@@ -38,8 +38,8 @@ my ( %answer, %asked );
 my $mock = Test::MockModule->new('Provisioner::Packager::Deb');
 $mock->redefine(
     fetch => sub {
-        my ( $url, $method ) = @_;
-        $asked{ ( $method // 'GET' ) . " $url" }++;
+        my ($url) = @_;
+        $asked{$url}++;
         return exists $answer{$url}
           ? { success => 1, status => 200, reason => 'OK',        content => $answer{$url} }
           : { success => 0, status => 404, reason => 'Not Found', content => q{} };
@@ -116,9 +116,9 @@ Components: main contrib
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/vendor.gpg
 SOURCES
-    is( $file{'/etc/apt/preferences.d/vendor.pref'}{content},                   "Package: vendor-*\nPin: origin apt.vendor.test\nPin-Priority: 600\n", 'the pin names the host of the archive' );
-    is( $asked{'HEAD https://apt.vendor.test/debian/dists/unstable/InRelease'}, 1,                                                                     'each suite was asked for, without the doubled slash' );
-    is( scalar( grep { $_->{permissions} ne '0644' } @files ),                  0,                                                                     'every file is 0644' );
+    is( $file{'/etc/apt/preferences.d/vendor.pref'}{content},              "Package: vendor-*\nPin: origin apt.vendor.test\nPin-Priority: 600\n", 'the pin names the host of the archive' );
+    is( $asked{'https://apt.vendor.test/debian/dists/unstable/InRelease'}, 1,                                                                     'each suite was asked for, without the doubled slash' );
+    is( scalar( grep { $_->{permissions} ne '0644' } @files ),             0,                                                                     'every file is 0644' );
 };
 
 subtest 'files: a binary key' => sub {
@@ -163,7 +163,7 @@ subtest 'files: a suite signed by Release.gpg, with no InRelease' => sub {
     );
     my @files = Provisioner::Packager::Deb->files( source( name => 'detached', uri => 'https://apt.detached.test', key => 'https://apt.detached.test/key', suites => ['noble'] ) );
     ok( scalar( grep { $_->{path} eq '/etc/apt/sources.list.d/detached.sources' } @files ), 'is a suite that apt reads' );
-    is( $asked{'HEAD https://apt.detached.test/dists/noble/InRelease'}, 1, 'after it asked for InRelease first' );
+    is( $asked{'https://apt.detached.test/dists/noble/InRelease'}, 1, 'after it asked for InRelease first' );
 };
 
 subtest 'files: a key is fetched once' => sub {
@@ -174,8 +174,8 @@ subtest 'files: a key is fetched once' => sub {
     my $once = source( name => 'once', uri => 'https://apt.once.test', key => 'https://apt.once.test/key' );
     Provisioner::Packager::Deb->files($once);
     Provisioner::Packager::Deb->files($once);
-    is( $asked{'GET https://apt.once.test/key'},                     1, 'for two domains that name it' );
-    is( $asked{'HEAD https://apt.once.test/dists/stable/InRelease'}, 1, 'and so is each suite' );
+    is( $asked{'https://apt.once.test/key'},                    1, 'for two domains that name it' );
+    is( $asked{'https://apt.once.test/dists/stable/InRelease'}, 1, 'and so is each suite' );
 };
 
 # Keys that gpg makes here, and what gpg says their fingerprints are, so that
@@ -279,6 +279,17 @@ subtest 'forbid: a pin that keeps packages out, for one domain' => sub {
     my ($pin) = Provisioner::Packager::Deb->forbid( 'one.test', qw{apache2 ntp} );
     is( $pin->{path},    '/etc/apt/preferences.d/one.test-conflicts.pref',             'named for the domain, so a second domain on the guest keeps it' );
     is( $pin->{content}, "Package: apache2 ntp\nPin: release a=*\nPin-Priority: -1\n", 'below zero, from every archive' );
+};
+
+# The last subtest, because it puts back the fetch that the others fake.
+subtest 'check_suite: asks by GET, which every archive answers' => sub {
+    my @sent;
+    my $http = Test::MockModule->new('HTTP::Tiny');
+    $http->redefine( request => sub { push @sent, "$_[1] $_[2]"; return { success => 1, status => 200, reason => 'OK' } } );
+    $mock->unmock('fetch');
+
+    is( Provisioner::Packager::Deb::check_suite(qw{https://apt.get.test noble get}), 1, 'a suite whose index answers' );
+    is_deeply( \@sent, ['GET https://apt.get.test/dists/noble/InRelease'], 'is asked for once, by GET and not by HEAD, which some archives refuse' );
 };
 
 had_no_warnings();
