@@ -379,7 +379,7 @@ subtest 'a media name is fetched by the relay on 8080, and gets a certificate of
     $recipe->generate_files( $dir, domain => 'web.test.test', install_dir => '/bogus', script_dir => '/bogus/bin', %media );
     is( deployed( "$dir/nginx_relay_cert", 'media.web.test.test' ), 'root@10.8.0.197 install media.web.test.test', 'the deployer sends the certificate of the media name to the relay, at its address in the tunnel' );
     is( deployed( "$dir/nginx_relay_cert", 'web.test.test' ),       q{},                                           'and no other' );
-    like( File::Slurper::read_text("$dir/nginx.global.conf"), qr/listen[ ]8080[ ]default_server/, 'a guest with media names alone still listens for the relay' );
+    like( File::Slurper::read_text("$dir/nginx_proxied.conf"), qr/listen[ ]8080[ ]default_server/, 'a guest with media names alone still listens for the relay' );
 };
 
 # What the deployer at $script asks the relay for when letsencrypt runs it for
@@ -476,9 +476,9 @@ sub limited {
     my %opts = ( domain => 'web.test.test', install_dir => '/bogus', script_dir => '/bogus/bin', limits => \%limits );
     $recipe->generate_files( $dir, %opts );
     return {
-        fragment => [ grep { m/limits/ } split m/\n/, $recipe->render(%opts) ],
-        limits   => [ split m/\n/,                    File::Slurper::read_text("$dir/nginx_limits.conf") ],
-        zones    => [ split m/\n/,                    File::Slurper::read_text("$dir/nginx_limit_zones.conf") ],
+        fragment => [ grep { index( $_, 'limits' ) >= 0 } split m/\n/, $recipe->render(%opts) ],
+        limits   => [ split m/\n/,                                     File::Slurper::read_text("$dir/nginx_limits.conf") ],
+        zones    => [ split m/\n/,                                     File::Slurper::read_text("$dir/nginx_limit_zones.conf") ],
     };
 }
 
@@ -532,7 +532,7 @@ subtest 'each limit that is set goes to the vhost of the domain, with its counte
 
     my $rate = limited( rate => '5m' );
     is_deeply( $rate->{limits}, ['limit_rate 5m;'], 'a rate alone caps the bytes of each connection from the first one' ) or diag explain $rate->{limits};
-    is( scalar( grep { m/limit_zones/ } @{ $rate->{fragment} } ), 0, 'and needs no counter' );
+    is( scalar( grep { index( $_, 'limit_zones' ) >= 0 } @{ $rate->{fragment} } ), 0, 'and needs no counter' );
 
     my $bare = limited( requests => 10, rate_after => '10m' );
     is_deeply( $bare->{limits}, [ 'limit_req zone=req_web.test.test;', 'limit_req_status 429;' ], 'requests with no burst lets no request through early, and rate_after with no rate is ignored' ) or diag explain $bare->{limits};
@@ -563,6 +563,57 @@ subtest 'only the domain of the machine gives the backlog of a listening socket'
         is( $host{backlog},   32768, "$name gives the vhost of the machine its backlog" );
         is( $tenant{backlog}, 0,     'and the vhost of a tenant none' );
     }
+};
+
+# The global half runs once on a machine, with the settings of the domain that
+# built it first, so it cannot hold what only a tenant with public names needs.
+subtest 'the settings of the proxy go where the build of any domain of the machine writes them' => sub {
+    my $dir    = tempdir( CLEANUP => 1 );
+    my $recipe = Provisioner::Cookbook->load( 'nginx', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => $dir,
+        distro        => 'ubuntu',
+    );
+    my %opts = (
+        %VPN,
+        domain       => 'web.test.test',
+        install_dir  => '/bogus',
+        script_dir   => '/bogus/bin',
+        sites        => [qw{web.test.test other.web.test.test}],
+        public_names => publics( 'shop.web.test.test' => 'web.test.test' ),
+    );
+    $recipe->generate_files( $dir, %opts );
+    my $global = File::Slurper::read_text("$dir/nginx.global.conf");
+    unlike( $global, qr/default_server|set_real_ip_from/, 'the global half has none of them' );
+
+    my $proxied = File::Slurper::read_text("$dir/nginx_proxied.conf");
+    like( $proxied, qr/^set_real_ip_from[ ]10[.]8[.]0[.]192\/26;$/m, 'nginx believes the address that the proxy sends from the bin of the VPN' );
+    my $listen = qr/listen[ ]8443[ ]ssl[ ]proxy_protocol[ ]default_server;/;
+    like( $proxied, qr/$listen\s+ssl_reject_handshake[ ]on;/,            'an unknown name gets no handshake on 8443' );
+    like( $proxied, qr/listen[ ]8080[ ]default_server;\s+return[ ]444;/, 'and no reply on 8080' );
+
+    my @fragment = split m/\n/, $recipe->render(%opts);
+    is_deeply(
+        [ grep { m{^rm[ ].*/etc/nginx/proxied} } @fragment ],
+        [ map { "rm -f /etc/nginx/proxied/$_.443.conf /etc/nginx/proxied/$_.80.conf" } qw{web.test.test other.web.test.test} ],
+        'the build removes the listeners of its own vhosts only, and leaves those of the other domains of the machine'
+    );
+    ok( ( grep { $_ eq 'install -o root -g root -m 0644 nginx_proxied.conf /etc/nginx/conf.d/proxied.conf' } @fragment ), 'and installs the settings of the proxy' );
+
+    # A guest that an older build made has the same lines at the end of its
+    # global.conf, and two default servers on one port stop nginx.
+    # Through make, because the fragment is the recipe of a make target.
+    my ($strip) = grep { m/sed[ ]-i/ && m{global[.]conf} } @fragment;
+    my $old = "$dir/global.conf";
+    File::Slurper::Temp::write_text( $old,            "$global\n$proxied" );
+    File::Slurper::Temp::write_text( "$dir/Makefile", "strip:\n\t" . ( $strip =~ s{/etc/nginx/conf[.]d/global[.]conf}{$old}gr ) . "\n" );
+    IPC::Run3::run3( [ qw{make -s -C}, $dir, 'strip' ], \undef, \my $out, \my $err );
+    is( $?,                             0,           'the old lines can be taken out of global.conf' ) or diag $err;
+    is( File::Slurper::read_text($old), "$global\n", 'and only those go' );
+
+    # A new recipe, because one keeps the options that it validated first.
+    my $bare = Provisioner::Cookbook->load( 'nginx', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => $dir, distro => 'ubuntu' );
+    unlike( $bare->render( %opts, public_names => {} ), qr/nginx_proxied/, 'a domain without public names installs none of it' );
 };
 
 Test::NoWarnings::had_no_warnings();

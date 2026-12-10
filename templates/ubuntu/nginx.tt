@@ -10,11 +10,20 @@ printf 'server_name %s;\n' '[% domain_names.join(' ') %]' > /etc/nginx/names/[% 
     and 80 for a proxy: a listener, and the names that it answers for there.
     The proxy says who the client is in a PROXY header on 8443, and in
     X-Forwarded-For on 8080.  A vhost includes the file of its name if there is one.
-    Provisioner::Recipe::nginx has the whole account. -%]
-rm -rf /etc/nginx/proxied
+    Provisioner::Recipe::nginx has the whole account.  Only the files of the
+    vhosts of this domain go, because other domains of the machine write
+    theirs here too. -%]
 mkdir -p /etc/nginx/proxied
+[% FOR vhost IN sites -%]
+rm -f /etc/nginx/proxied/[% vhost %].443.conf /etc/nginx/proxied/[% vhost %].80.conf
+[% END -%]
 [% IF proxied_http -%]
 install -o root -g root -m 0644 nginx_proxy_ufw.conf /etc/ufw/applications.d/nginx-proxy
+[%# The same for every domain of the machine, so the build of any of them
+    can write it.  A global.conf from an older build can end with the same
+    lines, which would make a second default server on each port. -%]
+install -o root -g root -m 0644 nginx_proxied.conf /etc/nginx/conf.d/proxied.conf
+! test -f /etc/nginx/conf.d/global.conf || sed -i '/^set_real_ip_from /,$$d' /etc/nginx/conf.d/global.conf
 [% FOR vhost IN proxied_http.keys().sort() -%]
 [% IF proxied.$vhost.defined() -%]
 printf '%s\n' 'listen 8443 ssl proxy_protocol;'[% IF proxied.$vhost.size() %] 'server_name [% proxied.$vhost.join(' ') %];'[% END %] > /etc/nginx/proxied/[% vhost %].443.conf

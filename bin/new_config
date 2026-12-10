@@ -291,6 +291,10 @@ our %MACHINE_LISTENERS;
 # the host and the recipe.  See handle_domain.
 our %MACHINE_SECRETS;
 
+# The home of the admin on each guest, keyed by the guest's own domain.
+# cloud-init makes it once, from the settings of the host.  See handle_domain.
+our %MACHINE_HOME;
+
 =head2 salvage_gaps()
 
 Returns the salvages of the last C<main> that got nothing from a guest that
@@ -1021,7 +1025,12 @@ sub handle_domain {
     $rconf->{$domain} = Provisioner::Cookbook->domain_config( $domain, $rconf );
     delete $rconf->{_base};
 
-    $global_config->{admin_home} = Provisioner::Cookbook->admin_home( %$global_config, domain => $fqdn );
+    if ($depends_on) {
+        $global_config->{admin_home} = $MACHINE_HOME{$depends_on} // Provisioner::Cookbook->admin_home( %$global_config, domain => $depends_on );
+    }
+    else {
+        $global_config->{admin_home} = $MACHINE_HOME{$domain} = Provisioner::Cookbook->admin_home( %$global_config, domain => $fqdn );
+    }
     if ( my $share = share_over( $global_config->{admin_home}, $rconf->{$domain}{mounts} ) ) {
         die "The home of $admin_user on $fqdn, $global_config->{admin_home}, is under the share that mounts at $share.\n" . "cloud-init makes the home before the mounts recipe runs, so the share would hide it.  Install the domain outside every share.\n";
     }

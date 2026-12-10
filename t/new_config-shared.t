@@ -405,4 +405,19 @@ subtest 'a tenant places the secrets of its host that the global half of a recip
     ok( $held->($domains)->{"/bogus/$TENANT.key"},       'and still its own' );
 };
 
+# cloud-init makes the home of the admin once, from the settings of the host,
+# and the recipes of a tenant write the dotfiles of the admin there.
+subtest 'the home of the admin on a tenant is the one that its host made' => sub {
+    my $tmpdir = tempdir( CLEANUP => 1 );
+    my ( $err, $domains ) = generate( tmpdir => $tmpdir, global => { install_dir => '/bogus/hosts' }, host => { adminconfig => { skel => "/bogus/dotfiles" } }, tenant => { adminconfig => { skel => "/bogus/dotfiles" } } );
+    is( $err, undef, 'the generation runs to the end' ) or return diag $err;
+
+    my $home = sub ($domain) {
+        my ($said) = File::Slurper::read_text("$domains/$domain/t/adminconfig.t") =~ m/is\(\$home,\s*'([^']*)'/;
+        return $said;
+    };
+    is( $home->($HOST),   "/bogus/hosts/$HOST", 'the admin runs the host, so its home is the directory of the host' );
+    is( $home->($TENANT), "/bogus/hosts/$HOST", 'and the guest test of the tenant expects the same home' );
+};
+
 done_testing;

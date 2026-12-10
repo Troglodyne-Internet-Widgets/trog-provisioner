@@ -1,0 +1,20 @@
+[%# What every domain of the machine that has public names needs once at the
+    level of http.  The address in a PROXY header, or in X-Forwarded-For where a
+    server on 8080 says so, believed only from proxy_from.  A connection
+    without the header keeps its own address.  A name that no vhost answers for
+    on the ports of the proxy gets no certificate and no page.  See
+    Provisioner::Recipe::nginx. -%]
+[% FOR net IN proxy_from -%]
+set_real_ip_from [% net %];
+[% END -%]
+real_ip_header proxy_protocol;
+
+server {
+    listen 8443 ssl proxy_protocol default_server;
+    ssl_reject_handshake on;
+}
+
+server {
+    listen 8080 default_server;
+    return 444;
+}
