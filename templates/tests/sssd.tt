@@ -9,6 +9,11 @@ is($status, 'active', 'sssd is running');
 
 ok(-f '/etc/sssd/sssd.conf', 'sssd config exists');
 
+my $domains = `sssctl domain-list 2>&1`;
+like($domains, qr/^LDAP$/m, 'sssctl runs, to say whether sssd is online') or diag $domains;
+my $cache_help = `sss_cache --help 2>&1`;
+is($? >> 8, 0, 'and sss_cache runs, to clear what sssd cached') or diag $cache_help;
+
 my $mode = (stat('/etc/sssd/sssd.conf'))[2];
 is($mode & 0777, 0600, 'sssd.conf has mode 0600');
 
