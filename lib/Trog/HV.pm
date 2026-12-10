@@ -503,6 +503,33 @@ sub options_from_block {
     return %opts;
 }
 
+=head2 takes_key($backend, $key)
+
+=over 4
+
+=item backend - Str - the class of a backend, as C<backends> returns it
+
+=item key - Str - a key of F<hypervisors.conf>
+
+=back
+
+Whether a block for C<$backend> reads C<$key>: a key of its C<config_keys>, or
+one of the keys that this class reads of every block, see
+L</options_from_block($block)>.  A key of L</NIC_KEY> counts only for a backend
+that reads C<static_nics>.
+
+Returns Bool.
+
+    my $reads = Trog::HV->takes_key( 'Trog::HV::Libvirt', 'ip_db' );
+
+=cut
+
+sub takes_key ( $, $backend, $key ) {
+    my %file_key = $backend->config_keys;
+    return 1 if any { $_ eq $key } values %file_key, @LIMIT_KEYS, @TRANSFER_KEYS, @NETWORK_KEYS;
+    return $file_key{static_nics} && $key =~ m/$NIC_KEY/ ? 1 : 0;
+}
+
 =head2 from_config($config, %override)
 
 =over 4
@@ -669,7 +696,30 @@ name it.
 
 sub setting_list ( $self, $name ) {
     my $said = $self->setting($name) // return;
-    return grep { $_ ne q{} } map { split m/[\s,]+/ } ( ref $said eq 'ARRAY' ? @$said : $said );
+    return list_value($said);
+}
+
+=head2 list_value($value)
+
+=over 4
+
+=item value - Str|ArrayRef - a value of a key of F<hypervisors.conf> that holds
+a list
+
+=back
+
+The items of a list as F<hypervisors.conf> gives it.  Config::Simple gives an
+array for a value with commas, and a string for a value with none.  A string
+can still hold several items separated by blanks.  A function, not a method.
+
+Returns a list of Str, with no empty item.
+
+    my @nics = Trog::HV::list_value('br0, virbr1');
+
+=cut
+
+sub list_value ($value) {
+    return grep { $_ ne q{} } map { split m/[\s,]+/ } ( ref $value eq 'ARRAY' ? @$value : $value );
 }
 
 =head1 IDENTITY

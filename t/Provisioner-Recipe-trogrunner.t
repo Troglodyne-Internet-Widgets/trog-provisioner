@@ -292,6 +292,15 @@ subtest 'a block of the runner takes what it leaves out from the block of the fl
     unlike( $conf, qr/virbr1/,               'so the pool of an adapter that it does not use stays out' );
     unlike( $conf, qr/^reserve_memory\s+=/m, 'and a key given as ~ keeps the value of the fleet out' );
 
+    # A session cannot have a partition, so the one of the fleet is refused
+    # by the checks of the runner, with the block named.
+    my %session = ( %runner, libvirt_uri => 'qemu+ssh://runner@hv1.test.test:2222/session' );
+    delete $session{partition};
+    my $inherited = ( exception { built( hypervisors => { hv1 => \%session } ) } ) // q{};
+    like( $inherited, qr/hypervisor[ ]'hv1'[ ]of[ ]\Q$DOMAIN\E,[ ]with[ ]what[ ]\[hv1\]/, 'a block that the runner would refuse is refused here, with where it came from' );
+    like( $inherited, qr/cannot[ ]have[ ]a[ ]partition/,                                  'and why' );
+    is( exception { built( hypervisors => { hv1 => { %session, partition => undef } } ) }, undef, 'and a ~ keeps the partition of the fleet out' );
+
     File::Slurper::Temp::write_text( $fleet_conf, $fleet =~ s/^ip_db.*\n//mr );
     my $refused = ( exception { built( hypervisors => { hv1 => \%runner } ) } ) // q{};
     like( $refused, qr/hv1.*needs[ ]an[ ]ip_db/,                                 'with neither, it is refused' );

@@ -28,7 +28,8 @@ use Clone      qw{clone};
 use Trog::Utils();
 use Trog::Patterns();
 use Trog::KnownHosts();
-use Trog::Hypervisors::Config();
+use Trog::Hypervisors();
+use Trog::HV();
 
 =head1 Provisioner::Recipe::trogrunner
 
@@ -372,9 +373,6 @@ runner has a cap.
 
 my $ED25519_BITS = 256;
 
-# The keys of the pool and the gateway of a static adapter.
-my $NIC_KEY = qr/\A (?:ip_pool|ip_addresses|gateway|prefix) _ ./;
-
 my $REPO = 'https://github.com/Troglodyne-Internet-Widgets/trog-provisioner.git';
 
 my $GUEST_KEYS = qr/(?: \A \z | $Trog::Patterns::SSHD_PATH )/;
@@ -628,12 +626,11 @@ what differs for the runner, such as the user in C<libvirt_uri>, its pool or
 its C<account>.  The fill comes before the schema, so a key that the schema
 requires, such as C<resolvers>, can come from the fleet.
 
-A block takes a key from the fleet only when it does not have the key.  Give
-the key as C<~> to keep the value of the fleet out.  It takes only the keys
-that the schema of a block names.  The pool, the addresses, the gateway and
-the prefix of an adapter come only for an adapter in the C<static_nics> of the
-block, after the fill.  A value that F<hypervisors.conf> gives once, where the
-schema wants a list, becomes a list of one.
+C<filled> of L<Trog::Hypervisors> says which keys come from the fleet.  Give a
+key as C<~> to keep the value of the fleet out.  A value of the fleet where the
+schema wants a list becomes one, as C<list_value> of L<Trog::HV> reads it.
+L</enrich> then builds each block as the runner will, so the checks of the
+backend refuse a bad block here.
 
 =over 4
 
@@ -654,36 +651,21 @@ sub validate {
 
     my %args   = $self->args();
     my $schema = $args{properties}{hypervisors}{additionalProperties};
-    my $fleet  = Trog::Hypervisors::Config->load( Trog::Hypervisors::Config->default_path );
+    my $fleet  = Trog::Hypervisors->load( Trog::Hypervisors->default_path );
 
     my %filled;
     foreach my $name ( keys %$hypervisors ) {
-        my $mine = $hypervisors->{$name};
-        $filled{$name} = $mine;
-        next unless ref $mine eq 'HASH';
+        my $block = $hypervisors->{$name};
+        $filled{$name} = $block;
+        next unless ref $block eq 'HASH';
 
-        my %block = %$mine;
-        my $from  = $fleet->block($name);
-        $filled{$name} = \%block;
-
-        my $take = sub ( $key, $type ) {
-            return if exists $block{$key} || !exists $from->{$key};
-            my $value = $from->{$key};
-            $block{$key} = $type eq 'array' && ref $value ne 'ARRAY' ? [$value] : $value;
-        };
-        foreach my $key ( sort keys %{ $schema->{properties} } ) {
-            $take->( $key, $schema->{properties}{$key}{type} // q{} );
+        $block = $filled{$name} = $fleet->filled( $name, $block );
+        foreach my $key ( keys %$block ) {
+            my ($pattern) = grep { $key =~ m/$_/ } sort keys %{ $schema->{patternProperties} };
+            my $spec = $schema->{properties}{$key} // ( defined $pattern ? $schema->{patternProperties}{$pattern} : undef );
+            next if !$spec || ( $spec->{type} // q{} ) ne 'array' || ref $block->{$key} eq 'ARRAY';
+            $block->{$key} = [ Trog::HV::list_value( $block->{$key} ) ];
         }
-
-        foreach my $nic ( @{ $block{static_nics} // [] } ) {
-            foreach my $pattern ( sort keys %{ $schema->{patternProperties} } ) {
-                ( my $prefix = $pattern ) =~ s/\A\^//;
-                $take->( "$prefix$nic", $schema->{patternProperties}{$pattern}{type} );
-            }
-        }
-
-        # A ~ has kept the value of the fleet out, and the schema takes no null.
-        delete @block{ grep { !defined $block{$_} } keys %block };
     }
 
     return $self->SUPER::validate( %opts, hypervisors => \%filled );
@@ -703,8 +685,9 @@ Splits the URI of each hypervisor into the host, user and port that
 C<ssh-keyscan> needs.  Dies if C<checkout_dir> or C<store> is not a relative
 path under the domain directory, or if a hypervisor URI has no host or is
 remote without ssh.  Also dies if a hypervisor asks for an C<account> and its
-URI is not a session, or gives a C<partition> with a session URI.  See
-L</ACCOUNTS>.
+URI is not a session, see L</ACCOUNTS>.  Builds each block with C<from_block>
+of L<Trog::Hypervisors>, and dies with what the backend refuses, such as a
+C<partition> with a session URI, naming the block.
 
 Returns the options, with what it filled in.
 
@@ -788,7 +771,7 @@ sub enrich {
 
         # The pool and the gateway of each static adapter, as the block of
         # hypervisors.conf names them, by a key that the template cannot know.
-        $block->{nic_lines} = [ map { +{ key => $_, value => ref $block->{$_} ? join( ', ', @{ $block->{$_} } ) : $block->{$_} } } sort grep { m/$NIC_KEY/ } keys %$block ];
+        $block->{nic_lines} = [ map { +{ key => $_, value => ref $block->{$_} ? join( ', ', @{ $block->{$_} } ) : $block->{$_} } } sort grep { m/$Trog::HV::NIC_KEY/ } keys %$block ];
 
         # Trog::HV needs the filesystem of a remote hypervisor as well as its
         # libvirt, so the runner must reach it over ssh.  Find that out here,
@@ -796,17 +779,15 @@ sub enrich {
         die "trogrunner: hypervisor '$name' is remote, so its libvirt_uri needs an ssh transport, e.g. qemu+ssh://user\@$block->{ssh_host}/system\n"
           if $block->{ssh_host} && $transport ne 'ssh';
 
-        # OpenAPIv3 cannot make one key need another, and Trog::HV::Libvirt
-        # would refuse these only on the runner.
-        my $session = $block->{libvirt_uri} =~ m{/session\z};
-        die "trogrunner: hypervisor '$name' gives max_memory and no partition, and a budget of memory is that of a partition or a session.  reserve_memory already caps the host.\n"
-          if $block->{max_memory} && !$block->{partition} && !$session;
-        die "trogrunner: hypervisor '$name' gives a partition, and $block->{libvirt_uri} is a session, whose guests run in the user slice of its account.  If the partition is the one of [$name] in hypervisors.conf, give partition: ~ to keep it out.\n"
-          if $block->{partition} && $session;
+        # The runner builds this block with the same checks, so a block that
+        # it would refuse is refused here, not twenty minutes into its build.
+        my $hv = eval { Trog::Hypervisors->from_block( $name, $block ) }
+          or die "trogrunner: hypervisor '$name' of " . ( $opts{domain} // 'the guest' ) . ", with what [$name] of " . Trog::Hypervisors->default_path . " fills in, is refused: $@";
+        my $session = $hv->is_session;
 
         # Provisioner::IPPool refuses the same block on the runner, at its
         # first address.  guest_pools there counts every static adapter.
-        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . Trog::Hypervisors::Config->default_path . " names one.\n"
+        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . Trog::Hypervisors->default_path . " names one.\n"
           if $block->{ssh_host} && !$block->{ip_db} && @{ $block->{static_nics} // [] };
 
         next unless $block->{account};

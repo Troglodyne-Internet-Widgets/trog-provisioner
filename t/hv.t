@@ -48,6 +48,7 @@ use Provisioner::Cookbook();
 # Loaded so Test::MockModule has a package to attach to: Trog::HV requires its
 # backend lazily, and it is named only as a string below.
 use Trog::HV::Libvirt();
+use Trog::HV::Linode();    ## no critic (ProhibitUnusedImports) -- takes_key asks the class by name for its config_keys
 
 # Every subtest wants a hypervisor of its own, and new() hands back the last one
 # it built unless you ask for something different.
@@ -492,6 +493,26 @@ subtest 'from_config reads provision.conf, the command line wins' => sub {
         qr/now[ ]static_nics,[ ]pool_cidr,[ ]which/,
         'and a key that the adapters replaced is refused, with what to name instead'
     );
+};
+
+subtest 'takes_key: the keys that a block of each backend reads' => sub {
+    my $libvirt = 'Trog::HV::Libvirt';
+    ok( Trog::HV->takes_key( $libvirt,  'libvirt_uri' ),    'the key of its marker, by its name in the file' );
+    ok( Trog::HV->takes_key( $libvirt,  'ip_db' ),          'a key of its config_keys' );
+    ok( Trog::HV->takes_key( $libvirt,  'reserve_memory' ), 'a limit, which every block has' );
+    ok( Trog::HV->takes_key( $libvirt,  'resolvers' ),      'and a key of the network' );
+    ok( Trog::HV->takes_key( $libvirt,  'gateway_br0' ),    'a key of an adapter, for a backend that reads static_nics' );
+    ok( !Trog::HV->takes_key( $libvirt, 'uri' ),            'not the name of its option, which the file does not use' );
+    ok( !Trog::HV->takes_key( $libvirt, 'linode_token' ),   'nor a key of another backend' );
+
+    ok( Trog::HV->takes_key( 'Trog::HV::Linode',  'region' ),      'a key of the other backend, for it' );
+    ok( !Trog::HV->takes_key( 'Trog::HV::Linode', 'gateway_br0' ), 'and no key of an adapter, because its guests get the adapters of its service' );
+};
+
+subtest 'list_value: a list as hypervisors.conf gives it' => sub {
+    is_deeply( [ Trog::HV::list_value('br0') ],                 ['br0'],          'one item, which Config::Simple gives as a string' );
+    is_deeply( [ Trog::HV::list_value( [ 'br0', 'virbr1' ] ) ], [qw{br0 virbr1}], 'several, which it gives as an array' );
+    is_deeply( [ Trog::HV::list_value('br0  virbr1,') ],        [qw{br0 virbr1}], 'and blanks and a trailing comma make no empty item' );
 };
 
 subtest 'a bridge nothing can find says where to name it' => sub {
