@@ -135,8 +135,8 @@ Active response is off.  fail2ban stays, and the manager blocks nothing.
 The manager mails only the alerts of the rules that do the jobs of the log
 watchers.  See L</The rules that replace the log watchers>.
 
-syscheck and rootcheck are off on the manager, so the collector has no scan
-for rootkits.  See L<Provisioner::Recipe::cron/Where OSSEC watches the guest>.
+syscheck is off on the manager.  rootcheck is on there, as in the agents.
+See L</The rules that replace the log watchers>.
 
 =head2 The rules that replace the log watchers
 
@@ -155,9 +155,12 @@ admin, and the addresses that the keys of root accept.  So the agent runs it,
 and the rule raises an alert on what it prints.  When C<watches> is true, cron
 does not run it either.
 
-The agent also runs rootcheck in place of rkhunter, and one more rule mails
-what rootcheck finds.  The children of rule 510 in the package take the scan
-messages and the findings on Windows, so the rule gets the findings on Linux.
+The agent also runs rootcheck in place of rkhunter.  The manager runs it
+too, on the collector, with the same scans, which are the ones that the
+configuration of the package names.  One more rule mails what rootcheck finds,
+on a guest or on the collector.  The children of rule 510 in the package take
+the scan messages and the findings on Windows, so the rule gets the findings on
+Linux.
 Rule 510 matches a finding only the first time the manager sees it, so a
 finding that stays mails once.
 

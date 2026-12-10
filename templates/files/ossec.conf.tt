@@ -47,14 +47,18 @@
   <active-response/>
   <localfile/>
 
-  <!-- The agents do these.  The manager reads logs only.  alert_new_files
+  <!-- The agents run syscheck, and the manager does not.  alert_new_files
        is for the agents: analysisd raises an alert for a file that syscheck
        sees for the first time only when it is on. -->
   <syscheck>
     <disabled>yes</disabled>
     <alert_new_files>yes</alert_new_files>
   </syscheck>
+
+  <!-- rootcheck scans the collector, as the agent scans its guest, with the
+       scans that the package names.  watchers_rules.xml mails what it finds
+       here as it does for an agent. -->
   <rootcheck>
-    <disabled>yes</disabled>
+    <disabled>no</disabled>
   </rootcheck>
 </ossec_config>

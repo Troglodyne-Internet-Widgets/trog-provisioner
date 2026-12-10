@@ -98,10 +98,11 @@ change, an upgrade included, so most of its alerts go to the dashboard and not
 to mail.  The manager mails the ones for the programs that no package owns and
 for the account files.
 
-No guest runs rkhunter.  So the collector, which runs the manager and no
-agent, has no scan for rootkits.  Neither has a guest that ships its logs
-nowhere, or somewhere outside this installation.  L<Provisioner::Recipe::lynis>
-audits the hardening of a guest, and does not look for rootkits.
+No guest runs rkhunter.  The collector runs the manager and no agent, and the
+manager runs rootcheck there itself, as L<Provisioner::Recipe::ossec> says.  A
+guest that ships its logs nowhere, or somewhere outside this installation, has
+no scan for rootkits.  L<Provisioner::Recipe::lynis> audits the hardening of a
+guest, and does not look for rootkits.
 
 They also run each configured C<root_scripts> entry, from a PATH that starts
 with C<script_dir>.  The service user runs each C<user_scripts> entry, from a
