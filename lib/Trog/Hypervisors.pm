@@ -336,7 +336,9 @@ C<$name> of the fleet.  A block for a machine that builds on a hypervisor of the
 fleet then names only what differs for that machine.
 
 It takes only a key that the backend of the block of the fleet reads, see
-C<takes_key> of L<Trog::HV>.  It takes the pool, the addresses, the gateway and
+C<takes_key> of L<Trog::HV>, and no key that C<block_schema> marks
+C<x-reader>, because that one is about the machine that reads the fleet, and
+not about the hypervisor.  It takes the pool, the addresses, the gateway and
 the prefix of an adapter only for an adapter in the C<static_nics> of the
 copy.  A key of C<$block> whose value is undef keeps the value of the fleet
 out, and is not in the copy.  When the fleet has no block C<$name>, the copy
@@ -355,9 +357,11 @@ sub filled ( $self, $name, $block ) {
 
     if ($from) {
         my $backend = $self->backend_of($name);
+        my $schema  = Trog::HV->block_schema($backend);
         my @takes;
         foreach my $key ( sort keys %$from ) {
-            push @takes, $key if !exists $copy{$key} && Trog::HV->takes_key( $backend, $key );
+            next if exists $copy{$key} || ( $schema->{properties}{$key} // {} )->{'x-reader'};
+            push @takes, $key if Trog::HV->takes_key( $backend, $key );
         }
 
         $copy{$_} = $from->{$_} for grep { !m/$Trog::HV::NIC_KEY/ } @takes;

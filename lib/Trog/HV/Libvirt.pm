@@ -121,22 +121,38 @@ fleet with a libvirt hypervisor finds out that it has the wrong one.
 
     my $module = $hv->client_module;
 
-=head2 config_keys
+=head2 block_keys
 
-Returns the pairs of constructor option and F<hypervisors.conf> key that this
-backend reads.  A block with C<libvirt_uri> in it is a block for this backend.
+Returns the F<hypervisors.conf> keys that this backend reads, each with its
+schema, as pairs: see L<Trog::HV/block_schema($backend)>.  A block with
+C<libvirt_uri> in it is a block for this backend.
 
-    my %key_of = $hv->config_keys;
+    my %spec_of = $hv->block_keys;
 
 =cut
 
 sub marker        { return 'uri' }
 sub client_module { return 'Sys::Virt' }
 
-sub config_keys {
+sub block_keys {
+    my $bridges = { type => 'array', items => { type => 'string', pattern => "$Trog::Patterns::LINK_NAME" }, uniqueItems => 1 };
     return (
-        uri => 'libvirt_uri',
-        map { $_ => $_ } qw{pool_path pool_name domain_dir dhcp_nics static_nics partition max_memory ip_db ip_perl},
+        libvirt_uri => { type => 'string', 'x-option' => 'uri' },
+        pool_path   => { type => 'string' },
+        pool_name   => { type => 'string' },
+        domain_dir  => { type => 'string' },
+
+        # The adapters of a guest.  See ADAPTERS.
+        dhcp_nics   => {%$bridges},
+        static_nics => {%$bridges},
+        partition   => { type => 'string' },
+        max_memory  => { type => 'integer', minimum => 1 },
+
+        # The address database of this hypervisor, on the hypervisor, and the
+        # perl that opens it there.  See ONE DATABASE FOR EACH HYPERVISOR in
+        # Provisioner::IPPool.
+        ip_db   => { type => 'string' },
+        ip_perl => { type => 'string' },
     );
 }
 
@@ -145,7 +161,7 @@ sub config_keys {
 =over 4
 
 =item given - HashRef - the options of the block: C<uri>, and the keys of
-L</config_keys>
+L</block_keys>
 
 =back
 

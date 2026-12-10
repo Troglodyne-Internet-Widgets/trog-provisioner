@@ -79,13 +79,13 @@ our $DELETE_TIMEOUT = 300;
 # the node this was written against, so this is a handful of requests.
 our $POLL = 5;
 
-=head2 config_keys
+=head2 block_keys
 
-Returns the F<hypervisors.conf> keys this backend reads.  C<solusvm> marks a
-block as one of ours: it names the management node.  Returns a list of Str,
-each key paired with itself.
+Returns the F<hypervisors.conf> keys that this backend reads, each with its
+schema, as pairs: see L<Trog::HV/block_schema($backend)>.  Each is a string.
+C<solusvm> marks a block as one of ours: it names the management node.
 
-    my %keys = Trog::HV::SolusVM->config_keys;
+    my %spec_of = Trog::HV::SolusVM->block_keys;
 
 =head2 marker
 
@@ -111,8 +111,8 @@ which C<require_client()> of L<Trog::HV> loads when the client is first built.
 
 =cut
 
-sub config_keys {
-    return ( map { $_ => $_ } qw{solusvm solusvm_token solusvm_project solusvm_location domain_dir} );
+sub block_keys {
+    return ( map { $_ => { type => q{string} } } qw{solusvm solusvm_token solusvm_project solusvm_location domain_dir} );
 }
 sub marker        { return 'solusvm' }
 sub size_key      { return 'solusvm_plan' }
@@ -122,7 +122,7 @@ sub client_module { return ( 'SolusVM::Client', '0.001' ) }
 
 =over 4
 
-=item given - HashRef - the keys of the block in F<hypervisors.conf>, of L</config_keys>
+=item given - HashRef - the keys of the block in F<hypervisors.conf>, of L</block_keys>
 
 =back
 

@@ -83,12 +83,13 @@ our $DELETE_TIMEOUT = 300;
 our $RDNS_TIMEOUT   = 600;
 our $POLL           = 5;
 
-=head2 config_keys
+=head2 block_keys
 
-Returns a list of Str, each F<hypervisors.conf> key that this backend reads,
-paired with itself.  C<linode_token> marks a block as one for this backend.
+Returns the F<hypervisors.conf> keys that this backend reads, each with its
+schema, as pairs: see L<Trog::HV/block_schema($backend)>.  C<linode_token>
+marks a block as one for this backend.
 
-    my %keys = $hv->config_keys;
+    my %spec_of = $hv->block_keys;
 
 =head2 marker
 
@@ -120,8 +121,15 @@ than as one escaped segment, without which every call about a type is a 404.
 
 =cut
 
-sub config_keys {
-    return ( map { $_ => $_ } qw{linode_token region firewall_id private_ip monthly_budget domain_dir} );
+sub block_keys {
+    return (
+        linode_token   => { type => q{string} },
+        region         => { type => q{string} },
+        firewall_id    => { type => q{integer} },
+        private_ip     => { type => q{boolean} },
+        monthly_budget => { type => q{number} },
+        domain_dir     => { type => q{string} },
+    );
 }
 sub marker        { return 'linode_token' }
 sub size_key      { return 'linode_type' }

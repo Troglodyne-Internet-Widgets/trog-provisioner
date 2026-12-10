@@ -154,6 +154,7 @@ ip_pool_virbr1 = 10.9.0.128/25
 reserve_memory = 4096
 max_guests     = 20
 ip_db          = /var/lib/trog-provisioner/ips.db
+transfer_ip    = 192.0.2.9
 
 [linode1]
 linode_token = secret:linode/token/password
@@ -170,8 +171,8 @@ CONF
     is( $filled->{ip_pool_br0}, '192.0.2.0/28', 'and so does the pool of an adapter that it uses' );
     ok( !exists $filled->{ip_pool_virbr1}, 'but not the pool of an adapter that it does not use' );
     ok( !exists $filled->{reserve_memory}, 'and a key given as undef keeps the value of the fleet out' );
+    ok( !exists $filled->{transfer_ip},    'nor a key about the machine that reads the fleet' );
     ok( exists $mine->{reserve_memory},    'without a change to the block it was given' );
-
     is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', max_guests => undef } ), { libvirt_uri => 'qemu:///system' }, 'a name the fleet does not have fills nothing' );
 
     my $cloud = $fleet->filled( linode1 => { libvirt_uri => 'qemu:///system' } );

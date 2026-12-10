@@ -204,7 +204,7 @@ subtest 'a hypervisor block is written whole, and taken apart for ssh' => sub {
     my ( $dir, $recipe, $vars ) = built( hypervisors => \%HYPERVISORS, hypervisor_access => 'least' );
     my $conf = slurp( $dir, 'trogrunner.hypervisors.conf' );
 
-    like( $conf, qr/^\[hv1\]$/m, 'one block per hypervisor' );
+    like( $conf, qr/^\[hv1\]\nlibvirt_uri[ ]=[ ]/m, 'one block per hypervisor, which names its URI first' );
     my $hv1 = Trog::Hypervisors->load("$dir/trogrunner.hypervisors.conf")->hypervisor('hv1');
     is_deeply( [ $hv1->configured_resolvers ], [ '192.0.2.254', '9.9.9.9' ], 'with the resolvers that the runner reads back' );
     is_deeply( [ $hv1->nic_bridges ],          [qw{virbr0 br0}],             'the adapters of its guests' );
@@ -269,6 +269,8 @@ subtest 'a block of the runner takes what it leaves out from the block of the fl
         reserve_memory = 8192
         reserve_cpus   = 2
         ip_db          = /var/lib/trog-provisioner/ips.db
+        network        = guests
+        transfer_ip    = 192.0.2.9
         CONF
     File::Slurper::Temp::write_text( $fleet_conf, $fleet );
 
@@ -291,6 +293,9 @@ subtest 'a block of the runner takes what it leaves out from the block of the fl
     is_deeply( [ $hv1->static_nics ], ['br0'],                       'only the adapters that the runner names' );
     unlike( $conf, qr/virbr1/,               'so the pool of an adapter that it does not use stays out' );
     unlike( $conf, qr/^reserve_memory\s+=/m, 'and a key given as ~ keeps the value of the fleet out' );
+    like( $conf, qr/^network[ ]=[ ]guests$/m, 'a key of the backend reaches the runner, with nothing in the recipe that names it' );
+    unlike( $conf, qr/transfer_ip/, 'but not where a guest reaches the machine that reads the fleet' );
+    like( exception { built( hypervisors => { hv1 => { %runner, bogus => 1 } } ) }, qr/bogus/, 'and a key that the backend does not read is refused' );
 
     # A session cannot have a partition, so the one of the fleet is refused
     # by the checks of the runner, with the block named.

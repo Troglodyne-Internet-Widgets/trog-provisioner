@@ -5,47 +5,16 @@
     guest, which its guests reach through its NAT, and no pool.  A block must
     name the resolvers of its guests, see configured_resolvers in Trog::HV, and
     names their adapters, and the pool and the gateway of each static one, see
-    ADAPTERS in Trog::HV::Libvirt.
+    ADAPTERS in Trog::HV::Libvirt.  Each line of a block is a key that
+    Trog::HV::Libvirt reads, see block_schema in Trog::HV, so the recipe writes
+    a new key of the backend with no change here.
 
     pool_name with pool_path, and partition, are the only two limits on a
     guest.  See QUOTAS in Provisioner::Recipe::trogrunner. -%]
 [% FOR name IN hypervisors.keys().sort() -%]
-[% SET hv = hypervisors.$name -%]
 [[% name %]]
-libvirt_uri    = [% hv.libvirt_uri %]
-resolvers      = [% hv.resolvers.join(', ') %]
-[% IF hv.dhcp_nics.size() %]dhcp_nics      = [% hv.dhcp_nics.join(', ') %]
-[% END -%]
-[% IF hv.static_nics.size() %]static_nics    = [% hv.static_nics.join(', ') %]
-[% END -%]
-[% FOR line IN hv.nic_lines -%]
+[% FOR line IN hypervisors.$name.lines -%]
 [% line.key %] = [% line.value %]
-[% END -%]
-[% IF hv.pool_path %]pool_path      = [% hv.pool_path %]
-[% END -%]
-[% IF hv.pool_name %]pool_name      = [% hv.pool_name %]
-[% END -%]
-[% IF hv.partition %]partition      = [% hv.partition %]
-[% END -%]
-[% IF hv.domain_dir %]domain_dir     = [% hv.domain_dir %]
-[% END -%]
-[% IF hv.cache %]cache          = [% hv.cache %]
-[% END -%]
-[% IF hv.ip_db %]ip_db          = [% hv.ip_db %]
-[% END -%]
-[% IF hv.ip_perl %]ip_perl        = [% hv.ip_perl %]
-[% END -%]
-[% IF hv.reserve_memory %]reserve_memory = [% hv.reserve_memory %]
-[% END -%]
-[% IF hv.reserve_cpus %]reserve_cpus   = [% hv.reserve_cpus %]
-[% END -%]
-[% IF hv.reserve_disk %]reserve_disk   = [% hv.reserve_disk %]
-[% END -%]
-[% IF hv.cpu_overcommit %]cpu_overcommit = [% hv.cpu_overcommit %]
-[% END -%]
-[% IF hv.max_guests %]max_guests     = [% hv.max_guests %]
-[% END -%]
-[% IF hv.max_memory %]max_memory     = [% hv.max_memory %]
 [% END -%]
 
 [% END -%]

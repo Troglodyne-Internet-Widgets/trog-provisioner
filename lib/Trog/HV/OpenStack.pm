@@ -236,13 +236,14 @@ CONSOLE
     return ( $advice, $url );
 }
 
-=head2 config_keys
+=head2 block_keys
 
-Returns a list of Str, each F<hypervisors.conf> key that this backend reads,
-paired with itself.  C<cloud> marks a block as one for this backend.  It names
-an entry in F<clouds.yaml>.
+Returns the F<hypervisors.conf> keys that this backend reads, each with its
+schema, as pairs: see L<Trog::HV/block_schema($backend)>.  Each is a string.
+C<cloud> marks a block as one for this backend.  It names an entry in
+F<clouds.yaml>.
 
-    my %keys = $hv->config_keys;
+    my %spec_of = $hv->block_keys;
 
 =head2 marker
 
@@ -271,8 +272,8 @@ sub marker        { return 'cloud' }
 sub size_key      { return 'openstack_flavor' }
 sub client_module { return 'OpenStack::MetaAPI' }
 
-sub config_keys {
-    return ( map { $_ => $_ } qw{cloud network floating_network availability_zone security_group keypair domain_dir} );
+sub block_keys {
+    return ( map { $_ => { type => q{string} } } qw{cloud network floating_network availability_zone security_group keypair domain_dir} );
 }
 
 =head2 build(%given)
