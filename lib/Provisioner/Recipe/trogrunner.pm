@@ -573,10 +573,9 @@ what differs for the runner, such as the user in C<libvirt_uri>, its pool or
 its C<account>.  The fill comes before the schema, so a key that the schema
 requires, such as C<resolvers>, can come from the fleet.
 
-C<filled> of L<Trog::Hypervisors> says which keys come from the fleet.  Give a
-key as C<~> to keep the value of the fleet out.  A value of the fleet where the
-schema wants a list becomes one, as C<list_value> of L<Trog::HV> reads it.
-L</enrich> then builds each block as the runner will, so the checks of the
+C<filled> of L<Trog::Hypervisors> says which keys come from the fleet, and
+gives each list as a list.  Give a key as C<~> to keep the value of the fleet
+out.  L</enrich> then builds each block as the runner will, so the checks of the
 backend refuse a bad block here.
 
 =over 4
@@ -596,23 +595,10 @@ sub validate {
     my $hypervisors = $opts{hypervisors};
     return $self->SUPER::validate(%opts) unless ref $hypervisors eq 'HASH' && %$hypervisors;
 
-    my %args   = $self->args();
-    my $schema = $args{properties}{hypervisors}{additionalProperties};
     my $fleet  = Trog::Hypervisors->load( Trog::Hypervisors->default_path );
-
-    my %filled;
-    foreach my $name ( keys %$hypervisors ) {
-        my $block = $hypervisors->{$name};
-        $filled{$name} = $block;
-        next unless ref $block eq 'HASH';
-
-        $block = $filled{$name} = $fleet->filled( $name, $block );
-        foreach my $key ( keys %$block ) {
-            my ($pattern) = grep { $key =~ m/$_/ } sort keys %{ $schema->{patternProperties} };
-            my $spec = $schema->{properties}{$key} // ( defined $pattern ? $schema->{patternProperties}{$pattern} : undef );
-            next if !$spec || ( $spec->{type} // q{} ) ne 'array' || ref $block->{$key} eq 'ARRAY';
-            $block->{$key} = [ Trog::HV::list_value( $block->{$key} ) ];
-        }
+    my %filled = %$hypervisors;
+    foreach my $name ( grep { ref $filled{$_} eq 'HASH' } keys %filled ) {
+        $filled{$name} = $fleet->filled( $name, $filled{$name} );
     }
 
     return $self->SUPER::validate( %opts, hypervisors => \%filled );

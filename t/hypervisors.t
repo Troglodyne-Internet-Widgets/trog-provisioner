@@ -167,13 +167,15 @@ CONF
     is( $filled->{libvirt_uri}, $mine->{libvirt_uri},               'a key that the block names is its own' );
     is( $filled->{max_guests},  4,                                  'also where the fleet names another' );
     is( $filled->{ip_db},       '/var/lib/trog-provisioner/ips.db', 'a key that it leaves out comes from the fleet' );
-    is_deeply( $filled->{resolvers}, [ '192.0.2.1', '9.9.9.9' ], 'as the file gives it' );
-    is( $filled->{ip_pool_br0}, '192.0.2.0/28', 'and so does the pool of an adapter that it uses' );
+    is_deeply( $filled->{resolvers},   [ '192.0.2.1', '9.9.9.9' ], 'as the file gives it' );
+    is_deeply( $filled->{ip_pool_br0}, ['192.0.2.0/28'],           'and so does the pool of an adapter that it uses, as a list although the file gives one value' );
     ok( !exists $filled->{ip_pool_virbr1}, 'but not the pool of an adapter that it does not use' );
     ok( !exists $filled->{reserve_memory}, 'and a key given as undef keeps the value of the fleet out' );
     ok( !exists $filled->{transfer_ip},    'nor a key about the machine that reads the fleet' );
     ok( exists $mine->{reserve_memory},    'without a change to the block it was given' );
-    is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', max_guests => undef } ), { libvirt_uri => 'qemu:///system' }, 'a name the fleet does not have fills nothing' );
+    is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', max_guests  => undef } ),                { libvirt_uri => 'qemu:///system' }, 'a name the fleet does not have fills nothing' );
+    is_deeply( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', static_nics => 'br0' } )->{static_nics}, ['br0'],                             'but still gives a list as a list, by the backend of the block' );
+    is( $fleet->filled( hv9 => { libvirt_uri => 'qemu:///system', bogus => 'a, b' } )->{bogus}, 'a, b', 'and leaves a key that the backend does not read for the schema to refuse' );
 
     my $cloud = $fleet->filled( linode1 => { libvirt_uri => 'qemu:///system' } );
     is( $cloud->{region}, 'us-test', 'a key of the backend of the block of the fleet' );

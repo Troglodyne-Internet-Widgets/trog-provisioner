@@ -545,9 +545,34 @@ Returns Bool.
 =cut
 
 sub takes_key ( $class, $backend, $key ) {
+    return defined $class->key_schema( $backend, $key ) ? 1 : 0;
+}
+
+=head2 key_schema($backend, $key)
+
+=over 4
+
+=item backend - Str - the class of a backend, as C<backends> returns it
+
+=item key - Str - a key of F<hypervisors.conf>
+
+=back
+
+The schema of C<$key> in L</block_schema($backend)>: its property, or the
+pattern that it matches, such as the one of C<gateway_br0>.
+
+Returns a HashRef, new on each call, or undef for a key that a block for
+C<$backend> does not read.
+
+    my $spec = Trog::HV->key_schema( 'Trog::HV::Libvirt', 'static_nics' );
+
+=cut
+
+sub key_schema ( $class, $backend, $key ) {
     my $schema = $class->block_schema($backend);
-    return 1 if $schema->{properties}{$key};
-    return ( any { $key =~ m/$_/ } keys %{ $schema->{patternProperties} // {} } ) ? 1 : 0;
+    return $schema->{properties}{$key} if $schema->{properties}{$key};
+    my ($pattern) = grep { $key =~ m/$_/ } sort keys %{ $schema->{patternProperties} // {} };
+    return defined $pattern ? $schema->{patternProperties}{$pattern} : undef;
 }
 
 =head2 block_schema($backend)

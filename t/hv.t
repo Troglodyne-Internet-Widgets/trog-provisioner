@@ -510,6 +510,14 @@ subtest 'takes_key: the keys that a block of each backend reads' => sub {
     ok( !Trog::HV->takes_key( 'Trog::HV::Linode', 'gateway_br0' ), 'and no key of an adapter, because its guests get the adapters of its service' );
 };
 
+subtest 'key_schema: the schema of one key of a block' => sub {
+    my $libvirt = 'Trog::HV::Libvirt';
+    is( Trog::HV->key_schema( $libvirt,           'static_nics' )->{type}, 'array',   'a property of the backend' );
+    is( Trog::HV->key_schema( $libvirt,           'prefix_br0' )->{type},  'integer', 'the pattern that the key of an adapter matches' );
+    is( Trog::HV->key_schema( $libvirt,           'linode_token' ),        undef,     'and none for a key that the backend does not read' );
+    is( Trog::HV->key_schema( 'Trog::HV::Linode', 'prefix_br0' ),          undef,     'nor for the key of an adapter, to a backend with no static adapters' );
+};
+
 subtest 'block_schema: each backend describes the block of hypervisors.conf that it reads' => sub {
     my $libvirt = Trog::HV->block_schema('Trog::HV::Libvirt');
     is( $libvirt->{additionalProperties},                0,         'a block takes no key that the schema does not name' );

@@ -344,6 +344,11 @@ copy.  A key of C<$block> whose value is undef keeps the value of the fleet
 out, and is not in the copy.  When the fleet has no block C<$name>, the copy
 has only what C<$block> gives.
 
+Each value of a key that C<block_schema> types as an array is a list in the
+copy, see C<list_value> of L<Trog::HV>, so the copy validates against
+C<block_schema>.  That backend is the one of the block of the fleet, or of
+C<$block> when the fleet has no block C<$name>.
+
 Returns a HashRef, the copy.  Dies as C<backend_of> does, for a block of the
 fleet that names no backend or two.
 
@@ -352,16 +357,16 @@ fleet that names no backend or two.
 =cut
 
 sub filled ( $self, $name, $block ) {
-    my %copy = %$block;
-    my $from = $self->{blocks}{$name};
+    my %copy    = %$block;
+    my $from    = $self->{blocks}{$name};
+    my $backend = $from ? $self->backend_of($name) : Trog::HV->backend_for( Trog::HV->options_from_block($block) );
 
     if ($from) {
-        my $backend = $self->backend_of($name);
-        my $schema  = Trog::HV->block_schema($backend);
         my @takes;
         foreach my $key ( sort keys %$from ) {
-            next if exists $copy{$key} || ( $schema->{properties}{$key} // {} )->{'x-reader'};
-            push @takes, $key if Trog::HV->takes_key( $backend, $key );
+            next if exists $copy{$key};
+            my $spec = Trog::HV->key_schema( $backend, $key );
+            push @takes, $key if $spec && !$spec->{'x-reader'};
         }
 
         $copy{$_} = $from->{$_} for grep { !m/$Trog::HV::NIC_KEY/ } @takes;
@@ -374,6 +379,13 @@ sub filled ( $self, $name, $block ) {
     }
 
     delete @copy{ grep { !defined $copy{$_} } keys %copy };
+
+    # Config::Simple gives a string for a list of one.
+    foreach my $key ( sort keys %copy ) {
+        my $spec = Trog::HV->key_schema( $backend, $key ) // next;
+        $copy{$key} = [ Trog::HV::list_value( $copy{$key} ) ] if ( $spec->{type} // q{} ) eq 'array';
+    }
+
     return \%copy;
 }
 
