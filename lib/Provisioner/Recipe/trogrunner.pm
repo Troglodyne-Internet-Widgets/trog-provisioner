@@ -567,7 +567,7 @@ sub formatters {
 =head3 validate
 
 Fills each block of C<hypervisors> from the block of the same name in the
-F<hypervisors.conf> of this installation, then validates as
+fleet definition of C<hvconf> of L<Provisioner::Recipe>, then validates as
 L<Provisioner::Recipe/validate> does.  A block of the runner then names only
 what differs for the runner, such as the user in C<libvirt_uri>, its pool or
 its C<account>.  The fill comes before the schema, so a key that the schema
@@ -595,7 +595,7 @@ sub validate {
     my $hypervisors = $opts{hypervisors};
     return $self->SUPER::validate(%opts) unless ref $hypervisors eq 'HASH' && %$hypervisors;
 
-    my $fleet  = Trog::Hypervisors->load( Trog::Hypervisors->default_path );
+    my $fleet  = Trog::Hypervisors->load( $self->hvconf );
     my %filled = %$hypervisors;
     foreach my $name ( grep { ref $filled{$_} eq 'HASH' } keys %filled ) {
         $filled{$name} = $fleet->filled( $name, $filled{$name} );
@@ -718,12 +718,12 @@ sub enrich {
         # The runner builds this block with the same checks, so a block that
         # it would refuse is refused here, not twenty minutes into its build.
         my $hv = eval { Trog::Hypervisors->from_block( $name, $block ) }
-          or die "trogrunner: hypervisor '$name' of " . ( $opts{domain} // 'the guest' ) . ", with what [$name] of " . Trog::Hypervisors->default_path . " fills in, is refused: $@";
+          or die "trogrunner: hypervisor '$name' of " . ( $opts{domain} // 'the guest' ) . ", with what [$name] of " . $self->hvconf . " fills in, is refused: $@";
         my $session = $hv->is_session;
 
         # Provisioner::IPPool refuses the same block on the runner, at its
         # first address.  guest_pools there counts every static adapter.
-        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . Trog::Hypervisors->default_path . " names one.\n"
+        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . $self->hvconf . " names one.\n"
           if $block->{ssh_host} && !$block->{ip_db} && @{ $block->{static_nics} // [] };
 
         next unless $block->{account};

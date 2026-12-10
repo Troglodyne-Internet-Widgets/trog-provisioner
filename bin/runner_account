@@ -14,7 +14,8 @@ no autovivification;
 use FindBin::libs;
 
 use Getopt::Long qw{GetOptionsFromArray};
-use Pod::Usage   qw{pod2usage};
+use List::Util();
+use Pod::Usage qw{pod2usage};
 
 use File::Slurper();
 
@@ -209,9 +210,8 @@ first, each part in sorted order.
 =cut
 
 sub account_keys {
-    my $limits   = Trog::HV::Libvirt->account_schema;
-    my %required = map { $_ => 1 } @{ $limits->{required} };
-    return ( sort keys %required ), grep { !$required{$_} } sort keys %{ $limits->{properties} };
+    my $limits = Trog::HV::Libvirt->account_schema;
+    return List::Util::uniq( ( sort @{ $limits->{required} } ), sort keys %{ $limits->{properties} } );
 }
 
 =head2 keys_in(@files)

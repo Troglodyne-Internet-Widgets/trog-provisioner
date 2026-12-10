@@ -51,11 +51,14 @@ my $INSTALL = '/opt/domains';        ## no critic (RegularExpressions::ProhibitR
 sub built {
     my (%extra) = @_;
 
+    # The fleet of bin/new_config --hvconf, which goes to the constructor.
+    my $hvconf = delete $extra{hvconf};
     my $dir    = tempdir( CLEANUP => 1 );
     my $recipe = Provisioner::Cookbook->load( 'trogrunner', distro => 'ubuntu' )->new(
         template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
         output_dir    => $dir,
         distro        => 'ubuntu',
+        ( defined $hvconf ? ( hvconf => $hvconf ) : () ),
     );
 
     my %vars = (
@@ -311,6 +314,13 @@ subtest 'a block of the runner takes what it leaves out from the block of the fl
     like( $refused, qr/hv1.*needs[ ]an[ ]ip_db/,                                 'with neither, it is refused' );
     like( $refused, qr/trogrunner[.]hypervisors[.]hv1[ ]of[ ]\Q$DOMAIN\E[ ]nor/, 'and the refusal names the block of the runner' );
     like( $refused, qr/nor[ ]\[hv1\][ ]in[ ]\Q$fleet_conf\E/,                    'and the block of the fleet' );
+
+    # Placement read another fleet, so the recipe reads that one, which names it.
+    my $other = tempdir( CLEANUP => 1 ) . '/fleet.conf';
+    File::Slurper::Temp::write_text( $other, $fleet );
+    is( exception { built( hvconf => $other, hypervisors => { hv1 => \%runner } ) }, undef, 'a fleet given to the constructor fills the block, in place of the default' );
+    File::Slurper::Temp::write_text( $other, $fleet =~ s/^ip_db.*\n//mr );
+    like( ( exception { built( hvconf => $other, hypervisors => { hv1 => \%runner } ) } ) // q{}, qr/nor[ ]\[hv1\][ ]in[ ]\Q$other\E/, 'and a refusal names that file' );
 
     unlink $fleet_conf or die "unlink $fleet_conf: $!";
 };
