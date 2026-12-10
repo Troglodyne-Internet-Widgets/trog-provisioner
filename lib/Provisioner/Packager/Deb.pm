@@ -609,6 +609,9 @@ A signed index is F<InRelease>, or F<Release> with its signature beside it in
 F<Release.gpg>.  apt reads either, and some archives, such as that of
 Atomicorp, publish only the second.
 
+It asks with C<GET>, as apt does, and not with C<HEAD>.  Some archives, such as
+that of PowerDNS, refuse C<HEAD> with a 403 and serve the same file to C<GET>.
+
 A function, not a method.  An index that answered once is not asked again in
 the same process.
 
@@ -637,7 +640,7 @@ sub check_suite {
 
     my @answers;
     foreach my $index ( "$dists/InRelease", "$dists/Release.gpg" ) {
-        my $res = fetch( $index, 'HEAD' );
+        my $res = fetch($index);
         return $seen{$dists} = 1 if $res->{success};
         push @answers, "$index answered $res->{status} $res->{reason}";
     }
