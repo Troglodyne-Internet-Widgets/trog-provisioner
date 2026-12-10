@@ -28,6 +28,7 @@ use Clone      qw{clone};
 use Trog::Utils();
 use Trog::Patterns();
 use Trog::KnownHosts();
+use Trog::Hypervisors::Config();
 
 =head1 Provisioner::Recipe::trogrunner
 
@@ -345,10 +346,11 @@ With a C<partition> or an C<account>, the runner counts only its own guests.  C<
 caps how many the partition holds, and C<cpu_overcommit> is the vCPUs for each
 of the cores that the slice gets.  The runner still refuses a guest when
 the whole hypervisor has no vCPUs left after C<reserve_cpus>, so it cannot take
-the room of the guests outside its partition.  Give the hypervisor block the
-C<reserve_memory>, C<reserve_cpus> and C<cpu_overcommit> of the block in the
-F<hypervisors.conf> of the operator, because the runner gets no other copy of
-them.  Without either, every limit counts every guest on the hypervisor, so
+the room of the guests outside its partition.  The runner gets no other copy of
+C<reserve_memory>, C<reserve_cpus> and C<cpu_overcommit> than its hypervisor
+block.  So the block takes each one that it does not name from the block of
+the same name in the F<hypervisors.conf> of the operator, see L</validate>.
+Without a C<partition> or an C<account>, every limit counts every guest on the hypervisor, so
 a C<max_guests> of a few refuses every build on a busy one.  A C<max_memory>
 without either is refused.
 
@@ -617,6 +619,76 @@ sub formatters {
     );
 }
 
+=head3 validate
+
+Fills each block of C<hypervisors> from the block of the same name in the
+F<hypervisors.conf> of this installation, then validates as
+L<Provisioner::Recipe/validate> does.  A block of the runner then names only
+what differs for the runner, such as the user in C<libvirt_uri>, its pool or
+its C<account>.  The fill comes before the schema, so a key that the schema
+requires, such as C<resolvers>, can come from the fleet.
+
+A block takes a key from the fleet only when it does not have the key.  Give
+the key as C<~> to keep the value of the fleet out.  It takes only the keys
+that the schema of a block names.  The pool, the addresses, the gateway and
+the prefix of an adapter come only for an adapter in the C<static_nics> of the
+block, after the fill.  A value that F<hypervisors.conf> gives once, where the
+schema wants a list, becomes a list of one.
+
+=over 4
+
+=item opts - HASH - as for L<Provisioner::Recipe/validate>
+
+=back
+
+Returns a list of pairs, as L<Provisioner::Recipe/validate> returns them.
+
+    my %vars = $recipe->validate( %config, domain => 'runner.test.test' );
+
+=cut
+
+sub validate {
+    my ( $self, %opts ) = @_;
+    my $hypervisors = $opts{hypervisors};
+    return $self->SUPER::validate(%opts) unless ref $hypervisors eq 'HASH' && %$hypervisors;
+
+    my %args   = $self->args();
+    my $schema = $args{properties}{hypervisors}{additionalProperties};
+    my $fleet  = Trog::Hypervisors::Config->load( Trog::Hypervisors::Config->default_path );
+
+    my %filled;
+    foreach my $name ( keys %$hypervisors ) {
+        my $mine = $hypervisors->{$name};
+        $filled{$name} = $mine;
+        next unless ref $mine eq 'HASH';
+
+        my %block = %$mine;
+        my $from  = $fleet->block($name);
+        $filled{$name} = \%block;
+
+        my $take = sub ( $key, $type ) {
+            return if exists $block{$key} || !exists $from->{$key};
+            my $value = $from->{$key};
+            $block{$key} = $type eq 'array' && ref $value ne 'ARRAY' ? [$value] : $value;
+        };
+        foreach my $key ( sort keys %{ $schema->{properties} } ) {
+            $take->( $key, $schema->{properties}{$key}{type} // q{} );
+        }
+
+        foreach my $nic ( @{ $block{static_nics} // [] } ) {
+            foreach my $pattern ( sort keys %{ $schema->{patternProperties} } ) {
+                ( my $prefix = $pattern ) =~ s/\A\^//;
+                $take->( "$prefix$nic", $schema->{patternProperties}{$pattern}{type} );
+            }
+        }
+
+        # A ~ has kept the value of the fleet out, and the schema takes no null.
+        delete @block{ grep { !defined $block{$_} } keys %block };
+    }
+
+    return $self->SUPER::validate( %opts, hypervisors => \%filled );
+}
+
 =head3 enrich
 
 Fills in the identity of the runner from the identity of the guest, and folds
@@ -729,12 +801,12 @@ sub enrich {
         my $session = $block->{libvirt_uri} =~ m{/session\z};
         die "trogrunner: hypervisor '$name' gives max_memory and no partition, and a budget of memory is that of a partition or a session.  reserve_memory already caps the host.\n"
           if $block->{max_memory} && !$block->{partition} && !$session;
-        die "trogrunner: hypervisor '$name' gives a partition, and $block->{libvirt_uri} is a session, whose guests run in the user slice of its account\n"
+        die "trogrunner: hypervisor '$name' gives a partition, and $block->{libvirt_uri} is a session, whose guests run in the user slice of its account.  If the partition is the one of [$name] in hypervisors.conf, give partition: ~ to keep it out.\n"
           if $block->{partition} && $session;
 
         # Provisioner::IPPool refuses the same block on the runner, at its
         # first address.  guest_pools there counts every static adapter.
-        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor\n"
+        die "trogrunner: hypervisor '$name' is remote and has static adapters, so it needs an ip_db, the path of its address database on that hypervisor.  Neither trogrunner.hypervisors.$name of " . ( $opts{domain} // 'the guest' ) . " nor [$name] in " . Trog::Hypervisors::Config->default_path . " names one.\n"
           if $block->{ssh_host} && !$block->{ip_db} && @{ $block->{static_nics} // [] };
 
         next unless $block->{account};

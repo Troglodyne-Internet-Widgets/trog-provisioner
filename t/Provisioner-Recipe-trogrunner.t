@@ -252,6 +252,55 @@ subtest 'a hypervisor block is written whole, and taken apart for ssh' => sub {
 
 };
 
+subtest 'a block of the runner takes what it leaves out from the block of the fleet' => sub {
+    my $fleet_conf = Trog::Hypervisors::Config->default_path;
+    my $fleet      = <<~'CONF';
+        [hv1]
+        libvirt_uri    = qemu+ssh://root@hv1.test.test/system
+        resolvers      = 192.0.2.254, 9.9.9.9
+        dhcp_nics      = virbr0
+        static_nics    = br0, virbr1
+        gateway_br0    = 192.0.2.254
+        prefix_br0     = 24
+        ip_pool_br0    = 192.0.2.64/27
+        ip_pool_virbr1 = 10.9.0.128/25
+        prefix_virbr1  = 25
+        partition      = /machine/fleet
+        reserve_memory = 8192
+        reserve_cpus   = 2
+        ip_db          = /var/lib/trog-provisioner/ips.db
+        CONF
+    File::Slurper::Temp::write_text( $fleet_conf, $fleet );
+
+    my %runner = (
+        libvirt_uri    => 'qemu+ssh://runner@hv1.test.test:2222/system',
+        static_nics    => ['br0'],
+        partition      => '/machine/runner',
+        reserve_memory => undef,
+    );
+    my ($dir) = built( hypervisors => { hv1 => \%runner } );
+    my $conf  = slurp( $dir, 'trogrunner.hypervisors.conf' );
+    my $hv1   = Trog::Hypervisors->load("$dir/trogrunner.hypervisors.conf")->hypervisor('hv1');
+
+    is( $hv1->uri,       $runner{libvirt_uri}, 'a key that the runner names is its own' );
+    is( $hv1->partition, '/machine/runner',    'also where the fleet names another' );
+    is_deeply( [ $hv1->configured_resolvers ], [ '192.0.2.254', '9.9.9.9' ], 'a required key that it leaves out comes from the fleet' );
+    is( $hv1->ip_db, '/var/lib/trog-provisioner/ips.db', 'and so does the address database' );
+    like( $conf, qr/^reserve_cpus\s+=[ ]2$/m, 'and the reserve of the host' );
+    is_deeply( $hv1->nic_pool('br0'), { cidr => ['192.0.2.64/27'] }, 'the pool of an adapter that it uses, a list although the fleet gives one value' );
+    is_deeply( [ $hv1->static_nics ], ['br0'],                       'only the adapters that the runner names' );
+    unlike( $conf, qr/virbr1/,               'so the pool of an adapter that it does not use stays out' );
+    unlike( $conf, qr/^reserve_memory\s+=/m, 'and a key given as ~ keeps the value of the fleet out' );
+
+    File::Slurper::Temp::write_text( $fleet_conf, $fleet =~ s/^ip_db.*\n//mr );
+    my $refused = ( exception { built( hypervisors => { hv1 => \%runner } ) } ) // q{};
+    like( $refused, qr/hv1.*needs[ ]an[ ]ip_db/,                                 'with neither, it is refused' );
+    like( $refused, qr/trogrunner[.]hypervisors[.]hv1[ ]of[ ]\Q$DOMAIN\E[ ]nor/, 'and the refusal names the block of the runner' );
+    like( $refused, qr/nor[ ]\[hv1\][ ]in[ ]\Q$fleet_conf\E/,                    'and the block of the fleet' );
+
+    unlink $fleet_conf or die "unlink $fleet_conf: $!";
+};
+
 subtest 'the adapters of the guests of the runner reach its hypervisors.conf' => sub {
     my %guests = ( %SESSION, dhcp_nics => ['virbr0'], static_nics => ['virbr1'], ip_pool_virbr1 => ['10.0.0.0/25'], ip_addresses_virbr1 => ['10.0.0.200'], gateway_virbr1 => '10.0.0.1', prefix_virbr1 => 24 );
     delete @guests{qw{ip_pool_br0 gateway_br0 prefix_br0}};
