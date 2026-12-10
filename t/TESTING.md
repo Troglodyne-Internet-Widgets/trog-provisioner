@@ -1,5 +1,9 @@
 # Testing the troglodyne way
 
+This guide began as a copy of the `perl-slop:testing-perl` skill.
+The skill changed after the copy.  It has rules that this file does not have, for example the rule for a list with no promised order.
+Before you write or change a test, load the skill.
+
 ## Definitions
 
 The purpose of a test is to formalize the system under test's *functional* and *non-functional* characteristics.
