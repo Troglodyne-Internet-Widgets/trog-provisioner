@@ -18,7 +18,9 @@ Provisioner::Recipe::Ubuntu::sssd - Ubuntu's C<deps> for L<Provisioner::Recipe::
 
 =head2 $recipe->deps()
 
-C<sssd> with its LDAP provider, and its modules for PAM and NSS.
+C<sssd> with its LDAP provider, and its modules for PAM and NSS.  Also
+C<sssd-tools>, which has C<sssctl> and C<sss_cache>, the commands that say
+whether SSSD is online and that clear what it cached.
 
 Returns a list of Str, the names of the packages.
 
@@ -27,7 +29,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{sssd sssd-ldap libpam-sss libnss-sss};
+    return qw{sssd sssd-ldap sssd-tools libpam-sss libnss-sss};
 }
 
 1;
