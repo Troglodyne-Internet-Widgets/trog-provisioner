@@ -30,7 +30,7 @@ use Trog::Patterns();
 use Trog::KnownHosts();
 use Trog::Hypervisors();
 use Trog::HV();
-use Trog::HV::Libvirt();    ## no critic (ProhibitUnusedImports) -- the schema of a block is asked of the class by name
+use Trog::HV::Libvirt();
 
 =head1 Provisioner::Recipe::trogrunner
 
@@ -509,21 +509,9 @@ sub args {
                     my $block = Trog::HV->block_schema('Trog::HV::Libvirt');
                     $block->{required} = [qw{libvirt_uri resolvers}];
 
-                    # The user is the one in libvirt_uri, and the pool and the
-                    # slice are the keys of the block.
-                    $block->{properties}{account} = {
-                        type       => 'object',
-                        required   => [qw{quota}],
-                        properties => {
-                            quota => { type => 'string' },
-
-                            # Of the host, which the vCPUs of guests are not.
-                            # See ACCOUNTS.
-                            cores     => { type => 'integer', minimum => 1 },
-                            io_weight => { type => 'integer' },
-                        },
-                        additionalProperties => 0,
-                    };
+                    # The user is the one in libvirt_uri, and the pool is the
+                    # one of the block.
+                    $block->{properties}{account} = Trog::HV::Libvirt->account_schema;
                     $block;
                 },
             },

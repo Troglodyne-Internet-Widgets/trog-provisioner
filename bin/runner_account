@@ -9,6 +9,7 @@ use 5.041;
 use strict;
 use warnings FATAL => 'all';
 use re '/aasx';
+no autovivification;
 
 use FindBin::libs;
 
@@ -153,14 +154,16 @@ of L<Trog::Config>.
 sub main {
     my @args = @_;
 
-    my %opt = ( authorize => [], bridge => [] );
+    my $limits = Trog::HV::Libvirt->account_schema;
+    my %opt    = ( authorize => [], bridge => [] );
     GetOptionsFromArray(
         \@args, \%opt,
-        qw{hypervisor=s user=s pool-name=s pool-path=s quota=s cores=i io-weight=s authorize=s@ bridge=s@ remove dryrun hvconf=s help},
+        qw{hypervisor=s user=s pool-name=s pool-path=s authorize=s@ bridge=s@ remove dryrun hvconf=s help},
+        map { option_of($_) . ( $limits->{properties}{$_}{type} eq q{integer} ? q{=i} : q{=s} ) } sort keys %{ $limits->{properties} },
     ) or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $opt{help};
 
-    my @missing = grep { !defined $opt{$_} } ( qw{hypervisor user pool-name pool-path}, $opt{remove} ? () : 'quota' );
+    my @missing = grep { !defined $opt{$_} } ( qw{hypervisor user pool-name pool-path}, $opt{remove} ? () : map { option_of($_) } @{ $limits->{required} } );
     pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => 'Missing: ' . join( ', ', map { "--$_" } @missing ) ) if @missing;
 
     my $fleet = Trog::Hypervisors->load( $opt{hvconf} // Trog::Hypervisors->default_path() );
@@ -168,7 +171,7 @@ sub main {
     die "$opt{hypervisor} is not a libvirt hypervisor, and only libvirt has accounts to give\n" unless $hv->isa('Trog::HV::Libvirt');
 
     my @bridges = $opt{remove} ? () : @{ $opt{bridge} } ? @{ $opt{bridge} } : $hv->dhcp_nics;
-    my $plan    = Trog::HV::Libvirt->runner_account_plan( ( map { (tr/-/_/r) => $opt{$_} } grep { defined $opt{$_} } qw{user pool-name pool-path quota cores io-weight} ), ( @bridges ? ( bridges => \@bridges ) : () ) );
+    my $plan    = Trog::HV::Libvirt->runner_account_plan( ( map { (tr/-/_/r) => $opt{$_} } grep { defined $opt{$_} } qw{user pool-name pool-path}, map { option_of($_) } sort keys %{ $limits->{properties} } ), ( @bridges ? ( bridges => \@bridges ) : () ) );
     my @keys    = keys_in( @{ $opt{authorize} } );
 
     my @steps =
@@ -180,6 +183,35 @@ sub main {
     print $opt{dryrun} ? "Nothing changed: $changed step(s) would run.\n" : "Done: $changed step(s) ran.\n";
     print "\n" . trogrunner_entry( $hv, $plan ) unless $opt{remove};
     return 0;
+}
+
+=head2 option_of($key)
+
+The name of the option of a key of C<account_schema> of L<Trog::HV::Libvirt>,
+with a dash in place of each underscore: C<io-weight> for C<io_weight>.
+
+    my $option = option_of('io_weight');
+
+=cut
+
+sub option_of {
+    my ($key) = @_;
+    return $key =~ tr/_/-/r;
+}
+
+=head2 account_keys
+
+The keys of C<account_schema> of L<Trog::HV::Libvirt>, the required ones
+first, each part in sorted order.
+
+    my @keys = account_keys();
+
+=cut
+
+sub account_keys {
+    my $limits   = Trog::HV::Libvirt->account_schema;
+    my %required = map { $_ => 1 } @{ $limits->{required} };
+    return ( sort keys %required ), grep { !$required{$_} } sort keys %{ $limits->{properties} };
 }
 
 =head2 keys_in(@files)
@@ -221,10 +253,7 @@ sub trogrunner_entry {
       "            libvirt_uri: qemu+ssh://$plan->{user}\@$host$port/session",
       "            pool_name:   $plan->{pool_name}",
       "            pool_path:   $plan->{pool_path}",
-      '            account:',
-      "                quota: $plan->{quota}",
-      ( defined $plan->{cores}     ? "                cores: $plan->{cores}"         : () ),
-      ( defined $plan->{io_weight} ? "                io_weight: $plan->{io_weight}" : () ),
+      '            account:', ( map { "                $_: $plan->{$_}" } grep { defined $plan->{$_} } account_keys() ),
       q{}, '    hypervisor_access: least', q{}, q{};
 }
 

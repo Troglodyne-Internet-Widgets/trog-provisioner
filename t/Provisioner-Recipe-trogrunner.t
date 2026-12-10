@@ -956,6 +956,9 @@ subtest 'an account that cannot be made is refused when the configuration is wri
     like( exception { built( $with->( account     => {} ) ) },                                       qr/not[ ]valid/,                         'and an account with no quota' );
     like( exception { built( $with->( account     => { quota => '1T', cores => 0 } ) ) },            qr/not[ ]valid/,                         'an account with no CPU at all' );
     like( exception { built( $with->( account     => { quota => '1T', cores => 0.5 } ) ) },          qr/not[ ]valid/,                         'an account with a part of a core' );
+    like( exception { built( $with->( account     => { quota => 'lots' } ) ) },                      qr/not[ ]valid/,                         'a quota that zfs cannot read, refused before the build as runner_account_plan refuses it' );
+    like( exception { built( $with->( account     => { quota => '1T', io_weight => 10_001 } ) ) },   qr/not[ ]valid/,                         'and an IOWeight that systemd refuses' );
+    is( exception { built( $with->( account => { quota => '1T', io_weight => 10_000 } ) ) }, undef, 'but the greatest that it takes passes' );
 
     my %unpartitioned = %{ $HYPERVISORS{hv1} };
     delete $unpartitioned{partition};
