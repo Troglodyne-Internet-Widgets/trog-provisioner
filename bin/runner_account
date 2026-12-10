@@ -14,8 +14,7 @@ no autovivification;
 use FindBin::libs;
 
 use Getopt::Long qw{GetOptionsFromArray};
-use List::Util();
-use Pod::Usage qw{pod2usage};
+use Pod::Usage   qw{pod2usage};
 
 use File::Slurper();
 
@@ -200,20 +199,6 @@ sub option_of {
     return $key =~ tr/_/-/r;
 }
 
-=head2 account_keys
-
-The keys of C<account_schema> of L<Trog::HV::Libvirt>, the required ones
-first, each part in sorted order.
-
-    my @keys = account_keys();
-
-=cut
-
-sub account_keys {
-    my $limits = Trog::HV::Libvirt->account_schema;
-    return List::Util::uniq( ( sort @{ $limits->{required} } ), sort keys %{ $limits->{properties} } );
-}
-
 =head2 keys_in(@files)
 
 The lines of C<@files> that hold a public key.  Dies when there are files and
@@ -253,7 +238,7 @@ sub trogrunner_entry {
       "            libvirt_uri: qemu+ssh://$plan->{user}\@$host$port/session",
       "            pool_name:   $plan->{pool_name}",
       "            pool_path:   $plan->{pool_path}",
-      '            account:', ( map { "                $_: $plan->{$_}" } grep { defined $plan->{$_} } account_keys() ),
+      '            account:', ( map { "                $_: $plan->{$_}" } grep { defined $plan->{$_} } sort keys %{ Trog::HV::Libvirt->account_schema->{properties} } ),
       q{}, '    hypervisor_access: least', q{}, q{};
 }
 
