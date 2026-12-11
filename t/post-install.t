@@ -19,6 +19,8 @@ use File::Temp qw{tempdir};
 use File::Slurper();
 use IPC::Run3();
 use DBI();
+use POSIX();
+use Time::HiRes();
 use Cpanel::JSON::XS qw{decode_json};
 
 use FindBin;
@@ -145,6 +147,35 @@ subtest 'queue_postrun_task keeps the slot of its target, and the words of the t
     local $ENV{POSTRUN_SLOT} = 'first';
     like( post_install( $db, '--queue', 'true' )->{err}, qr/POSTRUN_SLOT[ ]is[ ]'first',[ ]which[ ]is[ ]not[ ]a[ ]slot/, 'a slot that is not a number is refused' );
     like( post_install( $db, '--queue' )->{err}, qr/\Ausage:/, 'and so is nothing to queue' );
+};
+
+# SQLite changes the journal mode of a new database only under a lock that it
+# does not wait for, so the first queuer can hold off the second one.
+subtest 'a queuer waits for another that holds a new queue' => sub {
+    my $db = tempdir( CLEANUP => 1 ) . '/queue.db';
+
+    pipe( my $ready, my $tell ) or die "pipe: $!";
+    my $holder = fork // die "fork: $!";
+    if ( !$holder ) {
+        close($ready) or die "close: $!";
+        my $dbh = DBI->connect( "dbi:SQLite:dbname=$db", q{}, q{}, { RaiseError => 1, AutoCommit => 1 } );
+        $dbh->do('BEGIN IMMEDIATE');
+        $dbh->do('CREATE TABLE IF NOT EXISTS held (id INTEGER)');
+        syswrite( $tell, "locked\n" );
+        close($tell) or die "close: $!";
+        Time::HiRes::sleep(1);
+        $dbh->do('COMMIT');
+        POSIX::_exit(0);
+    }
+    close($tell) or die "close: $!";
+    my $said = <$ready>;
+    is( $said, "locked\n", 'another process holds the queue' );
+
+    local $ENV{POSTRUN_SLOT} = 4;
+    my $queued = post_install( $db, '--queue', 'echo after the lock' );
+    waitpid( $holder, 0 );
+    is( $queued->{status}, 0, 'the queuer waits for it, and does not fail' ) or diag $queued->{err};
+    is_deeply( [ map { $_->{task} } @{ rows($db) } ], ['echo after the lock'], 'and its task is in the queue' );
 };
 
 # The fragments call the wrapper, which runs post_install through its shebang,
