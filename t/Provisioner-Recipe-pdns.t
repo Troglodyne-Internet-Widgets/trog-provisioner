@@ -297,15 +297,6 @@ subtest 'what a guest that names this one as its authority gets' => sub {
     is( $recipe->checked_names( 'web.lab.zone.test', 'ns.example.net' ), 1, 'and a reserved TLD is a TLD here' );
 };
 
-subtest 'an alias in a zone of the registrar is published there, and not in this zone' => sub {
-    my $mock = Test::MockModule->new('Provisioner::Cookbook');
-    $mock->redefine( domain_config => sub { return { registrar => { accounts => { partner => { type => 'route53', zones => ['partner.test'] } } } } } );
-
-    my $zone = zone( aliases => { $DOMAIN => [ "www.$DOMAIN", 'old.partner.test' ] } );
-    like( $zone, qr/^\Qwww.$DOMAIN\E\.\s+IN\s+CNAME\s+\@/m, 'an alias of the zone stays' ) or diag $zone;
-    unlike( $zone, qr/partner/, 'and the alias of the other zone is not written here' )    or diag $zone;
-};
-
 subtest 'a zone that an account names this guest the authority of is built here, with its SOA and NS records' => sub {
     my $mock     = Test::MockModule->new('Provisioner::Cookbook');
     my $accounts = {

@@ -569,9 +569,9 @@ sub enrich {
 
     $opts{acme_port} = Provisioner::Cookbook->load('acmeca')->port_for( $opts{domain} ) if any { $_ eq 'acmeca' } @{ $opts{modules} // [] };
 
-    # Not every served name: pdns refuses a record outside its zone, and a name
-    # in a zone of a registrar account is published there.  See zone_aliases
-    # in Provisioner::Recipe::registrar.
+    # The names that the registrar publishes in the zone of the domain, so the
+    # zone file and the publisher agree.  See zone_aliases in
+    # Provisioner::Recipe::registrar.
     my $registrar = Provisioner::Cookbook->load('registrar');
     $opts{domain_aliases} = [ $registrar->zone_aliases(%opts) ];
     $opts{address_names}  = [ $registrar->zone_address_names(%opts) ];

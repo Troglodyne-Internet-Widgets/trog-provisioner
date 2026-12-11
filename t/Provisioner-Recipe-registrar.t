@@ -554,8 +554,8 @@ subtest 'the internal name is an A record at the address of the guest, and not o
     like( $by_hand, qr/$make[ ]internal[.]\Q$PUBLIC\E[ ]A[ ]192[.]0[.]2[.]50/, 'the run says which record the operator has to make' );
     unlike( $by_hand, qr/publish_dns_records/, 'and publishes nothing' );
 
-    my $err = exception { publishing( 'registrar', { registrar => { type => 'easydns', accounts => { customer => { type => 'route53', zones => ['customer.test'] } } } }, %given, internal_name => 'guest.customer.test' ) };
-    like( $err, qr/internal_name .* guest[.]customer[.]test/sx, 'a name in a zone of an account is refused, rather than written in the wrong zone' );
+    my $err = exception { publishing( 'registrar', $REGISTRAR, %given, internal_name => 'guest.customer.test' ) };
+    like( $err, qr/internal_name .* guest[.]customer[.]test/sx, 'a name outside the zone of the domain is refused, because the domain writes only its own names' );
 };
 
 subtest 'the address of the A record' => sub {
@@ -591,11 +591,6 @@ subtest 'the target of an MX holds the address, and is no alias' => sub {
     my ($plain) = publishing( 'registrar', $REGISTRAR, %mail, modules => ['registrar'] );
     is_deeply( $plain->{address_names}, [], 'a guest that runs no mail has no such name' );
     ok( ( grep { $_ eq "mail.$PUBLIC" } @{ $plain->{domain_aliases} } ), 'and the same name, handed over by another recipe, stays an alias' );
-
-    my $mock = Test::MockModule->new('Provisioner::Recipe::mail');
-    $mock->redefine( addressed_names => sub { return ( "mail.$PUBLIC", 'mx.customer.test' ) } );
-    my ($outside) = publishing( 'registrar', { registrar => { type => 'easydns', accounts => \%ACCOUNTS } }, %mail );
-    is_deeply( $outside->{address_names}, ["mail.$PUBLIC"], 'a name in a zone of an account is not written in the zone of the domain' );
 };
 
 subtest 'the records of mail go to the publisher in a file of their own' => sub {
@@ -757,35 +752,11 @@ subtest 'a domain in a zone of an account writes its own zone with that account'
     is( $opts{domain}, $PUBLIC, 'the registrar builds a domain that has only accounts' );
 };
 
-subtest 'a name in a zone of an account is published there, and not as an alias of the domain' => sub {
-    my $hostnames = [ "www.$PUBLIC", qw{shop.customer.test customer.test a.deep.customer.test xcustomer.test} ];
-    my ( $opts, $fragment ) = publishing( 'registrar', { registrar => { type => 'easydns', accounts => \%ACCOUNTS } }, %ON_PUBLIC, hostnames => $hostnames );
-
-    is_deeply( $opts->{zone_cnames},                    { 'customer.test' => ['shop.customer.test'], 'deep.customer.test' => ['a.deep.customer.test'] }, 'each name goes to the longest zone that holds it' );
-    is_deeply( $opts->{zone_apexes},                    ['customer.test'],                                                                               'and an apex is kept apart' );
-    is_deeply( $opts->{domain_aliases},                 [ "alt.$PUBLIC", "www.$PUBLIC", 'xcustomer.test' ],                                              'and the zone of the domain keeps the other names' );
-    is_deeply( [ sort keys %{ $opts->{zone_access} } ], [qw{customer.test deep.customer.test}],                                                          'the guest gets the credentials of the zones that it uses, and of no other' );
-    is( $opts->{zone_access}{'customer.test'}{key}, 'zone-key', 'each with the credential of its own zone' );
-
-    my $queued = qr/queue_postrun_task[ ]\S+publish_dns_records[ ]--shortcut[ ]/;
-    my $zone   = sub ($name) { return qr{${queued}/opt/lexicon/zones/\Q$name\E[ ]} };
-    like( $fragment, qr{${\ $zone->('customer.test')}customer[.]test[ ]192[.]0[.]2[.]50$}m,                         'the apex of a zone gets an A record through the shortcut of its zone' );
-    like( $fragment, qr{${\ $zone->('customer.test')}--alias-of[ ]\Q$PUBLIC\E[ ]shop[.]customer[.]test$}m,          'and its other names a CNAME of the domain' );
-    like( $fragment, qr{${\ $zone->('deep.customer.test')}--alias-of[ ]\Q$PUBLIC\E[ ]a[.]deep[.]customer[.]test$}m, 'and so does a name of the deeper zone' );
-    unlike( $fragment, qr{(?:${\ $zone->('deep.customer.test')})[^-]}m, 'which gets no A record, its apex not being served' );
-    like( $fragment, qr/[ ]alt[.]\Q$PUBLIC\E[ ]www[.]\Q$PUBLIC\E[ ]xcustomer[.]test$/m, 'and the domain publishes the rest as its aliases' );
-};
-
-subtest 'an unmanaged domain publishes only its names in the zones of accounts' => sub {
-    my $hostnames = [ "www.$PUBLIC", 'shop.customer.test' ];
-    my ( $opts, $fragment ) = publishing( 'registrar', { registrar => { unmanaged => 1, accounts => \%ACCOUNTS } }, %ON_PUBLIC, hostnames => $hostnames, modules => [qw{registrar mail}] );
+subtest 'an unmanaged domain publishes nothing' => sub {
+    my ( $opts, $fragment ) = publishing( 'registrar', { registrar => { unmanaged => 1, accounts => \%ACCOUNTS } }, %ON_PUBLIC, modules => [qw{registrar mail}] );
 
     is( $opts->{unmanaged}, 1, 'it builds with no provider for its own zone' );
-    my $queued = qr/queue_postrun_task[ ]\S+publish_dns_records[ ]/;
-    my $zone   = qr{--shortcut[ ]/opt/lexicon/zones/customer[.]test[ ]};
-    like( $fragment, qr{${queued}${zone}--alias-of[ ]\Q$PUBLIC\E[ ]shop[.]customer[.]test$}m, 'a name in the zone of an account is still published there' );
-    my @own = grep { m/${queued}(?!--shortcut)/ } split( m/\n/, $fragment );
-    is_deeply( \@own, [], 'and nothing is queued for the zone of the domain' );
+    unlike( $fragment, qr/queue_postrun_task[ ]\S+publish_dns_records[ ]/, 'and nothing is queued for its zone' );
     ok(
         !grep( { $_ eq 'registrar-records.json' } fresh('registrar')->generate_files( tempdir( CLEANUP => 1 ), %ON_PUBLIC, domain => $PUBLIC, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/root/bin', unmanaged => 1, modules => [qw{registrar mail}] ) ),
         'nor are its records written for a publisher'
@@ -800,21 +771,13 @@ subtest 'an unmanaged domain publishes only its names in the zones of accounts' 
     );
 };
 
-subtest 'a zone of an account with an authority is written through that pdns guest, and only for the names that the guest serves' => sub {
+subtest 'a zone of an account with an authority grants a token for the names that the guest serves there' => sub {
     my %accounts = (
         ours   => { authority => 'NS.example.net', zones => ['Customer.test'] },
         hosted => { type      => 'easydns',        zones => ['other.test'] },
     );
     my $configured = { registrar => { type => 'easydns', accounts => \%accounts } };
     my $hostnames  = [ "www.$PUBLIC", qw{customer.test shop.customer.test x.other.test} ];
-    my ($opts)     = publishing( 'registrar', $configured, %ON_PUBLIC, hostnames => $hostnames );
-
-    my $access = $opts->{zone_access}{'customer.test'};
-    is( $access->{type},     'powerdns',                         'the zone of the authority is written as pdns' );
-    is( $access->{key_file}, '/etc/lexicon/customer.test.token', 'with the token of the zone in a file' );
-    is_deeply( $access->{extra}, [ { key => 'PDNS_SERVER', value => 'https://dnsapi.ns.example.net' } ], 'through the API proxy of the authority' );
-    is( $opts->{zone_access}{'other.test'}{type}, 'easydns', 'and a zone of a registrar keeps its registrar' );
-    is_deeply( $opts->{zone_apexes}, ['customer.test'], 'an apex of the zone of the authority is published as any apex is' );
 
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     $cookbook->redefine( domain_config => sub { return $configured } );

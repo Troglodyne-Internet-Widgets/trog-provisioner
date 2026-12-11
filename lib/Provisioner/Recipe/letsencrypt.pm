@@ -177,11 +177,6 @@ L<Provisioner::Recipe::registrar> says which server holds the zone of the
 domain, and gives lexicon its credentials.  This recipe writes the challenge
 there.  See C<authority_of()> of L<Provisioner::Recipe::registrar>.
 
-A name of the certificate in a zone that an account of the registrar lists
-is the exception.  The hook writes its challenge through the shortcut of that zone,
-F</opt/lexicon/zones/ZONE>, which the registrar installs.  See
-L<Provisioner::Recipe::registrar/Accounts, and the zones that they hold>.
-
 =head2 A domain whose zone nothing here writes
 
 dehydrated answers only a C<dns-01> challenge, and that needs a server that
@@ -318,8 +313,7 @@ socket of the server on the guest that answers the challenge, or an empty
 string.  Removes duplicates from C<certificate_readers>, C<own_certificates>
 and C<certificate_deployers>.  Sets C<domain_aliases> to the names of the
 domain without those of C<own_certificates>, C<own_lines> to the name and the
-directory of each of those, and C<challenge_zones> to the zones of registrar
-accounts that hold a name of the certificate, longer first.
+directory of each of those.
 
 Dies when C<prefer_local_dns> is set, which is gone.  Dies when C<registrar>
 is a block of C<_global> and the domain configures no registrar recipe.  Dies
@@ -376,11 +370,6 @@ sub enrich {
     my %own = map { $_ => 1 } @{ $params{own_certificates} };
     $params{domain_aliases} = [ grep { !$own{$_} } $self->domain_aliases(%params) ];
     $params{own_lines}      = [ map { { name => $_, dir => own_certificate_dir( $_, $params{domain} ) } } @{ $params{own_certificates} } ];
-
-    # The zones of registrar accounts that hold a name of the certificate, longer
-    # first, for the hook to choose a shortcut by.
-    my %zones = map { $_ => 1 } grep { defined } map { local ($_) = $_; $registrar->zone_of( $_, $params{domain} ) } @{ $params{domain_aliases} };
-    $params{challenge_zones} = [ $registrar->longest_first( keys %zones ) ];
 
     return %params;
 }

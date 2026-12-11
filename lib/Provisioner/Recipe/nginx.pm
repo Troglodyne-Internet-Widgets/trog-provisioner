@@ -106,10 +106,9 @@ off.
 
 A public name inside the zone of the domain joins the names that this recipe
 serves.  So the registrar publishes it, and letsencrypt puts it on the
-certificate, as for any other served name.  So does a public name in a zone
-that an account of L<Provisioner::Recipe::registrar> lists, which publishes it
-in that zone.  Any other public name gets neither, because no DNS-01 challenge can
-answer for it.  Then
+certificate, as for any other served name.  Any other public name gets
+neither, because the domain writes only its own names, so no DNS-01 challenge
+can answer for it.  Then
 C<public.VHOST> joins the served names in its place, and its vhost answers for
 it.  It is published, certified and proxied, so the path through the proxy
 works before the owner of the outside name changes anything.
@@ -211,9 +210,8 @@ this recipe, and C<get_cert> finds the command in place at build time.
 
 =back
 
-A media name needs C<relay>, and it must be in the zone of the domain or in a
-zone that an account of the registrar lists, because the relay has no
-stand-in name to serve.  A name cannot be both a public name and a media name,
+A media name needs C<relay>, and it must be in the zone of the domain, because
+the relay has no stand-in name to serve.  A name cannot be both a public name and a media name,
 and no vhost may list it in C<sites>.
 
 =head2 Cached names
@@ -255,9 +253,8 @@ L<Provisioner::Recipe::letsencrypt/Certificates of their own>.
 
 =back
 
-A cached name needs C<relay>, and it must be in the zone of the domain or in a
-zone that an account of the registrar lists.  It cannot also be a public name or
-a media name.
+A cached name needs C<relay>, and it must be in the zone of the domain.  It
+cannot also be a public name or a media name.
 
 =head2 Bans through the relay
 
@@ -501,7 +498,7 @@ sub args {
                 },
                 default     => {},
                 description =>
-                  'Each name under which the internet reaches this guest through a proxy that speaks the PROXY protocol, such as a relay guest, mapped to its vhost, a name of the vhost that answers for it, and its ports.  A public name in the zone of the domain, or in a zone that an account of the registrar lists, is also published and certified.  For any other name, public.VHOST is published and certified instead.  See "Names that reach the guest through a proxy".',
+                  'Each name under which the internet reaches this guest through a proxy that speaks the PROXY protocol, such as a relay guest, mapped to its vhost, a name of the vhost that answers for it, and its ports.  A public name in the zone of the domain is also published and certified.  For any other name, public.VHOST is published and certified instead.  See "Names that reach the guest through a proxy".',
             },
 
             media_names => {
@@ -509,7 +506,7 @@ sub args {
                 propertyNames        => { format => 'hostname' },
                 additionalProperties => { type   => 'string', format => 'hostname' },
                 default              => {},
-                description          => 'Each name that the relay serves and caches itself for this guest, such as media.DOMAIN, mapped to a name of the vhost that serves its files.  Needs relay.  Each name gets a certificate of its own, which the relay gets too, so it must be in the zone of the domain or in a zone that an account of the registrar lists.  See "Media names".',
+                description          => 'Each name that the relay serves and caches itself for this guest, such as media.DOMAIN, mapped to a name of the vhost that serves its files.  Needs relay.  Each name gets a certificate of its own, which the relay gets too, so it must be in the zone of the domain.  See "Media names".',
             },
 
             cached_names => {
@@ -613,9 +610,9 @@ my sub public_vhosts (%opts) {
 }
 
 # Whether a DNS-01 challenge can answer for $name: it is in the zone of the
-# domain, or in a zone that an account of the registrar lists.
+# domain, which the domain writes.
 my sub certifiable ( $name, $domain ) {
-    return Provisioner::Utils::in_zone( $name, $domain ) || defined Provisioner::Cookbook->load('registrar')->zone_of( $name, $domain );
+    return Provisioner::Utils::in_zone( $name, $domain );
 }
 
 # Each vhost that a public name names, mapped to every name that it answers
@@ -634,9 +631,9 @@ my sub proxied_by_vhost (%opts) {
 
 =head2 $recipe->served_names(%opts)
 
-The names of the base class, then each public name in the zone of the domain
-or in a zone that an account of the registrar lists, then C<public.VHOST> for
-each vhost that answers for a public name in neither, then each media name and
+The names of the base class, then each public name in the zone of the domain,
+then C<public.VHOST> for each vhost that answers for a public name outside it,
+then each media name and
 each cached name.  See L</Names that reach the guest through a proxy>,
 L</Media names> and L</Cached names>.
 
@@ -888,7 +885,7 @@ sub enrich {
             my $names = join( ', ', @{ $media{$vhost} } );
             die "nginx: media_names points $names at $vhost, but no recipe on $opts{domain} lists $vhost in sites.\n" unless $listed{$vhost};
             my @uncertified = grep { !certifiable( $_, $opts{domain} ) } @{ $media{$vhost} };
-            die "nginx: media_names has " . join( ', ', @uncertified ) . ", which is in no zone of $opts{domain} or of an account of the registrar, so it cannot get the certificate that the relay serves.\n"
+            die "nginx: media_names has " . join( ', ', @uncertified ) . ", which is outside the zone of $opts{domain}, so it cannot get the certificate that the relay serves.\n"
               if @uncertified;
             my @both = grep { $public{$_} } @{ $media{$vhost} };
             die "nginx: " . join( ', ', @both ) . " is both a public name and a media name, but the relay either passes a name through or serves it.\n" if @both;
@@ -908,7 +905,7 @@ sub enrich {
             my $names = join( ', ', @{ $cached{$vhost} } );
             die "nginx: cached_names points $names at $vhost, but no recipe on $opts{domain} lists $vhost in sites.\n" unless $listed{$vhost};
             my @uncertified = grep { !certifiable( $_, $opts{domain} ) } @{ $cached{$vhost} };
-            die "nginx: cached_names has " . join( ', ', @uncertified ) . ", which is in no zone of $opts{domain} or of an account of the registrar, so it cannot get the certificate that the relay serves.\n"
+            die "nginx: cached_names has " . join( ', ', @uncertified ) . ", which is outside the zone of $opts{domain}, so it cannot get the certificate that the relay serves.\n"
               if @uncertified;
             foreach my $name ( grep { $other{$_} } @{ $cached{$vhost} } ) {
                 my $kind = $other{$name} =~ s/_names\z//r;

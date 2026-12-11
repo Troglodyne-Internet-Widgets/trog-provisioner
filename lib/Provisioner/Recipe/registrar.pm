@@ -133,24 +133,14 @@ several accounts, or behind tokens scoped to one domain each, lists each zone
 once here, and a domain needs no C<type>, C<user> or C<key> of its own.  The
 account comes before the C<type>, C<user> and C<key> of the registrar, which
 are for a domain in a zone that no account lists.  Where two listed zones hold
-the domain, the longer one does.
+the domain, the longer one does.  A zone is at one registrar, so the recipe
+refuses a zone that two accounts list.
 
-A served name in one of these zones, such as a public name of
-L<Provisioner::Recipe::nginx>, is published and certified like a name of the
-domain.  The guest publishes it in its zone as a C<CNAME> of the domain, as it
-publishes the aliases of the domain.  The apex of the zone is the exception,
-because the apex holds the C<SOA> and C<NS> records, and a C<CNAME> cannot
-stand beside them.  The apex gets an C<A> record at the address of the domain.  The
-hook of L<Provisioner::Recipe::letsencrypt> writes the challenge of each such
-name in its zone too.  The guest gets a lexicon shortcut,
-F</opt/lexicon/zones/ZONE>, only for each zone that one of its names is in.  So
-a guest holds no credential of a zone that it does not use.
-
-A name in the zone of the domain is the business of the domain, even where an
-account lists a zone that holds it as well.  It goes through the shortcut of the
-domain, with the credentials of the domain, which can be those of that account.
-Where two zones hold a name, the longer one does.  A zone is at one registrar, so the recipe refuses a zone that
-two accounts list.
+Each domain writes only its own names, through its own lexicon shortcut,
+F</opt/lexicon/DOMAIN>.  A served name outside the domain, such as a public
+name of L<Provisioner::Recipe::nginx> in another zone, is not written by this
+guest at all.  See
+L<Provisioner::Recipe::nginx/Names that reach the guest through a proxy>.
 
 =head2 Zones that a pdns guest holds
 
@@ -170,14 +160,12 @@ The authority builds each of these zones, with an C<SOA> record and an C<NS>
 record that name its C<ns1>, which is the one nameserver of the zone.  A
 rebuild keeps a zone that its database holds already.  See L<Provisioner::Recipe::pdns/Zones that it holds for accounts>.
 
-A guest that serves a name in such a zone writes it as it writes a name of any
-account, through F</opt/lexicon/zones/ZONE>.  The shortcut reaches the API
-proxy of the authority with a token that the authority grants it.  See
-C<grants>.  The token can write the C<A> and C<CNAME> records of the names of that
-guest in the zone, and the challenges of those names, and nothing else.  So
-several guests can serve names in one zone, and none of them can change the
-names of another.  F<bin/destroy> removes the tokens of a guest, and leaves
-the zones.
+A guest that serves a name in such a zone writes it through a token that the
+authority grants it.  See C<grants>.  The token can write the C<A> and C<CNAME>
+records of the names of that guest in the zone, and the challenges of those
+names, and nothing else.  So several guests can serve names in one zone, and
+none of them can change the names of another.  F<bin/destroy> removes the
+tokens of a guest, and leaves the zones.
 
 The owner delegates the zone before its names are built, because the CA asks
 the delegated nameservers for each challenge.  F<bin/check_delegation> says
@@ -202,7 +190,6 @@ of the records of the domain, so you make them by hand.  It gets no lexicon
 shortcut for the domain, and L<Provisioner::Recipe::letsencrypt> does not set
 up dehydrated for it, because dehydrated answers only a C<dns-01> challenge.
 So the guest keeps the self-signed certificate that the C<ssl> target makes.
-A served name in a zone of an account is still published there.
 
 C<bin/new_config> offers to set it.  Where no server of this installation holds
 the zone, no account lists a zone that holds the domain, and the registrar
@@ -220,9 +207,9 @@ which can be the address of the relay.  The default is C<internal.$domain>.
 
 One rule holds for every domain, relay or not.  The name is per domain: a domain
 in C<_shared> has a name of its own, at the address of the guest that it shares.
-The name goes in the zone of the domain, and a name that an account of
-C<accounts> holds is refused, because this recipe has no second zone setting.
-An RFC 1918 address in a public zone is ordinary, as C<publication> says.
+The name goes in the zone of the domain, and a name outside it is refused,
+because the domain writes only its own names.  An RFC 1918 address in a public
+zone is ordinary, as C<publication> says.
 
 Where a registrar cannot take a private address, set C<unmanaged>.  The guest
 then publishes nothing, and the run reports the record that you have to make by
@@ -341,11 +328,11 @@ sub args {
                             type        => 'array',
                             items       => { type => 'string', format => 'hostname', 'x-not-guest' => 1 },
                             default     => [],
-                            description => 'The zones that this account holds, other than the zone of the domain.  A served name in one of them is published there and certified.',
+                            description => 'The zones that this account holds.  A domain that is one of them, or a name under one, writes its own zone with this account.',
                         },
                     },
                 },
-                description => 'The registrar accounts of this installation, each under a name of your choice, with its type, user and key or its authority, and the zones other than the zone of the domain that it holds.  See "Accounts, and the zones that they hold".',
+                description => 'The registrar accounts of this installation, each under a name of your choice, with its type, user and key or its authority, and the zones that it holds.  See "Accounts, and the zones that they hold".',
             },
             key => {
                 type        => 'string',
@@ -626,15 +613,8 @@ sub configured_credentials {
 =head2 $recipe->zone_of($name, $domain, \%zones)
 
 The zone of an account that holds C<$name>, or undef where the zone of
-C<$domain> holds it, or where no account lists a zone that does.  So it
-answers whether a name that the guest serves goes through the zone of the
-domain, or through the zone of an account and its credentials.  See
-L</Accounts, and the zones that they hold>.
-
-L<Provisioner::Recipe::nginx> asks it whether it can certify a public name.
-L<Provisioner::Recipe::letsencrypt> asks it which shortcut the hook uses for
-each name of the certificate.  C<zone_aliases> asks it which names the zone of
-the domain leaves out.
+C<$domain> holds it, or where no account lists a zone that does.
+C<grant_terms> asks it which names of a guest are in a zone of an authority.
 
 A name in the zone of C<$domain> has none, because it is the business of the
 domain.  Where two zones hold the name, the longer one does.  C<%zones> is what
@@ -659,7 +639,7 @@ sub zone_of ( $self, $name, $domain, $zones = undef ) {
 =head2 $recipe->longest_first(@zones)
 
 C<@zones>, the longer first, and in order of the name where two are as long.
-A zone inside another is longer, so it comes first, as C<zone_of> decides.
+A zone inside another is longer, so it comes first, as C<account_for> decides.
 
 Returns the sorted zones, as a list.
 
@@ -742,21 +722,11 @@ domain.
 
 C<domain_aliases> gives every name that the guest serves besides the domain:
 the aliases of C<_global>, and the C<hostnames> that the recipes on it hand
-over.  Most of them are under the domain.  A public name of
-L<Provisioner::Recipe::nginx> in a zone that an account lists is not.  It
-belongs to that zone, and C<publication> gives it an C<A> record there,
-through the shortcut of that zone.  So this returns C<domain_aliases> less
-each name that C<zone_of> places in a zone of an account, and less each name
-of C<zone_address_names>, which holds an C<A> record.
+over.  This returns those less each name of C<zone_address_names>, which holds
+an C<A> record.
 
-Each writer of the zone of the domain asks this, so that none of them writes
-such a name there: C<publication>, and the zone file of
-L<Provisioner::Recipe::pdns>.  pdns refuses a zone file
-with a record outside its zone as invalid, so one such name breaks the whole
-zone.
-
-C<$opts{zones}> is what C<account_zones> returns, where the caller has it.
-Otherwise this reads it for the domain from L<Provisioner::Cookbook>.
+Each writer of the zone of the domain asks this: C<publication>, and the zone
+file of L<Provisioner::Recipe::pdns>.
 
 Returns the names, as a list.
 
@@ -765,20 +735,17 @@ Returns the names, as a list.
 =cut
 
 sub zone_aliases ( $self, %opts ) {
-    my $zones     = $opts{zones} // { $self->configured_zones( $opts{domain} ) };
-    my %addressed = map { $_ => 1 } $self->zone_address_names( %opts, zones => $zones );
-    return grep { local ($_) = $_; !$addressed{$_} && !defined $self->zone_of( $_, $opts{domain}, $zones ) } $self->domain_aliases(%opts);
+    my %addressed = map { $_ => 1 } $self->zone_address_names(%opts);
+    return grep { !$addressed{$_} } $self->domain_aliases(%opts);
 }
 
 =head2 $recipe->zone_address_names(%opts)
 
 The names that the zone of C<$opts{domain}> holds as C<A> records at the
 address of the domain, and not as C<CNAME> records: the C<addressed_names> of
-each recipe in C<$opts{modules}>, as L<Provisioner::Recipe> says, less each
-name that C<zone_of> places in a zone of an account.  Sorted.
+each recipe in C<$opts{modules}>, as L<Provisioner::Recipe> says.  Sorted.
 
 The writers of the zone that ask C<zone_aliases> ask this too.
-C<$opts{zones}> is as C<zone_aliases> says.
 
 Returns the names, as a list.
 
@@ -786,21 +753,19 @@ Returns the names, as a list.
 
 =cut
 
-sub zone_address_names ( $self, %opts ) {
-    my $zones = $opts{zones} // { $self->configured_zones( $opts{domain} ) };
-    my @names = map { local ($_) = $_; Provisioner::Cookbook->load($_)->addressed_names( domain => $opts{domain} ) } @{ $opts{modules} // [] };
-    return grep { local ($_) = $_; !defined $self->zone_of( $_, $opts{domain}, $zones ) } sort( uniq(@names) );
+sub zone_address_names ( $, %opts ) {
+    my @names  = map { local ($_) = $_; Provisioner::Cookbook->load($_)->addressed_names( domain => $opts{domain} ) } @{ $opts{modules} // [] };
+    my @sorted = sort( uniq(@names) );
+    return @sorted;
 }
 
 =head2 $recipe->zone_records(%opts)
 
 The records other than names that the zone of C<$opts{domain}> holds: the
 C<dns_records> of each recipe in C<$opts{modules}>, as L<Provisioner::Recipe>
-says, less each record that C<zone_of> places in a zone of an account.  Each
-comes once, sorted by type, name and content.
+says.  Each comes once, sorted by type, name and content.
 
 The writers of the zone that ask C<zone_aliases> ask this too.
-C<$opts{zones}> is as C<zone_aliases> says.
 
 Returns the records, as a list of hash references with C<type>, C<name> and
 C<content>.
@@ -809,11 +774,10 @@ C<content>.
 
 =cut
 
-sub zone_records ( $self, %opts ) {
-    my $zones   = $opts{zones} // { $self->configured_zones( $opts{domain} ) };
+sub zone_records ( $, %opts ) {
     my @records = map { local ($_) = $_; Provisioner::Cookbook->load($_)->dns_records( domain => $opts{domain} ) } @{ $opts{modules} // [] };
     my %seen;
-    my @ours   = grep { local ($_) = $_; !$seen{"$_->{type} $_->{name} $_->{content}"}++ && !defined $self->zone_of( $_->{name}, $opts{domain}, $zones ) } @records;
+    my @ours   = grep { !$seen{"$_->{type} $_->{name} $_->{content}"}++ } @records;
     my @sorted = sort { $a->{type} cmp $b->{type} || $a->{name} cmp $b->{name} || $a->{content} cmp $b->{content} } @ours;
     return @sorted;
 }
@@ -996,17 +960,9 @@ sub grant_terms {
 
 What this recipe publishes for C<$opts{domain}>, as options for its templates:
 C<address>, C<domain_aliases>, C<address_names>, C<zone_records>,
-C<internal_record>, C<spf_record>, C<own_nameserver>, C<zone_cnames>,
-C<zone_apexes>, C<zone_access>, and C<publish_records>, which is true when
-there is an address to publish.
-
-These three are for the served names in a zone of an account.  C<zone_cnames>
-maps each such zone to its names other than its apex, and each gets a C<CNAME>
-of the domain in that zone.  C<zone_apexes> lists each such zone whose apex is a
-served name, and the apex gets an C<A> record at C<address>.  C<zone_access>
-maps every such zone to the credentials of its account, as
-C<zone_credentials> returns them.  See L</Accounts, and the zones that they
-hold>.  C<$opts{own_zone}> is true where the domain holds its own zone.
+C<internal_record>, C<spf_record>, C<own_nameserver>, and
+C<publish_records>, which is true when there is an address to publish.
+C<$opts{own_zone}> is true where the domain holds its own zone.
 
 The records are an C<A> record of the domain at C<address>, and a C<CNAME> for
 each name in C<domain_aliases>: the aliases that the operator configured and
@@ -1045,7 +1001,7 @@ has no address yet, as on a backend that cannot reserve, or in a run of
 F<bin/new_config> without C<--reserve>.
 
 Returns the options, as a list of key and value pairs.  Dies when
-C<$opts{internal_name}> is in a zone of an account.
+C<$opts{internal_name}> is outside the zone of the domain.
 
     my %publication = $recipe->publication( %opts, domain => 'example.test', main_ip => '192.0.2.10' );
 
@@ -1055,21 +1011,12 @@ sub publication {
     my ( $self, %opts ) = @_;
 
     my $address = $opts{address} // $opts{main_ip};
-    my $zones   = { $self->account_zones(%opts) };
-
-    my ( %zone_cnames, %zone_apexes );
-    foreach my $name ( $self->domain_aliases(%opts) ) {
-        my $zone = $self->zone_of( $name, $opts{domain}, $zones ) // next;
-        if ( lc $name eq lc $zone ) { $zone_apexes{$zone} = 1 }
-        else                        { push( @{ $zone_cnames{$zone} }, $name ) }
-    }
-    my %zone_access = map { local ($_) = $_; $_ => { $self->zone_credentials( $_, $zones->{$_} ) } } keys %zone_cnames, keys %zone_apexes;
 
     # At the address of the guest, which is main_ip.  The address above is what
     # the public names of the domain get, and a relay can hold it.
     my $internal = $opts{internal_name};
-    die "The internal_name of $opts{domain}, $internal, is in a zone of an account of its registrar.  This recipe publishes it in the zone of the domain only.\n"
-      if defined $internal && defined $self->zone_of( $internal, $opts{domain}, $zones );
+    die "The internal_name of $opts{domain}, $internal, is outside the zone of the domain.  The domain writes only its own names.\n"
+      if defined $internal && !Provisioner::Utils::in_zone( $internal, $opts{domain} );
 
     # An empty match, because the name is ours alone: a guest that moved gets
     # its record updated, and a second address there is reported.
@@ -1077,20 +1024,17 @@ sub publication {
 
     # A recipe that publishes an SPF record of its own at the domain, such as
     # mail, owns the policy there, and two would void each other.
-    my @records = $self->zone_records( %opts, zones => $zones );
+    my @records = $self->zone_records(%opts);
     my $has_spf = grep { $_->{type} eq 'TXT' && lc $_->{name} eq lc $opts{domain} && index( $_->{content}, 'v=spf1' ) == 0 } @records;
     my @spf     = $address && !$has_spf ? ( { type => 'TXT', name => $opts{domain}, content => $opts{spf}, match => 'v=spf1' } ) : ();
 
     return (
         address         => $address,
-        domain_aliases  => [ $self->zone_aliases( %opts, zones => $zones ) ],
-        address_names   => [ $self->zone_address_names( %opts, zones => $zones ) ],
+        domain_aliases  => [ $self->zone_aliases(%opts) ],
+        address_names   => [ $self->zone_address_names(%opts) ],
         zone_records    => [ @records, @spf, @internal ],
         internal_record => $internal[0],
         spf_record      => $spf[0],
-        zone_cnames     => \%zone_cnames,
-        zone_apexes     => [ sort keys %zone_apexes ],
-        zone_access     => \%zone_access,
         own_nameserver  => $opts{own_zone} ? "ns1.$opts{domain}" : undef,
         publish_records => $address        ? 1                   : 0,
     );
@@ -1235,7 +1179,6 @@ sub template_files {
     return (
         'registrar.resolved.tt' => 'registrar-resolved.conf',
         'registrar.upstream.tt' => 'registrar-upstream.sh',
-        'registrar.zones.tt'    => 'registrar-zones.sh',
     );
 }
 

@@ -11,28 +11,24 @@ the guest through a proxy" and "Ports of its own".
 staging.ours.example:
     nginx:
         public_names:
-            www.ours.example:
+            shop.staging.ours.example:
                 vhost: staging.ours.example
             shop.customer.example:
                 vhost: staging.ours.example
 ```
 
 A public name needs two things: a DNS record that points at the guest, and a
-certificate that names it.  Who can write the record decides how the name gets
-both.  There are four cases.
+certificate that names it.  Each domain writes only its own names, through its
+own lexicon shortcut, `/opt/lexicon/$domain`.  So there are two cases.
 
 | Where the name is | What the build does |
 |---|---|
-| In the zone of the domain | The registrar publishes it, and letsencrypt certifies it, as any other name of the domain. |
-| In a zone that a registrar account lists | The build publishes it in that zone, and certifies it through the same account. |
-| In a zone delegated to our nameservers | The build publishes it through the pdns guest that holds the zone, and certifies it. |
+| In the zone of the domain: the domain, or a name under it | The registrar publishes it, and letsencrypt certifies it, as any other name of the domain. |
 | Anywhere else | The build publishes and certifies `public.VHOST` in its place.  The vhost answers for the name too. |
 
-In a zone other than the zone of the domain, the apex of the zone gets an `A`
-record at the address of the domain.  Every other name gets a `CNAME` of the
-domain.  A name that holds a `CNAME` gets no `A` record, and a name that holds
-an `A` record gets no `CNAME`.  The build fails there instead.  Remove the old
-record at the provider first.
+A name that holds a `CNAME` gets no `A` record, and a name that holds an `A`
+record gets no `CNAME`.  The build fails there instead.  Remove the old record
+at the provider first.
 
 ## The relay guest
 
@@ -54,7 +50,7 @@ staging.ours.example:
     nginx:
         relay: relay.ours.example
         public_names:
-            www.ours.example:
+            shop.staging.ours.example:
                 vhost: staging.ours.example
 ```
 
@@ -81,7 +77,7 @@ accepted under that name.  To reach the guest, use its `internal_name`.  The
 registrar publishes it as an `A` record at the address of the guest, and the
 default is `internal.$domain`.  See `internal_name` in `docs/CONFIGURATION.md`.
 
-## A zone at a registrar that we have an account with
+## A domain in a zone at a registrar that we have an account with
 
 List the zone under the account in `_base`, and rebuild the guest:
 
@@ -96,9 +92,9 @@ _base:
                 zones: [ ours.example, other.example ]
 ```
 
-The same list gives a guest whose own domain is in one of these zones the
-credentials of that account.  So a guest needs no `registrar` block of its
-own, also where each zone has a token of its own.
+A domain that is one of these zones, or a name under one, writes its own
+names with the credentials of that account.  So a guest needs no `registrar`
+block of its own, also where each zone has a token of its own.
 
 The provider must take a token and a user name, as easydns does.  Issue #425
 has what other providers, such as route53, need.
@@ -151,7 +147,7 @@ for it.  So it publishes and certifies `public.VHOST` in its place, and the
 vhost answers for both names.  You can then test the path through the proxy at
 `public.VHOST` before the owner of the name changes anything.
 
-To serve the name itself, the owner can delegate its zone to us, as in the
-section above.  The other way is a claim by an HTTP-01 challenge, after the
+To serve the name itself, build a guest whose own domain is the name, or is in
+its zone, as in the sections above.  The other way is a claim by an HTTP-01 challenge, after the
 owner points the `A` record of the name at the relay.  That claim needs the
 relay guest to answer the CA, and it comes after the relay, in issue #414.

@@ -11,7 +11,7 @@ use JSON::PP     ();
 use List::Util   ();
 use Getopt::Long qw{GetOptionsFromArray};
 
-my $USAGE = "usage: publish_dns_records [--dryrun] [--shortcut PATH] [--addressed NAME ...] [--records FILE] DOMAIN ADDRESS [ALIAS ...]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --alias-of TARGET NAME [NAME ...]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --delegate ZONE NAMESERVER [ADDRESS]\n";
+my $USAGE = "usage: publish_dns_records [--dryrun] [--shortcut PATH] [--addressed NAME ...] [--records FILE] DOMAIN ADDRESS [ALIAS ...]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --delegate ZONE NAMESERVER [ADDRESS]\n";
 
 # The shortcut Provisioner::Recipe::lexicon installs for this domain, which
 # already carries the provider holding the zone and the credential for it.
@@ -163,16 +163,6 @@ sub records {
     );
 }
 
-# Names of another zone, each as an alias of a target outside it, by type and
-# name.  No address, because the target holds that in its own zone.  The target
-# with its trailing dot, because lexicon qualifies a CNAME target without one
-# into the zone that it writes.
-sub aliases_of {
-    my ( $target, @names ) = @_;
-    die $USAGE unless $target && @names;
-    return ( CNAME => { map { $_ => ( $target =~ s/[.]*\z/./r ) } @names } );
-}
-
 # The delegation of a zone, by type and name, for the zone above it: the
 # nameserver that holds it, and the address of the nameserver where it is
 # inside the zone, because a resolver cannot find it otherwise.  The nameserver
@@ -302,13 +292,12 @@ sub report_other {
 sub main {
     my @args = @_;
 
-    my ( $dryrun, $shortcut, $delegate, @addressed, $alias_of, $records );
-    GetOptionsFromArray( \@args, 'dryrun' => \$dryrun, 'shortcut=s' => \$shortcut, 'delegate' => \$delegate, 'addressed=s' => \@addressed, 'alias-of=s' => \$alias_of, 'records=s' => \$records ) or die $USAGE;
-    die $USAGE if ( $delegate || defined $alias_of ) && ( !$shortcut || @addressed || defined $records );
-    die $USAGE if $delegate                          && defined $alias_of;
+    my ( $dryrun, $shortcut, $delegate, @addressed, $records );
+    GetOptionsFromArray( \@args, 'dryrun' => \$dryrun, 'shortcut=s' => \$shortcut, 'delegate' => \$delegate, 'addressed=s' => \@addressed, 'records=s' => \$records ) or die $USAGE;
+    die $USAGE if $delegate && ( !$shortcut || @addressed || defined $records );
 
-    my %wanted = $delegate ? delegation(@args) : defined $alias_of ? aliases_of( $alias_of, @args ) : records( \@addressed, @args );
-    my $owner  = ( $delegate || defined $alias_of ) ? undef : $args[0];
+    my %wanted = $delegate ? delegation(@args) : records( \@addressed, @args );
+    my $owner  = $delegate ? undef             : $args[0];
     $shortcut //= shortcut_for( $args[0] );
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_rwxRWX) -- whether the shortcut is there to run is the thing being decided, and saying so beats a shell error
