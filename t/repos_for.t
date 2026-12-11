@@ -224,6 +224,35 @@ subtest 'a cache that does not know, or a directory that is not a clone, gets no
     like( $refused->{err}, qr{Cannot [ ] mark [ ] whiskey [ ] as [ ] a [ ] fork}x, 'but says so' );
 };
 
+# Two entities can each have a repository of one name, and both are one
+# directory.  The smoke skips a name that any entry calls a fork, so the mark
+# follows the same rule, whichever entity comes last.
+subtest 'a name that two entities share is marked when either calls it a fork' => sub {
+    foreach my $order ( [qw{xray yankee}], [qw{yankee xray}] ) {
+        my $r = repos_for(
+            home  => tempdir( CLEANUP => 1 ),
+            args  => [ 'https://api.test/', @$order ],
+            repos => {
+                xray   => [ +{ %{ row(qw{xray shared}) },   fork => Cpanel::JSON::XS::true } ],
+                yankee => [ +{ %{ row(qw{yankee shared}) }, fork => Cpanel::JSON::XS::false } ],
+            },
+        );
+        is( $r->{rc},                    0,                                    "the run with @$order reports nothing wrong" ) or diag $r->{err};
+        is( marks( $r, 'shared' )->[-1], '--local --bool admincode.fork true', "and with @$order, the clone ends marked as a fork" )
+          or diag explain marks( $r, 'shared' );
+    }
+
+    my $two_apis = tempdir( CLEANUP => 1 );
+    Trog::repogetter::write_cache( "$two_apis/.repos_for.json", { 'https://forge.test/' => { zulu => { across => { %{ row(qw{zulu across}) }, fork => 1 } } } } );
+    my $r = repos_for(
+        home  => $two_apis,
+        args  => [qw{https://api.test/ alfa}],
+        repos => { alfa => [ +{ %{ row(qw{alfa across}) }, fork => Cpanel::JSON::XS::false } ] },
+    );
+    is( marks( $r, 'across' )->[-1], '--local --bool admincode.fork true', 'as is a name that an entity of another api_url calls a fork' )
+      or diag explain marks( $r, 'across' );
+};
+
 subtest 'an archived repository is neither cached nor cloned' => sub {
     my $archive_home = tempdir( CLEANUP => 1 );
     my $r            = repos_for(
