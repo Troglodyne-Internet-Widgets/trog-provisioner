@@ -143,6 +143,10 @@ sub main {
 
     my @recipes = unique(@args);
 
+    # Reading the configuration puts the recipes of each libdir that it names
+    # on the search path, so it comes before any question about a name.
+    Provisioner::Cookbook->configuration();
+
     # Report every unknown name before anything is written, not only the first.
     my @unknown = grep { local ($_) = $_; !Provisioner::Cookbook->has($_) } @recipes;
     die "No recipe named " . join( ', ', map { "'$_'" } @unknown ) . ".\n" . "Try `bin/recipes` for the ones there are.\n" if @unknown;
