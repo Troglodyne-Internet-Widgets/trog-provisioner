@@ -3,6 +3,7 @@
         "bin/preflight",
         "bin/provision",
         "bin/destroy",
+        "bin/recipes",
         ".claude/skills/provisioning-recipes/scripts/*"
     ],
     "cleanup": [
