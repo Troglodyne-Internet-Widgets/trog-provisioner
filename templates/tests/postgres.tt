@@ -26,6 +26,11 @@ foreach my $pkg (map { "$_$major" } qw{postgresql- postgresql-client- postgresql
     like($installed, qr/Status: install ok installed/, "$pkg is installed");
 }
 
+# Each configured extension, at the major version of this server.
+[% FOR ext IN extensions %]
+like(`dpkg -s postgresql-$major-[% ext %] 2>/dev/null`, qr/Status: install ok installed/, "postgresql-$major-[% ext %] is installed");
+[% END %]
+
 # The round trip: take a real backup, drop a database, and restore it from the
 # backup.  Provisioner::Recipe::postgres says how a rebuild uses this.
 ok(-x '/usr/local/sbin/postgres-backup.sh', 'the backup is installed');
@@ -44,6 +49,14 @@ psql("DROP DATABASE IF EXISTS $probe");
 psql("CREATE DATABASE $probe");
 psql('CREATE TABLE t (v text)', $probe);
 psql("INSERT INTO t VALUES ('salvaged')", $probe);
+
+# The name of each extension in SQL, where it differs from its package.
+my %sql_name = ( pgvector => 'vector' );
+my @extensions = map { $sql_name{$_} // $_ } qw{[% extensions.join(' ') %]};
+foreach my $ext (@extensions) {
+    psql("CREATE EXTENSION $ext", $probe);
+    is(psql("SELECT count(*) FROM pg_extension WHERE extname='$ext'", $probe), '1', "a database can create the extension $ext");
+}
 
 is(system('/usr/local/sbin/postgres-backup.sh > /tmp/postgres-backup.log 2>&1'), 0, 'the nightly backup runs')
     or diag `cat /tmp/postgres-backup.log`;
@@ -65,6 +78,9 @@ psql("DROP DATABASE $probe");
 is(system('/usr/local/sbin/postgres-restore.sh /var/backups/postgres > /tmp/postgres-restore.log 2>&1'), 0, 'the restore runs')
     or diag `cat /tmp/postgres-restore.log`;
 is(psql('SELECT v FROM t', $probe), 'salvaged', 'and the database nothing else could have brought back is back');
+foreach my $ext (@extensions) {
+    is(psql("SELECT count(*) FROM pg_extension WHERE extname='$ext'", $probe), '1', "with the extension $ext in it");
+}
 
 # On a running cluster, the restore does not write over a database that exists,
 # whatever the age or size of the dump.

@@ -32,11 +32,16 @@ my sub suite ($release) {
 
 C<postgresql-common>, C<pigz>, and the server, the client, the server
 development files and PL/Perl of the major version C<version>, or else of the
-newest that C<newest_version> finds for C<distro_release>.
+newest that C<newest_version> finds for C<distro_release>.  Then the package
+of each extension in C<extensions>, at that major version, such as
+C<postgresql-16-pgvector>.
 
 =over 4
 
 =item version - Int|Undef - the major version of postgres, such as C<16>
+
+=item extensions - ArrayRef[Str] - the extensions, such as C<pgvector>; the
+schema of the recipe defaults it to an empty list
 
 =item distro_release - Str|Undef - the release of the domain, such as
 C<noble>; the pinned release when undef
@@ -47,7 +52,7 @@ Returns a list of Str, the names of the packages.
 
 Dies as C<newest_version> does, when C<version> is not set.
 
-    my @pkgs = $recipe->deps( version => 16, distro_release => 'noble' );
+    my @pkgs = $recipe->deps( version => 16, extensions => ['pgvector'], distro_release => 'noble' );
 
 =cut
 
@@ -55,7 +60,11 @@ sub deps {
     my ( $self, %opts ) = @_;
 
     my $major = $opts{version} // $self->newest_version( $opts{distro_release} );
-    return ( qw{postgresql-common pigz}, map { "$_-$major" } qw{postgresql postgresql-client postgresql-server-dev postgresql-plperl} );
+    return (
+        qw{postgresql-common pigz},
+        ( map { "$_-$major" } qw{postgresql postgresql-client postgresql-server-dev postgresql-plperl} ),
+        ( map { "postgresql-$major-$_" } @{ $opts{extensions} } ),
+    );
 }
 
 =head2 $recipe->package_sources(%opts)

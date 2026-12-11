@@ -175,6 +175,19 @@ subtest 'the version it installs' => sub {
     is_deeply( [ map { @{ $_->{suites} } } recipe()->package_sources() ],                               ['noble-pgdg'],    'while a domain that names none gets the pinned one' );
 };
 
+subtest 'the extensions it installs' => sub {
+    my %conf = recipe()->validate( %BASE, extensions => ['pgvector'] );
+    my @pkgs = recipe()->deps( %conf, version => 16 );
+    ok( ( grep { $_ eq 'postgresql-16-pgvector' } @pkgs ), 'an extension, at the major version of the server' ) or diag explain \@pkgs;
+
+    my %none = recipe()->validate(%BASE);
+    is_deeply( $none{extensions},                                                                  [], 'a configuration that names none validates to an empty list' );
+    is_deeply( [ grep { $_ eq 'postgresql-16-pgvector' } recipe()->deps( %none, version => 16 ) ], [], 'and adds no extension package' );
+
+    like( exception { recipe()->validate( %BASE, extensions => ['bogus'] ) },                  qr{/extensions/0:[ ]Not[ ]in[ ]enum}, 'an extension nobody has built a guest with is refused' );
+    like( exception { recipe()->validate( %BASE, extensions => [ 'pgvector', 'pgvector' ] ) }, qr{/extensions:[ ]Unique},            'and so is one named twice' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();
