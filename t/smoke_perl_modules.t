@@ -21,7 +21,6 @@ use File::Slurper();
 use File::Slurper::Temp();
 use List::Util qw{any};
 use IPC::Run3();
-use Cpanel::JSON::XS();
 use Test::MockModule();
 
 use FindBin;
@@ -46,8 +45,7 @@ sub checkout {
 # fails the verbs in $fails.  conformance prints the packages that $declared
 # names for a checkout, fails for one that it names as undef, and writes
 # nothing to the log for the rest, which declare nothing.  The installer fails
-# when $install_fails is true.  $forks are the names that the cache of
-# repos_for records as forks.  Returns the exit code, what the script printed
+# when $install_fails is true.  Returns the exit code, what the script printed
 # to stderr, and each call as a list of its words, with the base directory
 # taken off, in the order made.
 sub smoke {
@@ -90,12 +88,9 @@ FAKE
         chmod 0755, "$bin/$fake" or die "Cannot make the stand-in $fake executable: $!";
     }
 
-    my $forks = $opts{forks} // [];
-    File::Slurper::Temp::write_text( "$bin/repos_for.json", Cpanel::JSON::XS->new->encode( { 'https://api.test' => { entity => { map { $_ => { fork => 1 } } @$forks } } } ) );
-
     local $ENV{SMOKE_FAILS}         = $opts{fails}         // '';
     local $ENV{SMOKE_INSTALL_FAILS} = $opts{install_fails} // '';
-    my @options = ( '--forks', "$bin/repos_for.json", "--conformance-command=$^X", "--conformance-command=$bin/conformance", "--install-command=$bin/install", '--install-command=-y' );
+    my @options = ( "--conformance-command=$^X", "--conformance-command=$bin/conformance", "--install-command=$bin/install", '--install-command=-y' );
     IPC::Run3::run3( [ $^X, $script, @options, $base, "$bin/cpan_install", @{ $opts{flags} // [] } ], \undef, \my $out, \my $err );
     my $rc = $?;
 
@@ -151,10 +146,18 @@ subtest 'a fork is not smoked' => sub {
     my $base = tempdir( CLEANUP => 1 );
     checkout( $base, qw{a-forked Makefile.PL} );
     checkout( $base, qw{b-own Makefile.PL} );
+    checkout( $base, qw{c-unmarked Makefile.PL} );
+    make_path( map { "$base/$_/.git" } qw{a-forked c-unmarked} );
+    File::Slurper::Temp::write_text( "$base/a-forked/.git/config",   "[admincode]\n\tfork = true\n" );
+    File::Slurper::Temp::write_text( "$base/c-unmarked/.git/config", "[admincode]\n\tfork = false\n" );
 
-    my ( $rc, $err, @calls ) = smoke( $base, forks => ['a-forked'] );
+    my ( $rc, $err, @calls ) = smoke($base);
     is( $rc, 0, 'it exits 0' );
-    is_deeply( \@calls, [ [qw{installdeps b-own}], [qw{test b-own}] ], 'and smokes the checkouts that the cache of repos_for does not record as a fork' );
+    is_deeply(
+        \@calls,
+        [ [qw{installdeps b-own}], [qw{test b-own}], [qw{installdeps c-unmarked}], [qw{test c-unmarked}] ],
+        'and smokes each checkout whose git configuration does not mark it as a fork'
+    );
     like( $err, qr{a-forked[ ]is[ ]a[ ]fork}, 'and says which one it left out' );
 };
 
@@ -191,7 +194,7 @@ subtest 'the options are required' => sub {
     my $base = tempdir( CLEANUP => 1 );
     IPC::Run3::run3( [ $^X, $script, $base, '/bogus/cpan_install' ], \undef, \my $out, \my $err );
     isnt( $?, 0, 'it refuses to run without them' );
-    like( $err, qr{--forks}, 'and names what it needs' );
+    like( $err, qr{--conformance-command}, 'and names what it needs' );
 };
 
 require_ok($script);

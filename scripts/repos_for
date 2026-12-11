@@ -38,9 +38,9 @@ runs.  It is JSON, keyed by the api_url, then the entity, then the name of the
 repository, which is also the name of its clone.  Each repository has
 C<clone_url>, C<ssh_url>, C<default_branch>, and C<fork>, which is 1 when the
 API says that the repository is a fork, and 0 when it does not.
-F<scripts/smoke_perl_modules.pl> reads C<fork>, and C<mark_fork> copies it into
-each clone.  A cache written before C<fork> was recorded has no such key, until
-C<--reset>.
+C<mark_fork> copies it into each clone, where the C<claude> function of
+L<Provisioner::Recipe::admincode> and F<scripts/smoke_perl_modules.pl> read it.
+A cache written before C<fork> was recorded has no such key, until C<--reset>.
 
 A repository that the API says is archived does not go into the cache, so it
 is not cloned.  A cache written before this rule can still hold one, until
@@ -101,7 +101,6 @@ sub main {
 
     write_cache( $path, $cache ) if $fetched;
 
-    my %fork     = fork_by_name($cache);
     my $failures = 0;
     foreach my $entity (@entities) {
         my $repos = $cache->{$api_url}{$entity} // {};
@@ -110,7 +109,7 @@ sub main {
             $failures += $failed;
             next if $failed;
             install_hooks($repo);
-            mark_fork( $repo, $fork{$repo} );
+            mark_fork( $repo, scalar fork_of( $cache, $repo, scalar origin_of($repo) ) );
         }
     }
 
@@ -259,36 +258,62 @@ sub install_hooks {
     return @installed;
 }
 
-=head2 %fork = fork_by_name($cache)
+=head2 $fork = fork_of($cache, $repo, $origin)
 
-Maps the name of each repository in C<$cache>, under every api_url and entity,
-to 1 when an entry of that name says that it is a fork, and to 0 when the
-entries say that none is.  A name whose entries have no C<fork> key, from a
-cache older than the key, is not in the map.
+Whether the clone C<$repo> is a fork: 1 when it is, 0 when it is not.  The
+answer comes from the entry of that name in C<$cache>, under any api_url and
+entity, whose C<clone_url> or C<ssh_url> is C<$origin>, the url of the origin of
+the clone.
 
 Two entities can each have a repository of one name, such as a fork and the
-project that it came from, and both are one clone.  So a name is a fork when
-any entry calls it one, which is also how F<scripts/smoke_perl_modules.pl>
-reads the cache.
+project that it came from, and both are one directory.  Only the url says which
+of the two the directory holds.
+
+Returns nothing when C<$origin> is undefined, when no entry has that url, such
+as for a clone that somebody made by hand, and when the entry has no C<fork>
+key, from a cache older than the key.
 
 =cut
 
-sub fork_by_name {
-    my ($cache) = @_;
+sub fork_of {
+    my ( $cache, $repo, $origin ) = @_;
 
-    my %fork;
-    foreach my $repos ( map { values %$_ } values %$cache ) {
-        foreach my $name ( grep { exists $repos->{$_}{fork} } keys %$repos ) {
-            $fork{$name} ||= $repos->{$name}{fork} ? 1 : 0;
+    return unless defined $origin;
+    foreach my $entities ( values %$cache ) {
+        foreach my $repos ( values %$entities ) {
+            my $robj = $repos->{$repo} or next;
+            next   unless List::Util::any { defined && $_ eq $origin } @$robj{qw{clone_url ssh_url}};
+            return unless exists $robj->{fork};
+            return $robj->{fork} ? 1 : 0;
         }
     }
-    return %fork;
+    return;
+}
+
+=head2 $url = origin_of($repo)
+
+The url of the remote C<origin> in the local git configuration of the clone
+C<$repo>.  Returns nothing when C<$repo> has no F<.git>, or git has no such
+url.  It is a named sub so that a test can replace it.
+
+=cut
+
+sub origin_of {
+    my ($repo) = @_;
+
+    # Without a .git here, git would read the configuration of a repository above.
+    return unless -e "$repo/.git";
+    open( my $fh, '-|', qw{git -C}, $repo, qw{config --local --get remote.origin.url} ) or return;    ## no critic (ProhibitPipeOpen) -- the url that git prints is the answer
+    my $url = <$fh>;
+    close $fh or return;
+    chomp $url if defined $url;
+    return $url;
 }
 
 =head2 mark_fork($repo, $fork)
 
 Sets C<admincode.fork> to C<true> in the local git configuration of the clone
-C<$repo> when C<$fork>, its entry in C<fork_by_name>, is true.  When C<$fork>
+C<$repo> when C<$fork>, the answer of C<fork_of>, is true.  When C<$fork>
 is false, it removes the setting.  It runs for a clone that was there already
 too.  So a repository that stops being a fork loses the mark at the next
 C<--reset>.
@@ -298,7 +323,7 @@ setting, and does not load the skills of a fork.  An admin can set it by hand on
 a clone that C<repos_for> did not make.  On a clone that C<repos_for> lists, the
 next run puts back what the API says.
 
-An undefined C<$fork>, from a cache older than the key, changes nothing.
+An undefined C<$fork>, when C<fork_of> has no answer, changes nothing.
 Neither does a C<$repo> with no F<.git>.  Does not die.  A mark that cannot be
 set is a warning.
 

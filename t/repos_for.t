@@ -25,6 +25,7 @@ use Cwd                 qw{getcwd};
 use Cpanel::JSON::XS    ();
 use File::Slurper       ();
 use File::Slurper::Temp ();
+use IPC::Run3           ();
 
 use FindBin;
 use FindBin::libs;
@@ -52,7 +53,9 @@ sub row {
 
 # One run, with the API answered from a table and every command written down
 # rather than run.  A clone that is not named in `fails` makes its directory the
-# way a real one would, because the origin rewrite pushd()es into it.
+# way a real one would, because the origin rewrite pushd()es into it.  The
+# origin of a clone is the url that this run cloned it from, and the origin of a
+# directory that was there already is its entry in `origins`.
 sub repos_for {
     my (%case) = @_;
 
@@ -77,6 +80,15 @@ sub repos_for {
                 mkdir "$cmd[-1]/.git";
             }
             return 1;
+        }
+    );
+    $mock->redefine(
+        origin_of => sub {
+            my ($repo) = @_;
+            return $case{origins}{$repo} if exists $case{origins}{$repo};
+            my ($clone) = grep { $_->[1] eq 'clone' && $_->[-1] eq $repo } @ran;
+            return unless $clone;
+            return $clone->[-2];
         }
     );
 
@@ -194,9 +206,10 @@ subtest 'each clone says in its git configuration whether it is a fork' => sub {
 subtest 'a clone that was there already is marked too' => sub {
     mkdir $_ or die "Cannot make $_: $!" for qw{quebec quebec/.git};
     my $r = repos_for(
-        home  => tempdir( CLEANUP => 1 ),
-        args  => [qw{https://api.test/ romeo}],
-        repos => { romeo => [ +{ %{ row(qw{romeo quebec}) }, fork => Cpanel::JSON::XS::true } ] },
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ romeo}],
+        repos   => { romeo  => [ +{ %{ row(qw{romeo quebec}) }, fork => Cpanel::JSON::XS::true } ] },
+        origins => { quebec => row(qw{romeo quebec})->{ssh_url} },
     );
     ok( !cloned( $r, 'quebec' ), 'it is not cloned again' );
     is_deeply( marks( $r, 'quebec' ), ['--local --bool admincode.fork true'], 'and it is marked as a fork' );
@@ -225,32 +238,71 @@ subtest 'a cache that does not know, or a directory that is not a clone, gets no
 };
 
 # Two entities can each have a repository of one name, and both are one
-# directory.  The smoke skips a name that any entry calls a fork, so the mark
-# follows the same rule, whichever entity comes last.
-subtest 'a name that two entities share is marked when either calls it a fork' => sub {
-    foreach my $order ( [qw{xray yankee}], [qw{yankee xray}] ) {
+# directory.  Only the origin of the clone says which of the two it holds.
+subtest 'a name that two entities share is marked as the repository that the clone came from' => sub {
+    foreach my $case ( [ [qw{xray yankee}], 'shared-x', ['--local --bool admincode.fork true'] ], [ [qw{yankee xray}], 'shared-y', ['--local --unset admincode.fork'] ] ) {
+        my ( $order, $name, $want ) = @$case;
         my $r = repos_for(
             home  => tempdir( CLEANUP => 1 ),
             args  => [ 'https://api.test/', @$order ],
             repos => {
-                xray   => [ +{ %{ row(qw{xray shared}) },   fork => Cpanel::JSON::XS::true } ],
-                yankee => [ +{ %{ row(qw{yankee shared}) }, fork => Cpanel::JSON::XS::false } ],
+                xray   => [ +{ %{ row( 'xray',   $name ) }, fork => Cpanel::JSON::XS::true } ],
+                yankee => [ +{ %{ row( 'yankee', $name ) }, fork => Cpanel::JSON::XS::false } ],
             },
         );
-        is( $r->{rc},                    0,                                    "the run with @$order reports nothing wrong" ) or diag $r->{err};
-        is( marks( $r, 'shared' )->[-1], '--local --bool admincode.fork true', "and with @$order, the clone ends marked as a fork" )
-          or diag explain marks( $r, 'shared' );
+        is( $r->{rc}, 0, "the run with @$order reports nothing wrong" ) or diag $r->{err};
+        is_deeply( [ uniq_marks( $r, $name ) ], $want, "and is marked as what $order->[0] says, whatever $order->[1] says" );
     }
 
+    mkdir $_ or die "Cannot make $_: $!" for qw{held held/.git};
+    my $held = repos_for(
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ xray yankee}],
+        repos   => { xray => [ +{ %{ row(qw{xray held}) }, fork => Cpanel::JSON::XS::true } ], yankee => [ +{ %{ row(qw{yankee held}) }, fork => Cpanel::JSON::XS::false } ] },
+        origins => { held => row(qw{yankee held})->{ssh_url} },
+    );
+    is_deeply( [ uniq_marks( $held, 'held' ) ], ['--local --unset admincode.fork'], 'a clone that was there already is marked as the entity of its origin, and not of the first entity' );
+
+    mkdir $_ or die "Cannot make $_: $!" for qw{across across/.git};
     my $two_apis = tempdir( CLEANUP => 1 );
     Trog::repogetter::write_cache( "$two_apis/.repos_for.json", { 'https://forge.test/' => { zulu => { across => { %{ row(qw{zulu across}) }, fork => 1 } } } } );
     my $r = repos_for(
-        home  => $two_apis,
-        args  => [qw{https://api.test/ alfa}],
-        repos => { alfa => [ +{ %{ row(qw{alfa across}) }, fork => Cpanel::JSON::XS::false } ] },
+        home    => $two_apis,
+        args    => [qw{https://api.test/ alfa}],
+        repos   => { alfa   => [ +{ %{ row(qw{alfa across}) }, fork => Cpanel::JSON::XS::false } ] },
+        origins => { across => row(qw{zulu across})->{clone_url} },
     );
-    is( marks( $r, 'across' )->[-1], '--local --bool admincode.fork true', 'as is a name that an entity of another api_url calls a fork' )
-      or diag explain marks( $r, 'across' );
+    is_deeply( [ uniq_marks( $r, 'across' ) ], ['--local --bool admincode.fork true'], 'as is one whose origin an entity of another api_url lists' );
+
+    mkdir $_ or die "Cannot make $_: $!" for qw{handmade handmade/.git};
+    my $handmade = repos_for(
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ xray}],
+        repos   => { xray     => [ +{ %{ row(qw{xray handmade}) }, fork => Cpanel::JSON::XS::true } ] },
+        origins => { handmade => 'https://elsewhere.test/handmade.git' },
+    );
+    is_deeply( marks( $handmade, 'handmade' ), [], 'and one whose origin no entry lists keeps the mark that its admin gave it' );
+};
+
+# The marks that a run gave $name, each once, in the order given.
+sub uniq_marks {
+    my ( $result, $name ) = @_;
+
+    my %seen;
+    return grep { !$seen{$_}++ } @{ marks( $result, $name ) };
+}
+
+subtest 'origin_of reads the url of origin out of the clone' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    is( Trog::repogetter::origin_of($dir), undef, 'a directory with no .git has none, and git does not look above it' );
+
+    IPC::Run3::run3( [ qw{git init -q}, $dir ], \undef, \my $out, \my $err );
+    is( $?,                                0,     'git makes a repository to read' ) or diag $err;
+    is( Trog::repogetter::origin_of($dir), undef, 'a repository with no origin has none' );
+
+    IPC::Run3::run3( [ qw{git -C}, $dir, qw{remote add origin git@api.test:oscar/papa.git} ], \undef, \$out, \$err );
+    is( $?,                                0,                             'git adds an origin' ) or diag $err;
+    is( Trog::repogetter::origin_of($dir), 'git@api.test:oscar/papa.git', 'and a repository with one gives its url, without the newline' );
 };
 
 subtest 'an archived repository is neither cached nor cloned' => sub {

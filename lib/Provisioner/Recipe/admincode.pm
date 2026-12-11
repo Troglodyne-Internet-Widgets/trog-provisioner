@@ -70,8 +70,8 @@ So the recipe also gives the admin F<~/.bashrc.d/50-admincode-E<lt>domainE<gt>>,
 through F<scripts/bashrc_d>.  It defines a C<claude> function that passes
 C<--add-dir> for each clone in C<basedir> that has a F<.claude/skills>, and for
 no other.  It also leaves out a clone where the git setting C<admincode.fork> is
-C<true>.  F<scripts/repos_for> sets it on each clone that the API calls a fork,
-and an admin can set it by hand on a clone that C<repos_for> did not make.
+C<true>.  F<scripts/repos_for> sets it on each clone whose origin the API calls
+a fork, and an admin can set it by hand on a clone that C<repos_for> did not make.
 Claude Code asks the admin to trust each directory that C<--add-dir> names, and
 only the skills need the flag.  The function lists the clones each
 time it runs, so a later clone needs no provision.  If several domains on one
@@ -84,8 +84,8 @@ needs, author dependencies included.  One with a F<Makefile.PL> or a
 F<Build.PL> gets what cpanm reads from it.  A repository with none of these is
 skipped.  So this recipe can smoke your own personal PAN.
 
-A repository that the API calls a fork is cloned, and not smoked.  Its suite is
-the business of the project that it came from.  So are its skills, which the
+A clone where C<admincode.fork> is C<true> is not smoked.  Its suite is the
+business of the project that it came from.  So are its skills, which the
 C<claude> function does not load.
 
 A repository declares the system packages that it needs in F<metamerge.yml>,

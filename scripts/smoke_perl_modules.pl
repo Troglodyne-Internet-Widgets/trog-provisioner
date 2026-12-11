@@ -10,14 +10,13 @@ use warnings FATAL => 'all';
 use Cwd          ();
 use File::Find   ();
 use Getopt::Long ();
-use JSON::PP     ();
 use POSIX        ();
 
 =head1 smoke_perl_modules.pl
 
 =head2 SYNOPSIS
 
-    smoke_perl_modules.pl --forks FILE \
+    smoke_perl_modules.pl \
         --conformance-command=WORD [--conformance-command=WORD ...] \
         --install-command=WORD [--install-command=WORD ...] \
         BASEDIR CPAN_INSTALL [FLAG ...]
@@ -33,10 +32,10 @@ options are required, and come before C<BASEDIR>.
 
 =head3 Forks
 
-C<--forks> is the cache of F<scripts/repos_for>, which records which
-repositories the API calls forks.  A checkout whose name the cache records as a
-fork is not smoked, because its suite is the business of the project it came
-from.
+A checkout whose git configuration sets C<admincode.fork> to C<true> is not
+smoked, because its suite is the business of the project it came from.
+F<scripts/repos_for> sets it on each clone whose origin the API calls a fork,
+and an admin can set it by hand.
 
 =head3 System packages
 
@@ -86,16 +85,14 @@ sub main {
 
     # require_order, so that the flags of cpan_install after BASEDIR stay there.
     Getopt::Long::Configure('require_order');
-    my ( $forks_file, @conformance, @install );
-    Getopt::Long::GetOptionsFromArray( \@args, 'forks=s' => \$forks_file, 'conformance-command=s' => \@conformance, 'install-command=s' => \@install )
+    my ( @conformance, @install );
+    Getopt::Long::GetOptionsFromArray( \@args, 'conformance-command=s' => \@conformance, 'install-command=s' => \@install )
       or die "smoke_perl_modules: cannot read the options\n";
-    die "smoke_perl_modules: --forks, --conformance-command and --install-command are required\n" unless defined $forks_file && @conformance && @install;
+    die "smoke_perl_modules: --conformance-command and --install-command are required\n" unless @conformance && @install;
 
     my ( $basedir, $cpan_install, @flags ) = @args;
     die "Must pass repo basedir as first arg\n"         unless $basedir;
     die "Must pass the path of cpan_install after it\n" unless $cpan_install;
-
-    my %fork = map { $_ => 1 } forks_in($forks_file);
 
     # One level only, so glob is enough, and * skips the dot entries.
     my @subdirs = grep { -d $_ } glob("$basedir/*");
@@ -106,7 +103,7 @@ sub main {
         next unless $verb;
 
         my ($name) = $repo_dir =~ m{([^/]+)\z};
-        if ( $fork{$name} ) {
+        if ( marked_fork($repo_dir) ) {
             print {*STDERR} "smoke_perl_modules: $name is a fork, so it is not smoked\n";
             next;
         }
@@ -168,31 +165,28 @@ sub verb_for {
 }
 ## use critic
 
-=head2 forks_in($file)
+=head2 marked_fork($dir)
 
-The names of the repositories that C<$file>, the cache of
-F<scripts/repos_for>, records as forks, under every api_url and entity.  Dies
-when C<$file> cannot be read or is not JSON.
+True when the git configuration of the checkout C<$dir> sets C<admincode.fork>
+to C<true>, and false when it does not, or C<$dir> has no F<.git/config>.
 
-    my @names = forks_in($file);
+    next if marked_fork($dir);
 
 =cut
 
-sub forks_in {
-    my ($file) = @_;
+sub marked_fork {
+    my ($dir) = @_;
 
-    open( my $fh, '<', $file ) or die "smoke_perl_modules: cannot read $file, the cache of repos_for: $!\n";
-    my $json = do { local $/; <$fh> };
-    close($fh) or die "smoke_perl_modules: cannot close $file: $!\n";
-    my $cache = eval { JSON::PP->new->utf8->decode($json) } // die "smoke_perl_modules: $file is not JSON\n";
+    return 0 unless -e "$dir/.git/config";
 
-    my @forks;
-    foreach my $entities ( values %$cache ) {
-        foreach my $repos ( values %$entities ) {
-            push @forks, grep { $repos->{$_}{fork} } keys %$repos;
-        }
-    }
-    return @forks;
+    # --file, because safe.directory stops git from reading a clone of the admin as root.
+    open( my $fh, '-|', qw{git config --file}, "$dir/.git/config", qw{--bool --get admincode.fork} ) or return 0;    ## no critic (ProhibitPipeOpen) -- the value that git prints is the answer
+    my $value = <$fh> // q{};
+
+    # git exits 1 when the setting is not there.
+    close $fh or return 0;
+    chomp $value;
+    return $value eq 'true' ? 1 : 0;
 }
 
 =head2 install_system_packages(\@conformance, \@install, $dir)
