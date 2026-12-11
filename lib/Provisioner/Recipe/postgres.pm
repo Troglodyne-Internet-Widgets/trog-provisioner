@@ -96,6 +96,7 @@ sub args {
 
             extensions => {
                 type        => 'array',
+                default     => [],
                 uniqueItems => 1,
                 items       => { type => 'string', enum => ['pgvector'] },
                 description => 'Extensions to make available, from the PGDG repository at the major version of the server.  Each database that wants one still runs CREATE EXTENSION itself.',

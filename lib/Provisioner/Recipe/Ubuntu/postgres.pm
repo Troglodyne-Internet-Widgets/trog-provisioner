@@ -40,8 +40,8 @@ C<postgresql-16-pgvector>.
 
 =item version - Int|Undef - the major version of postgres, such as C<16>
 
-=item extensions - ArrayRef[Str]|Undef - the extensions, such as C<pgvector>;
-none when undef
+=item extensions - ArrayRef[Str] - the extensions, such as C<pgvector>; the
+schema of the recipe defaults it to an empty list
 
 =item distro_release - Str|Undef - the release of the domain, such as
 C<noble>; the pinned release when undef
@@ -63,7 +63,7 @@ sub deps {
     return (
         qw{postgresql-common pigz},
         ( map { "$_-$major" } qw{postgresql postgresql-client postgresql-server-dev postgresql-plperl} ),
-        ( map { "postgresql-$major-$_" } @{ $opts{extensions} // [] } ),
+        ( map { "postgresql-$major-$_" } @{ $opts{extensions} } ),
     );
 }
 
