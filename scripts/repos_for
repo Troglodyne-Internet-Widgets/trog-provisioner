@@ -35,12 +35,11 @@ again.
 
 Returns the path of the file that keeps the answers from an api_url between
 runs.  It is JSON, keyed by the api_url, then the entity, then the name of the
-repository, which is also the name of its clone.  Each repository has
+repository.  Each repository has
 C<clone_url>, C<ssh_url>, C<default_branch>, and C<fork>, which is 1 when the
-API says that the repository is a fork, and 0 when it does not.
-F<scripts/smoke_perl_modules.pl> reads C<fork>, and C<mark_fork> copies it into
-each clone.  A cache written before C<fork> was recorded has no such key, until
-C<--reset>.
+API says that the repository is a fork, and 0 when it does not.  A fork also
+has C<parent> and C<source>, from C<lineage>, which C<resolve> reads.  A cache
+written before a key was recorded has no such key, until C<--reset>.
 
 A repository that the API says is archived does not go into the cache, so it
 is not cloned.  A cache written before this rule can still hold one, until
@@ -94,6 +93,7 @@ sub main {
                 ssh_url        => $row->{ssh_url},
                 default_branch => $row->{default_branch},
                 fork           => $row->{fork} ? 1 : 0,
+                $row->{fork} ? lineage( $api_url, $entity, $row->{name}, $token ) : (),
             };
         }
         $fetched++;
@@ -101,17 +101,24 @@ sub main {
 
     write_cache( $path, $cache ) if $fetched;
 
-    my %fork     = fork_by_name($cache);
-    my $failures = 0;
-    foreach my $entity (@entities) {
-        my $repos = $cache->{$api_url}{$entity} // {};
-        foreach my $repo ( sort keys %$repos ) {
-            my $failed = clone( $repo, $repos->{$repo} );
-            $failures += $failed;
-            next if $failed;
-            install_hooks($repo);
-            mark_fork( $repo, $fork{$repo} );
+    my ( $failures, %taken ) = (0);
+    foreach my $plan ( resolve( $cache->{$api_url}, @entities ) ) {
+        my $repo = $plan->{dir};
+        if ( $taken{$repo} ) {
+            warn "Skipping $plan->{full_name}: $taken{$repo} is cloned to $repo already\n";
+            next;
         }
+        $taken{$repo} = $plan->{full_name};
+
+        # A clone that was there already can hold work, so only its hooks change.
+        my $fresh  = !-e $repo;
+        my $failed = clone( $repo, $plan->{origin} );
+        $failures += $failed;
+        next if $failed;
+        install_hooks($repo);
+        next unless $fresh;
+        add_remotes( $repo, $plan->{remotes} );
+        mark_fork($repo) if $plan->{origin}{fork};
     }
 
     return $failures ? 1 : 0;
@@ -161,6 +168,141 @@ sub repos_of {
     }
 
     return @rows;
+}
+
+=head2 %lineage = lineage($api_url, $owner, $name, $token)
+
+Asks C<$api_url> about the fork C<$owner/$name>, and returns C<parent>, the
+repository that it was forked from, and C<source>, the root of its network.
+Each is a hash of C<full_name> and C<ssh_url>.  The list of C<repos_of> does not
+carry them, so this costs one request for each fork.  A key that the API does
+not give is left out.
+
+Dies, naming the status, if the API does not answer with success.
+
+=cut
+
+sub lineage {
+    my ( $api_url, $owner, $name, $token ) = @_;
+
+    my $result = Pithub->new( api_uri => $api_url, token => $token )->repos->get( user => $owner, repo => $name );
+    die "repos_for: $api_url would not describe $owner/$name: " . $result->response->status_line . "\n"
+      unless $result->success;
+
+    my $repo = $result->content;
+    return map { $repo->{$_} ? ( $_ => { full_name => $repo->{$_}{full_name}, ssh_url => $repo->{$_}{ssh_url} } ) : () } qw{parent source};
+}
+
+=head2 @plans = resolve($repos_of, @entities)
+
+Works out what to clone, from C<$repos_of>, the cache of one api_url keyed by
+the entity, for the C<@entities> of this run.  The repositories of those
+entities that share a C<source> are one network, and one clone.  A repository
+with no C<source> is the root of its own.  Each plan has these keys:
+
+=over
+
+=item C<origin>
+
+The cache entry to clone.  It is the repository furthest downstream: the one
+that no other repository of the network names as its C<parent>.  When several
+are, as when two entities each fork the source, it is the first in the order
+of C<@entities>.
+
+=item C<dir>
+
+The name of C<origin>, which is the directory of the clone.
+
+=item C<full_name>
+
+C<entity/name> of C<origin>.
+
+=item C<remotes>
+
+The other repositories of the network, and the parent of each of them, as
+remote name =E<gt> ssh url.  The source is C<upstream>.  Every other one is
+named for the entity that holds it, in lower case.
+
+=back
+
+The plans come in the order of C<@entities>, then of the names.  An entry of a
+cache written before C<parent> and C<source> were recorded is a network of its
+own, until C<--reset>.  Names are compared without case, as GitHub compares
+them.
+
+=cut
+
+sub resolve {
+    my ( $repos_of, @entities ) = @_;
+
+    my ( %entry, @order );
+    foreach my $entity (@entities) {
+        my $repos = $repos_of->{$entity} // {};
+        foreach my $name ( sort keys %$repos ) {
+            my $key = lc "$entity/$name";
+            next if $entry{$key};
+            $entry{$key} = { %{ $repos->{$name} }, full_name => "$entity/$name", name => $name };
+            push @order, $key;
+        }
+    }
+
+    my ( %network, @sources );
+    foreach my $key (@order) {
+        my $source = lc( $entry{$key}{source}{full_name} // $key );
+        push( @sources, $source ) unless $network{$source};
+        push @{ $network{$source} }, $key;
+    }
+
+    return map { plan( $_, $network{$_}, \%entry ) } @sources;
+}
+
+=head2 $plan = plan($source, \@members, \%entry)
+
+The plan of C<resolve> for one network.  C<$source> is the lower-cased full
+name of its root, and C<@members> are the keys of C<%entry> in it, in order.
+
+=cut
+
+sub plan {
+    my ( $source, $members, $entry ) = @_;
+
+    my %parent = map { lc( $entry->{$_}{parent}{full_name} // q{} ) => 1 } @$members;
+    my ($origin) = grep { !$parent{$_} } @$members;
+
+    # The entries of the entities first, so that their urls win over those of
+    # the lineage of another entry.
+    my @repos = map { $entry->{$_} } @$members;
+    my %url;
+    foreach my $known ( grep { $_ && $_->{full_name} } @repos, map { @$_{qw{parent source}} } @repos ) {
+        $url{ lc $known->{full_name} } //= $known->{ssh_url};
+    }
+    delete $url{$origin};
+
+    my %remotes = map { ( $_ eq $source ? 'upstream' : substr( $_, 0, index( $_, '/' ) ) ) => $url{$_} } sort keys %url;
+
+    return {
+        origin    => $entry->{$origin},
+        dir       => $entry->{$origin}{name},
+        full_name => $entry->{$origin}{full_name},
+        remotes   => \%remotes,
+    };
+}
+
+=head2 add_remotes($repo, \%remotes)
+
+Adds each remote of C<%remotes>, name =E<gt> url, to the clone C<$repo>.  It
+fetches nothing, so C<git fetch --all> brings them in.  Does not die.  A
+remote that git refuses is a warning.
+
+=cut
+
+sub add_remotes {
+    my ( $repo, $remotes ) = @_;
+
+    foreach my $name ( sort keys %$remotes ) {
+        warn "Cannot add the remote $name to $repo\n" unless run( qw{git -C}, $repo, qw{remote add}, $name, $remotes->{$name} );
+    }
+    return;
 }
 
 =head2 $failures = clone($repo, $robj)
@@ -259,62 +401,20 @@ sub install_hooks {
     return @installed;
 }
 
-=head2 %fork = fork_by_name($cache)
-
-Maps the name of each repository in C<$cache>, under every api_url and entity,
-to 1 when an entry of that name says that it is a fork, and to 0 when the
-entries say that none is.  A name whose entries have no C<fork> key, from a
-cache older than the key, is not in the map.
-
-Two entities can each have a repository of one name, such as a fork and the
-project that it came from, and both are one clone.  So a name is a fork when
-any entry calls it one, which is also how F<scripts/smoke_perl_modules.pl>
-reads the cache.
-
-=cut
-
-sub fork_by_name {
-    my ($cache) = @_;
-
-    my %fork;
-    foreach my $repos ( map { values %$_ } values %$cache ) {
-        foreach my $name ( grep { exists $repos->{$_}{fork} } keys %$repos ) {
-            $fork{$name} ||= $repos->{$name}{fork} ? 1 : 0;
-        }
-    }
-    return %fork;
-}
-
-=head2 mark_fork($repo, $fork)
+=head2 mark_fork($repo)
 
 Sets C<admincode.fork> to C<true> in the local git configuration of the clone
-C<$repo> when C<$fork>, its entry in C<fork_by_name>, is true.  When C<$fork>
-is false, it removes the setting.  It runs for a clone that was there already
-too.  So a repository that stops being a fork loses the mark at the next
-C<--reset>.
+C<$repo>.  C<main> calls it for a new clone whose origin the API calls a fork.
 
 The C<claude> function that L<Provisioner::Recipe::admincode> writes reads the
-setting, and does not load the skills of a fork.  An admin can set it by hand on
-a clone that C<repos_for> did not make.  On a clone that C<repos_for> lists, the
-next run puts back what the API says.
-
-An undefined C<$fork>, from a cache older than the key, changes nothing.
-Neither does a C<$repo> with no F<.git>.  Does not die.  A mark that cannot be
-set is a warning.
+setting, and does not load the skills of a fork, and
+F<scripts/smoke_perl_modules.pl> does not smoke it.  An admin can set it by
+hand.  Does not die.  A mark that cannot be set is a warning.
 
 =cut
 
 sub mark_fork {
-    my ( $repo, $fork ) = @_;
-
-    return unless defined $fork && -e "$repo/.git";
-
-    unless ($fork) {
-
-        # git exits 5 when the setting is not there, which is the usual case.
-        run( qw{git -C}, $repo, qw{config --local --unset admincode.fork} );
-        return;
-    }
+    my ($repo) = @_;
 
     warn "Cannot mark $repo as a fork\n" unless run( qw{git -C}, $repo, qw{config --local --bool admincode.fork true} );
     return;

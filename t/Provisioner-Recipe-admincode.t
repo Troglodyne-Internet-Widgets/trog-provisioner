@@ -66,9 +66,9 @@ subtest 'the checkouts are smoked only on a guest that builds a perl' => sub {
     my @install = map { substr( $_, length $flag ) } grep { index( $_, $flag ) == 0 } @$smoke;
     is_deeply( \@install, [ Provisioner::Packager->named('deb')->install_command ], 'it installs system packages with the install command of the packager of the guest, word by word' );
     is_deeply(
-        [ @$smoke[ 1 .. 4 ] ],
-        [qw{--forks /opt/domains/code.test.test/.repos_for.json --conformance-command=/opt/perl5/current/bin/perl --conformance-command=/opt/perl5/current/bin/conformance}],
-        'reads the forks from the cache that repos_for writes in the home of the admin, and asks conformance under the perl that it went into'
+        [ @$smoke[ 1 .. 2 ] ],
+        [qw{--conformance-command=/opt/perl5/current/bin/perl --conformance-command=/opt/perl5/current/bin/conformance}],
+        'asks conformance under the perl that it went into'
     );
     is_deeply( $queued[-2], [qw{/root/bin/cpan_install --notest install Dist::Conformance}], 'which goes into the perl just before the smoke' );
 };

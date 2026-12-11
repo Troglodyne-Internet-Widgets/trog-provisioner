@@ -90,12 +90,39 @@ if (-f $repos_cache) {
     is(scalar @forks, 0, 'except a fork, whose skills belong to the project that it came from')
         or diag "added forks: @forks";
 
-    # repos_for marks each clone that the API calls a fork, which is what keeps
-    # it out of the list above.
-    my @api_forks = map { my $repos = $_; map { "$code/$_" } grep { $repos->{$_}{fork} } keys %$repos } map { values %$_ } values %$fetched;
-    my @unmarked  = grep { -d $_ && !$fork{$_} } @api_forks;
-    is(scalar @unmarked, 0, 'and every clone that the API calls a fork is marked as one')
-        or diag "not marked: @unmarked";
+    # repos_for marks each clone as what the API says of the repository that
+    # the clone came from, which is what keeps a fork out of the list above.
+    # Two entities can have a repository of one name, so the origin says which.
+    my @entries = map { values %$_ } values %$fetched;
+    my @wrong;
+    foreach my $clone (@clones) {
+        my $name   = basename($clone);
+        my $origin = `git config --file '$clone/.git/config' --get remote.origin.url 2>/dev/null`;
+        chomp $origin;
+        next unless length $origin;
+        my ($entry) = grep { exists $_->{fork} && grep { defined && $_ eq $origin } @$_{qw{clone_url ssh_url}} } grep { defined } map { $_->{$name} } @entries;
+        push @wrong, "$clone (origin $origin)" if $entry && !$entry->{fork} != !$fork{$clone};
+    }
+    is(scalar @wrong, 0, 'and every clone is marked as a fork when the API calls the repository of its origin one, and only then')
+        or diag "marked wrong: @wrong";
+
+    # repos_for adds remotes only to a clone that it makes, and leaves one
+    # that was there already alone, so a clone with no other remote is not judged.
+    my @no_upstream;
+    foreach my $clone (@clones) {
+        my $name    = basename($clone);
+        my @remotes = `git config --file '$clone/.git/config' --name-only --get-regexp '^remote[.].*[.]url\$' 2>/dev/null`;
+        next unless grep { $_ ne "remote.origin.url\n" } @remotes;
+        my $origin = `git config --file '$clone/.git/config' --get remote.origin.url 2>/dev/null`;
+        chomp $origin;
+        my ($entry) = grep { $_->{source} && ($_->{ssh_url} // '') eq $origin } grep { defined } map { $_->{$name} } @entries;
+        next unless $entry;
+        my $upstream = `git config --file '$clone/.git/config' --get remote.upstream.url 2>/dev/null`;
+        chomp $upstream;
+        push @no_upstream, "$clone ($upstream)" unless $upstream eq $entry->{source}{ssh_url};
+    }
+    is(scalar @no_upstream, 0, 'and the upstream of each fork that repos_for cloned is the root of its network')
+        or diag "wrong upstream: @no_upstream";
     my @extra = grep { !-d "$_/.claude/skills" } keys %added;
     is(scalar @extra, 0, 'and no clone without skills, because each one it adds asks the admin for trust')
         or diag "added without skills: @extra";

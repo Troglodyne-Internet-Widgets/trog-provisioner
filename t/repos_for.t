@@ -21,6 +21,7 @@ use Test::More;
 use Capture::Tiny       qw{capture};
 use Test::MockModule    qw{strict};
 use File::Temp          qw{tempdir};
+use File::pushd         ();
 use Cwd                 qw{getcwd};
 use Cpanel::JSON::XS    ();
 use File::Slurper       ();
@@ -65,6 +66,12 @@ sub repos_for {
             my ( $api_url, $entity, $token ) = @_;
             push @asked, [ $api_url, $entity, $token ];
             return @{ $case{repos}{$entity} // [] };
+        }
+    );
+    $mock->redefine(
+        lineage => sub {
+            my ( $api_url, $owner, $name ) = @_;
+            return %{ $case{lineage}{"$owner/$name"} // {} };
         }
     );
     $mock->redefine(
@@ -178,79 +185,162 @@ sub marks {
     return [ map { join q{ }, @$_[ 4 .. $#$_ ] } grep { $_->[1] eq '-C' && $_->[2] eq $name && $_->[3] eq 'config' } @{ $result->{ran} } ];
 }
 
+# The remotes that the run added to the clone $name, each name with its url.
+sub remotes {
+    my ( $result, $name ) = @_;
+
+    return { map { @$_[ 5, 6 ] } grep { $_->[1] eq '-C' && $_->[2] eq $name && $_->[3] eq 'remote' } @{ $result->{ran} } };
+}
+
+# A row of the list that the API gives for a fork.
+sub forked {
+    my ( $entity, $name ) = @_;
+
+    return +{ %{ row( $entity, $name ) }, fork => Cpanel::JSON::XS::true };
+}
+
+# What lineage gives for a fork of $parent, in the network of $source, each an
+# owner/name.
+sub lineage_of {
+    my ( $parent, $source ) = @_;
+
+    return {
+        parent => { full_name => $parent, ssh_url => "git\@api.test:$parent.git" },
+        source => { full_name => $source, ssh_url => "git\@api.test:$source.git" },
+    };
+}
+
 # The claude function of admincode cannot read the cache without jq, so the
 # mark goes where git can read it.
-subtest 'each clone says in its git configuration whether it is a fork' => sub {
+subtest 'a clone whose origin is a fork says so in its git configuration' => sub {
     my $r = repos_for(
-        home  => tempdir( CLEANUP => 1 ),
-        args  => [qw{https://api.test/ papa}],
-        repos => { papa => [ +{ %{ row( 'papa', 'papa-own' ) }, fork => Cpanel::JSON::XS::false }, +{ %{ row( 'papa', 'papa-forked' ) }, fork => Cpanel::JSON::XS::true } ] },
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ papa}],
+        repos   => { papa               => [ +{ %{ row( 'papa', 'papa-own' ) }, fork => Cpanel::JSON::XS::false }, forked(qw{papa papa-forked}) ] },
+        lineage => { 'papa/papa-forked' => lineage_of( ('Up/papa-forked') x 2 ) },
     );
     is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
     is_deeply( marks( $r, 'papa-forked' ), ['--local --bool admincode.fork true'], 'a fork is marked' );
-    is_deeply( marks( $r, 'papa-own' ),    ['--local --unset admincode.fork'],     'and a repository that is not a fork loses a mark that it had' );
+    is_deeply( marks( $r, 'papa-own' ),    [],                                     'and a repository that is not a fork is not' );
 };
 
-subtest 'a clone that was there already is marked too' => sub {
-    mkdir $_ or die "Cannot make $_: $!" for qw{quebec quebec/.git};
-    my $r = repos_for(
-        home  => tempdir( CLEANUP => 1 ),
-        args  => [qw{https://api.test/ romeo}],
-        repos => { romeo => [ +{ %{ row(qw{romeo quebec}) }, fork => Cpanel::JSON::XS::true } ] },
+subtest 'the cache keeps where each fork came from' => sub {
+    my $fork_home = tempdir( CLEANUP => 1 );
+    repos_for(
+        home    => $fork_home,
+        args    => [qw{https://api.test/ quebec}],
+        repos   => { quebec         => [ forked(qw{quebec qfork}) ] },
+        lineage => { 'quebec/qfork' => lineage_of(qw{mid/qfork up/qfork}) },
     );
-    ok( !cloned( $r, 'quebec' ), 'it is not cloned again' );
-    is_deeply( marks( $r, 'quebec' ), ['--local --bool admincode.fork true'], 'and it is marked as a fork' );
+    my $entry = Trog::repogetter::read_cache("$fork_home/.repos_for.json")->{'https://api.test/'}{quebec}{qfork};
+    is( $entry->{parent}{full_name}, 'mid/qfork', 'its parent' );
+    is( $entry->{source}{full_name}, 'up/qfork',  'and its source, so that the next run needs no request for them' );
 };
 
-subtest 'a cache that does not know, or a directory that is not a clone, gets no mark' => sub {
-    mkdir 'sierra' or die "Cannot make sierra: $!";
-    my $old = tempdir( CLEANUP => 1 );
-    Trog::repogetter::write_cache( "$old/.repos_for.json", { 'https://api.test/' => { tango => { uniform => row(qw{tango uniform}), sierra => { %{ row(qw{tango sierra}) }, fork => 1 } } } } );
+subtest 'a clone that was there already is left alone, but for its hooks' => sub {
+    mkdir $_ or die "Cannot make $_: $!" for qw{romeo romeo/.git};
     my $r = repos_for(
-        home => $old,
-        args => [qw{https://api.test/ tango}],
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ sierra}],
+        repos   => { sierra         => [ forked(qw{sierra romeo}) ] },
+        lineage => { 'sierra/romeo' => lineage_of( ('up/romeo') x 2 ) },
     );
-    ok( cloned( $r, 'uniform' ), 'the cache that was there answers' );
-    is_deeply( marks( $r, 'uniform' ), [], 'an entry with no fork key, from a cache older than the key, changes nothing' );
-    is_deeply( marks( $r, 'sierra' ),  [], 'and git is not asked about a directory with no .git, which it would look for above' );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' )                                    or diag $r->{err};
+    is_deeply( $r->{ran}, [], 'and runs nothing in it: no clone, no remote and no mark' ) or diag explain $r->{ran};
+};
 
+subtest 'a mark that git refuses is a warning' => sub {
     my $refused = repos_for(
         home  => tempdir( CLEANUP => 1 ),
         args  => [qw{https://api.test/ victor}],
-        repos => { victor => [ +{ %{ row(qw{victor whiskey}) }, fork => Cpanel::JSON::XS::true } ] },
+        repos => { victor => [ forked(qw{victor whiskey}) ] },
         fails => qr{admincode[.]fork},
     );
     is( $refused->{rc}, 0, 'a mark that git refuses does not fail the run' );
     like( $refused->{err}, qr{Cannot [ ] mark [ ] whiskey [ ] as [ ] a [ ] fork}x, 'but says so' );
 };
 
-# Two entities can each have a repository of one name, and both are one
-# directory.  The smoke skips a name that any entry calls a fork, so the mark
-# follows the same rule, whichever entity comes last.
-subtest 'a name that two entities share is marked when either calls it a fork' => sub {
-    foreach my $order ( [qw{xray yankee}], [qw{yankee xray}] ) {
-        my $r = repos_for(
-            home  => tempdir( CLEANUP => 1 ),
-            args  => [ 'https://api.test/', @$order ],
-            repos => {
-                xray   => [ +{ %{ row(qw{xray shared}) },   fork => Cpanel::JSON::XS::true } ],
-                yankee => [ +{ %{ row(qw{yankee shared}) }, fork => Cpanel::JSON::XS::false } ],
+# A fork of a fork of a project that none of the entities holds: one clone of
+# the furthest downstream, with a remote for each repository above it.
+subtest 'a chain of forks is one clone, with origin downstream and upstream at the root' => sub {
+    foreach my $order ( [qw{Tango uniform}], [qw{uniform Tango}] ) {
+
+        # A directory of its own, or the second run finds the clone of the first.
+        my $dir = File::pushd::pushd( tempdir( CLEANUP => 1 ) );    ## no critic (Variables::ProhibitUnusedVarsStricter) -- the guard goes back to the directory before when it goes out of scope
+        my $r   = repos_for(
+            home    => tempdir( CLEANUP => 1 ),
+            args    => [ 'https://api.test/', @$order ],
+            repos   => { Tango => [ forked(qw{Tango chain}) ], uniform => [ forked(qw{uniform chain}) ] },
+            lineage => {
+                'Tango/chain'   => lineage_of(qw{Real/chain Real/chain}),
+                'uniform/chain' => lineage_of(qw{tango/chain Real/chain}),
             },
         );
-        is( $r->{rc},                    0,                                    "the run with @$order reports nothing wrong" ) or diag $r->{err};
-        is( marks( $r, 'shared' )->[-1], '--local --bool admincode.fork true', "and with @$order, the clone ends marked as a fork" )
-          or diag explain marks( $r, 'shared' );
+        is( $r->{rc}, 0, "with @$order, the run reports nothing wrong" ) or diag $r->{err};
+        my @clones = grep { $_->[1] eq 'clone' } @{ $r->{ran} };
+        is_deeply( [ map { $_->[3] } @clones ], ['https://api.test/uniform/chain.git'], "with @$order, the fork furthest downstream is cloned, once" )
+          or diag explain \@clones;
+        is_deeply(
+            remotes( $r, 'chain' ),
+            { tango => 'git@api.test:Tango/chain.git', upstream => 'git@api.test:Real/chain.git' },
+            "with @$order, the fork between is named for its entity, in lower case, and the root is upstream"
+        );
+        is_deeply( marks( $r, 'chain' ), ['--local --bool admincode.fork true'], "with @$order, and the clone is a fork" );
     }
+};
 
-    my $two_apis = tempdir( CLEANUP => 1 );
-    Trog::repogetter::write_cache( "$two_apis/.repos_for.json", { 'https://forge.test/' => { zulu => { across => { %{ row(qw{zulu across}) }, fork => 1 } } } } );
+subtest 'a fork of a repository that an entity holds has that repository as upstream' => sub {
     my $r = repos_for(
-        home  => $two_apis,
-        args  => [qw{https://api.test/ alfa}],
-        repos => { alfa => [ +{ %{ row(qw{alfa across}) }, fork => Cpanel::JSON::XS::false } ] },
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ xray yankee}],
+        repos   => { xray             => [ +{ %{ row(qw{xray shared}) }, fork => Cpanel::JSON::XS::false } ], yankee => [ forked(qw{yankee renamed}) ] },
+        lineage => { 'yankee/renamed' => lineage_of(qw{xray/shared xray/shared}) },
     );
-    is( marks( $r, 'across' )->[-1], '--local --bool admincode.fork true', 'as is a name that an entity of another api_url calls a fork' )
-      or diag explain marks( $r, 'across' );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
+    ok( cloned( $r,  'renamed' ), 'the fork is cloned, under its own name' );
+    ok( !cloned( $r, 'shared' ),  'and the repository that it came from is not cloned beside it' );
+    is_deeply( remotes( $r, 'renamed' ), { upstream => 'git@api.test:xray/shared.git' }, 'but is its upstream' );
+};
+
+# Two entities can each fork one project.  Neither is downstream of the other.
+subtest 'of two sibling forks, the entity named first is origin' => sub {
+    my $r = repos_for(
+        home    => tempdir( CLEANUP => 1 ),
+        args    => [qw{https://api.test/ zulu alfa}],
+        repos   => { alfa       => [ forked(qw{alfa sib}) ],     zulu       => [ forked(qw{zulu sib}) ] },
+        lineage => { 'alfa/sib' => lineage_of( ('up/sib') x 2 ), 'zulu/sib' => lineage_of( ('up/sib') x 2 ) },
+    );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
+    my @clones = grep { $_->[1] eq 'clone' } @{ $r->{ran} };
+    is_deeply( [ map { $_->[3] } @clones ], ['https://api.test/zulu/sib.git'],                                              'zulu, named first, is cloned' );
+    is_deeply( remotes( $r, 'sib' ),        { alfa => 'git@api.test:alfa/sib.git', upstream => 'git@api.test:up/sib.git' }, 'and the other sibling is a remote' );
+};
+
+subtest 'two unrelated repositories of one name are not mixed into one clone' => sub {
+    my $r = repos_for(
+        home  => tempdir( CLEANUP => 1 ),
+        args  => [qw{https://api.test/ bravo charlie}],
+        repos => { bravo => [ row(qw{bravo twin}) ], charlie => [ row(qw{charlie twin}) ] },
+    );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
+    my @clones = grep { $_->[1] eq 'clone' } @{ $r->{ran} };
+    is_deeply( [ map { $_->[3] } @clones ], ['https://api.test/bravo/twin.git'], 'the first is cloned' );
+    is_deeply( remotes( $r, 'twin' ),       {},                                  'and the second is not added to it' );
+    ok( index( $r->{err}, 'Skipping charlie/twin: bravo/twin is cloned to twin' ) >= 0, 'but the run says that it was left out' ) or diag $r->{err};
+};
+
+subtest 'a fork from a cache older than its lineage is a clone of its own' => sub {
+    my $old = tempdir( CLEANUP => 1 );
+    Trog::repogetter::write_cache( "$old/.repos_for.json", { 'https://api.test/' => { delta => { dated => { %{ row(qw{delta dated}) }, fork => 1 }, plain => row(qw{delta plain}) } } } );
+    my $r = repos_for(
+        home => $old,
+        args => [qw{https://api.test/ delta}],
+    );
+    is( $r->{rc}, 0, 'the run reports nothing wrong' ) or diag $r->{err};
+    ok( cloned( $r, 'dated' ), 'the cache that was there answers' );
+    is_deeply( remotes( $r, 'dated' ), {}, 'with no remotes, because it does not know any' );
+    is_deeply( marks( $r, 'dated' ), ['--local --bool admincode.fork true'], 'and the fork is still marked' );
+    is_deeply( marks( $r, 'plain' ), [],                                     'and an entry with no fork key, from a cache older than the key, is not' );
 };
 
 subtest 'an archived repository is neither cached nor cloned' => sub {
@@ -408,6 +498,33 @@ subtest 'an api that refuses the token stops the run and names the status' => su
 
     ( $died, $paths ) = $refused->( '/users/gina' => { code => 200, content => { type => 'User' } }, '/users/gina/repos' => { code => 401 } );
     like( $died, qr{would [ ] not [ ] list .* gina .* 401 [ ] Unauthorized}x, 'and when asked for the repositories' ) or diag explain $paths;
+};
+
+subtest 'lineage asks about the one repository, and gives its parent and source' => sub {
+    my $asked = asking(
+        '/repos/hotel/forked' => {
+            code    => 200,
+            content => {
+                parent => { full_name => 'mid/forked', ssh_url => 'git@api.test:mid/forked.git', id => 1 },
+                source => { full_name => 'up/forked',  ssh_url => 'git@api.test:up/forked.git',  id => 2 },
+            }
+        },
+    );
+    my %lineage = eval { Trog::repogetter::lineage(qw{https://api.test/ hotel forked sekrit}) };
+    is_deeply(
+        \%lineage,
+        { parent => { full_name => 'mid/forked', ssh_url => 'git@api.test:mid/forked.git' }, source => { full_name => 'up/forked', ssh_url => 'git@api.test:up/forked.git' } },
+        'the full name and the ssh url of each'
+    ) or diag $@;
+    is_deeply( $asked->{paths}, ['/repos/hotel/forked'], 'from one request' );
+
+    my $refused = asking();
+    my $died    = do {
+        local $@;
+        eval { Trog::repogetter::lineage(qw{https://api.test/ hotel gone sekrit}); 1 } ? q{} : $@;
+    };
+    like( $died, qr{would [ ] not [ ] describe [ ] hotel/gone .* 404}x, 'and dies when the api does not answer, naming the repository and the status' )
+      or diag explain $refused->{paths};
 };
 
 # A clone with a directory of hooks and a .git/hooks, as git makes one, under
