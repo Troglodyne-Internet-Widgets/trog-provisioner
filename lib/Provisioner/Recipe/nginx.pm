@@ -121,6 +121,13 @@ C<proxy_from> is each network of C<ip_pool> that a bin routes through an
 openvpn server, which is where the relay gets its address.  See
 L<Provisioner::IPPool/BINS>.
 
+The servers that refuse an unknown name, and the networks that nginx believes,
+go in F</etc/nginx/conf.d/proxied.conf>.  Every domain of the machine that has
+public names writes the same file, so a tenant with public names gets them on a
+host without any.  No build removes the file.  The files that a vhost includes
+are in F</etc/nginx/proxied/>, and the build of a domain replaces those of its
+own vhosts only.
+
 =head2 Registration with a relay guest
 
     internal.somedomain:
@@ -296,8 +303,8 @@ C<rate_after> of each response.
 =item *
 
 C<connections> caps the requests that one address has in progress at once.
-nginx counts a connection only while it serves a request on it, so an idle
-keepalive connection does not count.  Without it, a client that opens many
+nginx counts a connection only while it serves a request on it, so a connection
+that the client keeps open between requests does not count.  Without it, a client that opens many
 connections gets C<rate> on each one.
 
 =item *
@@ -968,14 +975,15 @@ sub template_files {
     my ($self) = @_;
 
     return (
-        'nginx.global.conf.tt' => 'nginx.global.conf',
-        'nginx.sysctl.conf.tt' => 'nginx.sysctl.conf',
-        'nginx.ufw.conf.tt'    => 'nginx_proxy_ufw.conf',
-        'relay.action.tt'      => 'nginx_relay.action',
-        'nginx.relay.jail.tt'  => 'nginx_relay.jail',
-        'nginx.relay_cert.tt'  => 'nginx_relay_cert',
-        'nginx.limits.conf.tt' => 'nginx_limits.conf',
-        'nginx.limit_zones.tt' => 'nginx_limit_zones.conf',
+        'nginx.global.conf.tt'  => 'nginx.global.conf',
+        'nginx.proxied.conf.tt' => 'nginx_proxied.conf',
+        'nginx.sysctl.conf.tt'  => 'nginx.sysctl.conf',
+        'nginx.ufw.conf.tt'     => 'nginx_proxy_ufw.conf',
+        'relay.action.tt'       => 'nginx_relay.action',
+        'nginx.relay.jail.tt'   => 'nginx_relay.jail',
+        'nginx.relay_cert.tt'   => 'nginx_relay_cert',
+        'nginx.limits.conf.tt'  => 'nginx_limits.conf',
+        'nginx.limit_zones.tt'  => 'nginx_limit_zones.conf',
     );
 }
 
