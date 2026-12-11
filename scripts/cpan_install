@@ -91,8 +91,9 @@ cpm cannot resolve a spec that excludes the newest release of a module, such as
 C<< Moo~< 3 >>.  So cpanm installs each spec that can exclude it:
 C<Module@version>, which is what C<pin> asks for, or a requirement that
 contains C<==>, C<!=> or C<< < >>.  Those go first, in one run of cpanm, and
-then cpm installs the rest.  If cpm fails, cpanm tries the same install again.
-See C<cpm_then_cpanm>.  A pin such as the one for C<Sys::Virt> then comes
+then cpm installs the rest.  If cpm fails, cpm tries again with the tarballs
+from BackPAN, and if that fails too, cpanm tries the same install again.  See
+C<cpm_then_cpanm>.  A pin such as the one for C<Sys::Virt> then comes
 before anything that resolves dependencies, as it did when cpanm installed
 everything.
 
@@ -106,9 +107,12 @@ mirror names.  cpm resolves through that index alone, with C<--resolver
 02packages> and C<--no-default-resolvers>, and cpanm through it with
 C<--mirror-only>.  Otherwise both ask cpanmetadb, which is a separate service.
 cpanmetadb can name a release that the mirror no longer has.  cpanm then
-reports that download as C<OK> and fails when it unpacks the empty file.  The
-index of a mirror can be out of date, but it does not name a file that the
-mirror does not have.
+reports that download as C<OK> and fails when it unpacks the empty file.
+
+The index of the mirror can name a release for hours before the mirror has its
+tarball, too.  BackPAN keeps every upload from the moment PAUSE takes it.  So
+when cpm fails, it tries again with the release that the index names and the
+tarball from BackPAN.
 
 The specs that go to cpanm are the exception.  The index names only the newest
 release of each module, so cpanm resolves those through MetaCPAN, without
@@ -138,6 +142,9 @@ our $PERL_ROOT = '/opt/perl5';
 
 # The mirror whose index says which release to install.
 our $MIRROR = 'https://www.cpan.org';
+
+# Where the second try of cpm gets the tarball of that release.  See "Which release".
+our $BACKPAN = 'https://backpan.perl.org';
 
 my $USAGE = "usage: cpan_install [--notest] install|installdeps|dzil|pin ARGS, or cpan_install [--as USER] test DIR\n";
 
@@ -173,8 +180,8 @@ sub main {
         # directory needs.  Its default also reads the develop phase, which
         # cpanm --installdeps leaves out, and which only an author needs.
         $rc = ensure_cpm($bin) || cpm_then_cpanm(
-            $rest[0],
-            [ cpm( $bin, \%opt ),   '--top-level-phase', 'configure,build,test,runtime' ],
+            $rest[0], $bin, \%opt,
+            [ '--top-level-phase',  'configure,build,test,runtime' ],
             [ cpanm( $bin, \%opt ), qw{--mirror-only --installdeps .} ],
         );
     }
@@ -234,13 +241,18 @@ sub install_specs {
         return $rc if $rc;
     }
     return 0 if !@newest;
-    return ensure_cpm($bin) || cpm_then_cpanm( undef, [ cpm( $bin, $opt ), @newest ], [ cpanm( $bin, $opt ), '--mirror-only', @newest ] );
+    return ensure_cpm($bin) || cpm_then_cpanm( undef, $bin, $opt, \@newest, [ cpanm( $bin, $opt ), '--mirror-only', @newest ] );
 }
 
-=head2 $rc = cpm_then_cpanm($dir, \@cpm, \@cpanm)
+=head2 $rc = cpm_then_cpanm($dir, $bin, \%opt, \@args, \@cpanm)
 
-Runs C<@cpm> in C<$dir>, and C<@cpanm> there only if cpm fails.  Returns the
-exit code of the last command that ran.
+Runs the cpm of the perl in C<$bin> with C<@args> in C<$dir>.  If it fails, it
+runs that cpm again with the tarballs from BackPAN, and if that fails too, it
+runs C<@cpanm> there.  Returns the exit code of the last command that ran.
+
+The output of cpm goes to the setup log, and is not read here, so the second
+cpm runs after any failure, not only one to fetch.  It builds only what the
+first one did not install, because of C<--final-install all>.
 
 cpm builds every distribution before it installs any.  While it builds, a
 distribution can load only what the distributions it depends on say they need.
@@ -253,8 +265,10 @@ installed everything that cpm built, so cpanm has only the rest to do.
 =cut
 
 sub cpm_then_cpanm {
-    my ( $dir, $cpm, $cpanm ) = @_;
-    my $rc = run_in( $dir, @$cpm ) or return 0;
+    my ( $dir, $bin, $opt, $args, $cpanm ) = @_;
+    my $rc = run_in( $dir, cpm( $bin, $opt ), @$args ) or return 0;
+    print "cpan_install: cpm exited $rc, so cpm tries again with the tarballs from BackPAN, which has a release that the mirror can lack\n";
+    $rc = run_in( $dir, cpm( $bin, $opt, $BACKPAN ), @$args ) or return 0;
     print "cpan_install: cpm exited $rc, so cpanm tries the same, installing each distribution as it builds it\n";
     return run_in( $dir, @$cpanm );
 }
@@ -298,9 +312,11 @@ sub mirror_only {
     return ( grep { excludes_newest($_) } @specs ) ? () : ('--mirror-only');
 }
 
-=head2 @cmd = cpm($bin, \%opt)
+=head2 @cmd = cpm($bin, \%opt, $tarballs)
 
 The cpm command that installs into the perl in C<$bin>, without the specs.
+With C<$tarballs>, it fetches the release that the index of the mirror names
+from that site instead of the mirror.
 Tests run unless C<$opt{notest}>, because cpm skips them unless asked.  The log
 of a build that fails goes to the output, where the setup log keeps it.  cpm
 installs every distribution that it built, not only the runtime dependencies of
@@ -310,10 +326,11 @@ works in C<$opt{cpm_home}>, which C<cpm_home> makes.
 =cut
 
 sub cpm {
-    my ( $bin, $opt ) = @_;
+    my ( $bin, $opt, $tarballs ) = @_;
+    my $resolver = defined $tarballs ? "02packages,$MIRROR/modules/02packages.details.txt.gz,$tarballs" : "02packages,$MIRROR";
     return (
         "$bin/perl", "$bin/cpm", qw{install --global --final-install all --no-color --progress plain --show-build-log-on-failure --resolver},
-        "02packages,$MIRROR", '--no-default-resolvers', '--home', "$opt->{cpm_home}", ( $opt->{notest} ? () : '--test' ),
+        $resolver,   '--no-default-resolvers', '--home', "$opt->{cpm_home}", ( $opt->{notest} ? () : '--test' ),
     );
 }
 

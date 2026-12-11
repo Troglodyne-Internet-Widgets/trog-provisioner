@@ -58,6 +58,9 @@ my @AS_OWNER    = ( qw{runuser -u root -- env}, 'HOME=' . ( getpwnam 'root' )[7]
 my $CPM_HOME = '/bogus/cpm-home';
 my @CPM      = ( "$PERL/bin/perl", "$PERL/bin/cpm", qw{install --global --final-install all --no-color --progress plain --show-build-log-on-failure --resolver}, '02packages,https://www.cpan.org', qw{--no-default-resolvers --home}, $CPM_HOME );
 
+# The same, with the release from that index and its tarball from BackPAN.
+my @CPM_BACKPAN = map { $_ eq '02packages,https://www.cpan.org' ? '02packages,https://www.cpan.org/modules/02packages.details.txt.gz,https://backpan.perl.org' : $_ } @CPM;
+
 # One run of cpan_install, with every command it would have run written down
 # rather than run.  %capture says what a captured command prints and
 # %capture_exit what it exits with, both by its first two words after any
@@ -236,10 +239,19 @@ subtest 'a failed install is the exit code' => sub {
     is_deeply( [ map { $_->[1] } @{ $r->{ran} } ], [$CPANM], 'before cpm installs anything that could build against the wrong version' );
 };
 
+subtest 'where cpm fails, cpm tries the tarballs of BackPAN, which has what the index names before the mirror does' => sub {
+    my $r = install( args => [qw{--notest install YAML::Tiny}], fails => qr{02packages,https://www[.]cpan[.]org[ ]} );
+    is( $r->{rc}, 0, 'cpm from BackPAN succeeding is success' );
+    is_deeply( $r->{ran}, [ [ undef, @CPM, 'YAML::Tiny' ], [ undef, @CPM_BACKPAN, 'YAML::Tiny' ] ], 'with the same specs and the same index, and no cpanm' );
+
+    $r = install( args => [qw{--notest installdeps /bogus/app}], fails => qr{02packages,https://www[.]cpan[.]org[ ]} );
+    is_deeply( $r->{ran}[-1], [ '/bogus/app', @CPM_BACKPAN, '--top-level-phase', 'configure,build,test,runtime' ], 'and installdeps asks it in the same directory' );
+};
+
 subtest 'where cpm fails, cpanm tries the same, and installs each distribution as it goes' => sub {
     my $r = install( args => [qw{--notest install Dist::Zilla}], fails => qr{/cpm[ ]} );
     is( $r->{rc}, 0, 'cpanm succeeding is success' );
-    is_deeply( $r->{ran}, [ [ undef, @CPM, 'Dist::Zilla' ], [ undef, $CPANM, qw{--notest --mirror-only Dist::Zilla} ] ], 'with the same specs, from the mirror index' );
+    is_deeply( $r->{ran}, [ [ undef, @CPM, 'Dist::Zilla' ], [ undef, @CPM_BACKPAN, 'Dist::Zilla' ], [ undef, $CPANM, qw{--notest --mirror-only Dist::Zilla} ] ], 'with the same specs, from the mirror index, after cpm from BackPAN' );
 
     $r = install( args => [qw{--notest installdeps /bogus/app}], fails => qr{/cpm[ ]} );
     is_deeply(
