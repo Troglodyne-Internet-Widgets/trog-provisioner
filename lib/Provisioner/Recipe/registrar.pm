@@ -143,8 +143,10 @@ because the apex holds the C<SOA> and C<NS> records, and a C<CNAME> cannot
 stand beside them.  The apex gets an C<A> record at the address of the domain.  The
 hook of L<Provisioner::Recipe::letsencrypt> writes the challenge of each such
 name in its zone too.  The guest gets a lexicon shortcut,
-F</opt/lexicon/zones/ZONE>, only for each zone that one of its names is in.  So
-a guest holds no credential of a zone that it does not use.
+F</opt/lexicon/zones/DOMAIN/ZONE>, only for each zone that one of the names of
+the domain is in.  So a guest holds no credential of a zone that it does not
+use.  A build replaces the shortcuts of its own domain only, so a tenant
+built on the machine of its host leaves those of the host.
 
 A name in the zone of the domain is the business of the domain, even where an
 account lists a zone that holds it as well.  It goes through the shortcut of the
@@ -171,7 +173,7 @@ record that name its C<ns1>, which is the one nameserver of the zone.  A
 rebuild keeps a zone that its database holds already.  See L<Provisioner::Recipe::pdns/Zones that it holds for accounts>.
 
 A guest that serves a name in such a zone writes it as it writes a name of any
-account, through F</opt/lexicon/zones/ZONE>.  The shortcut reaches the API
+account, through F</opt/lexicon/zones/DOMAIN/ZONE>.  The shortcut reaches the API
 proxy of the authority with a token that the authority grants it.  See
 C<grants>.  The token can write the C<A> and C<CNAME> records of the names of that
 guest in the zone, and the challenges of those names, and nothing else.  So

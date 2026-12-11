@@ -34,7 +34,7 @@ function shortcut_of {
     case "${1}" in
         [% domain %]|*.[% domain %]) ;;
 [% FOREACH zone IN challenge_zones -%]
-        [% zone %]|*.[% zone %]) echo /opt/lexicon/zones/[% zone %] ;;
+        [% zone %]|*.[% zone %]) echo /opt/lexicon/zones/[% domain %]/[% zone %] ;;
 [% END -%]
     esac
 }

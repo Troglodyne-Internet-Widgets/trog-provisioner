@@ -24,6 +24,7 @@ use File::Slurper::Temp();
 use Cpanel::JSON::XS();
 use Capture::Tiny qw{capture_stdout};
 use IPC::Run3();
+use Fcntl();
 
 use FindBin::libs;
 
@@ -768,12 +769,73 @@ subtest 'a name in a zone of an account is published there, and not as an alias 
     is( $opts->{zone_access}{'customer.test'}{key}, 'zone-key', 'each with the credential of its own zone' );
 
     my $queued = qr/queue_postrun_task[ ]\S+publish_dns_records[ ]--shortcut[ ]/;
-    my $zone   = sub ($name) { return qr{${queued}/opt/lexicon/zones/\Q$name\E[ ]} };
+    my $zone   = sub ($name) { return qr{${queued}/opt/lexicon/zones/\Q$PUBLIC\E/\Q$name\E[ ]} };
     like( $fragment, qr{${\ $zone->('customer.test')}customer[.]test[ ]192[.]0[.]2[.]50$}m,                         'the apex of a zone gets an A record through the shortcut of its zone' );
     like( $fragment, qr{${\ $zone->('customer.test')}--alias-of[ ]\Q$PUBLIC\E[ ]shop[.]customer[.]test$}m,          'and its other names a CNAME of the domain' );
     like( $fragment, qr{${\ $zone->('deep.customer.test')}--alias-of[ ]\Q$PUBLIC\E[ ]a[.]deep[.]customer[.]test$}m, 'and so does a name of the deeper zone' );
     unlike( $fragment, qr{(?:${\ $zone->('deep.customer.test')})[^-]}m, 'which gets no A record, its apex not being served' );
     like( $fragment, qr/[ ]alt[.]\Q$PUBLIC\E[ ]www[.]\Q$PUBLIC\E[ ]xcustomer[.]test$/m, 'and the domain publishes the rest as its aliases' );
+};
+
+# The registrar-zones.sh of a domain, as bash runs it on the guest, with
+# /opt/lexicon moved into $root.  The guest runs it as root, and a test does
+# not, so an install on $PATH drops the owner and the group.
+sub install_zone_shortcuts {
+    my ( $root, $domain, %opts ) = @_;
+
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { return { registrar => { type => 'easydns', accounts => \%ACCOUNTS } } } );
+    $cookbook->redefine( host_of       => sub { return } );
+
+    my $out = tempdir( CLEANUP => 1 );
+    fresh('registrar')->generate_files( $out, domain => $domain, main_ip => '192.0.2.50', install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/root/bin', type => 'easydns', accounts => \%ACCOUNTS, %opts );
+    my $script = File::Slurper::read_text("$out/registrar-zones.sh") =~ s{/opt/lexicon}{$root/lexicon}gr;
+    File::Slurper::Temp::write_text( "$out/registrar-zones.sh", $script );
+
+    my $bin = "$root/bin";
+    mkdir $bin;
+    File::Slurper::Temp::write_text( "$bin/install", qq{#!/usr/bin/perl\nmy \@args = grep { \$_ ne '-o' && \$_ ne '-g' && \$_ ne 'root' } \@ARGV;\nexec '/usr/bin/install', \@args;\n} );
+    chmod 0700, "$bin/install";
+
+    local $ENV{PATH} = "$bin:$ENV{PATH}";
+    IPC::Run3::run3( [ 'bash', "$out/registrar-zones.sh" ], \undef, \my $said, \my $err );
+    return ( $? >> 8, $err );
+}
+
+# The permissions of a shortcut, or undef where there is none.
+sub mode_of ($path) {
+    my @stat = stat $path;
+    return @stat ? sprintf( '%04o', Fcntl::S_IMODE( $stat[2] ) ) : undef;
+}
+
+subtest 'a domain replaces the shortcuts of its own zones, and leaves those of another domain on the guest' => sub {
+    my $root = tempdir( CLEANUP => 1 );
+
+    # A shortcut of the layout before each domain had a directory.
+    my $flat = "$root/lexicon/zones/customer.test";
+    mkdir "$root/lexicon";
+    mkdir "$root/lexicon/zones";
+    File::Slurper::Temp::write_text( $flat, "#!/bin/sh\n" );
+
+    my ( $exit, $err ) = install_zone_shortcuts( $root, $PUBLIC, hostnames => ['shop.customer.test'] );
+    is( $exit,          0,     'the host installs its shortcuts' ) or diag $err;
+    is( mode_of($flat), undef, 'and takes away a shortcut that is not in the directory of a domain' );
+    my $host = "$root/lexicon/zones/$PUBLIC/customer.test";
+    is( mode_of($host), '0700', 'the host has the shortcut of the zone that one of its names is in' );
+
+    ( $exit, $err ) = install_zone_shortcuts( $root, 'tenant.example.net', hostnames => [] );
+    is( $exit,          0,      'then a tenant on the same guest, with no name in a zone of an account, installs its own' ) or diag $err;
+    is( mode_of($host), '0700', 'and the shortcut of the host is still there' );
+
+    ( $exit, $err ) = install_zone_shortcuts( $root, 'tenant.example.net', hostnames => ['a.deep.customer.test'] );
+    is( $exit,                                                                0,      'a rebuild of the tenant with a name in another zone installs that' ) or diag $err;
+    is( mode_of("$root/lexicon/zones/tenant.example.net/deep.customer.test"), '0700', 'the tenant has the shortcut of its zone' );
+    is( mode_of($host),                                                       '0700', 'and the shortcut of the host is still there' );
+
+    ( $exit, $err ) = install_zone_shortcuts( $root, $PUBLIC, hostnames => ['a.deep.customer.test'] );
+    is( $exit,                                                     0,      'a rebuild of the host whose name moved to another zone installs that' ) or diag $err;
+    is( mode_of($host),                                            undef,  'and takes away the shortcut of the zone that it no longer uses' );
+    is( mode_of("$root/lexicon/zones/$PUBLIC/deep.customer.test"), '0700', 'and keeps the one that it uses' );
 };
 
 subtest 'an unmanaged domain publishes only its names in the zones of accounts' => sub {
@@ -782,7 +844,7 @@ subtest 'an unmanaged domain publishes only its names in the zones of accounts' 
 
     is( $opts->{unmanaged}, 1, 'it builds with no provider for its own zone' );
     my $queued = qr/queue_postrun_task[ ]\S+publish_dns_records[ ]/;
-    my $zone   = qr{--shortcut[ ]/opt/lexicon/zones/customer[.]test[ ]};
+    my $zone   = qr{--shortcut[ ]/opt/lexicon/zones/\Q$PUBLIC\E/customer[.]test[ ]};
     like( $fragment, qr{${queued}${zone}--alias-of[ ]\Q$PUBLIC\E[ ]shop[.]customer[.]test$}m, 'a name in the zone of an account is still published there' );
     my @own = grep { m/${queued}(?!--shortcut)/ } split( m/\n/, $fragment );
     is_deeply( \@own, [], 'and nothing is queued for the zone of the domain' );

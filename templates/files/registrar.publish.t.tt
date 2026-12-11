@@ -86,7 +86,7 @@ subtest 'the records of the domain are published to the zone that holds it' => s
 [% FOREACH zone IN zone_access.keys().sort() -%]
 
 subtest 'the names in [% zone %] are published there, through its own shortcut' => sub {
-    my $shortcut = '/opt/lexicon/zones/[% zone %]';
+    my $shortcut = '/opt/lexicon/zones/[% domain %]/[% zone %]';
     ok(-x $shortcut, 'the shortcut of the zone is installed') or return;
     is((stat $shortcut)[2] & 07777, 0700, 'and nobody but root can read the credential in it');
 

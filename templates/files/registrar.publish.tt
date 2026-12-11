@@ -29,9 +29,9 @@ install -o root -g root -m 0644 registrar-records.json /etc/provisioner/records/
     apex of that zone holds an A record.  See publication in
     Provisioner::Recipe::registrar. -%]
 [% FOREACH zone IN zone_apexes -%]
-[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% zone %] [% zone %] [% address %]
+[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% domain %]/[% zone %] [% zone %] [% address %]
 [% END -%]
 [% FOREACH zone IN zone_cnames.keys().sort() -%]
-[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% zone %] --alias-of [% domain %][% FOREACH name IN zone_cnames[zone].sort() %] [% name %][% END %]
+[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% domain %]/[% zone %] --alias-of [% domain %][% FOREACH name IN zone_cnames[zone].sort() %] [% name %][% END %]
 [% END -%]
 [% END -%]

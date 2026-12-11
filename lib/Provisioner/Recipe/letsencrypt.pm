@@ -179,7 +179,7 @@ there.  See C<authority_of()> of L<Provisioner::Recipe::registrar>.
 
 A name of the certificate in a zone that an account of the registrar lists
 is the exception.  The hook writes its challenge through the shortcut of that zone,
-F</opt/lexicon/zones/ZONE>, which the registrar installs.  See
+F</opt/lexicon/zones/DOMAIN/ZONE>, which the registrar installs.  See
 L<Provisioner::Recipe::registrar/Accounts, and the zones that they hold>.
 
 =head2 A domain whose zone nothing here writes

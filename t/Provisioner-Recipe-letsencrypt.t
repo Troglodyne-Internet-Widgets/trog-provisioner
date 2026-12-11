@@ -488,9 +488,9 @@ subtest 'the hook writes the challenge of a name in a zone of the registrar thro
     # The hook itself, asked by bash, because which branch of a case matches
     # is a question for the shell.
     my %shortcut = (
-        'shop.customer.test'   => '/opt/lexicon/zones/customer.test',
-        'a.deep.customer.test' => '/opt/lexicon/zones/deep.customer.test',
-        'other.example.net'    => '/opt/lexicon/zones/example.net',
+        'shop.customer.test'   => "/opt/lexicon/zones/$PUBLIC/customer.test",
+        'a.deep.customer.test' => "/opt/lexicon/zones/$PUBLIC/deep.customer.test",
+        'other.example.net'    => "/opt/lexicon/zones/$PUBLIC/example.net",
         "www.$PUBLIC"          => q{},
         'xcustomer.test'       => q{},
     );
