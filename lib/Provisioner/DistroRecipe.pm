@@ -243,6 +243,30 @@ sub release_of ( $class, %conf ) {
     return $release;
 }
 
+=head2 $distro->declaration_host(%conf)
+
+A guest of this distribution, as C<resolve()> of
+L<Dist::Conformance::Check::SystemPackages> takes it, for C<declared_for> of
+L<Provisioner::Recipe>.  Dies as C<release_of> does.
+
+=over 4
+
+=item release - Str - optional: the release of the domain, such as C<noble>
+
+=back
+
+Returns HashRef: C<packager>, C<distro>, C<release>, the version, such as
+C<24.04>, and C<codename>, the release as given, such as C<noble>.
+
+    my $host = Provisioner::Recipe::ubuntu->declaration_host( release => 'noble' );
+
+=cut
+
+sub declaration_host ( $class, %conf ) {
+    my $codename = $class->release_of(%conf);
+    return { packager => $class->packager, distro => $class->distribution, release => $class->release_version($codename), codename => $codename };
+}
+
 =head2 $distro->distribution()
 
 The distribution, as image catalogs name it: Glance's C<os_distro>, and the

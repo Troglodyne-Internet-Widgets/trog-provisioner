@@ -8,14 +8,15 @@ use re '/aasx';
 
 =head1 NAME
 
-t/Provisioner-Recipe-tpsgi.t - C<tpsgi.ini> takes the directory of the application from tpsgi alone
+t/Provisioner-Recipe-tpsgi.t - C<tpsgi.ini> takes the directory of the application from tpsgi alone, and the packages come from tPSGI
 
 =cut
 
 use Test::More;
 use Test::NoWarnings;
-use Test::Fatal qw{exception};
-use File::Temp  qw{tempdir};
+use Test::Fatal      qw{exception};
+use Test::MockModule qw{strict};
+use File::Temp       qw{tempdir};
 use File::Slurper();
 
 use FindBin::libs;
@@ -61,6 +62,23 @@ subtest 'loggers are names that a class can have' => sub {
     foreach my $bad ( qw{1Foo::Bar Foo:: Foo::1Bar:: Foo;Bar}, 'Foo Bar' ) {
         ok( exception { tpsgi_ini( loggers => [$bad] ) }, "$bad is refused" );
     }
+};
+
+# git is faked: fetch answers with the metamerge.yml that tPSGI would have.
+subtest 'the packages are those that the build needs, and those that tPSGI declares' => sub {
+    my @asked;
+    my $mock = Test::MockModule->new('Provisioner::Recipe::tpsgi');
+    $mock->redefine( fetch => sub { push @asked, "$_[2] of $_[1]"; return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n    rpm: file-devel\n" } );
+    my $recipe = Provisioner::Cookbook->load( 'tpsgi', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => '/nonexistent',
+        distro        => 'ubuntu',
+    );
+
+    is_deeply( [ $recipe->deps( distro_release => 'noble' ) ],            [qw{git autotools-dev autoconf libseccomp-dev libtool libtool-bin libmagic-dev}], 'the deb package of what tPSGI declares, after what the build of the checkout needs' );
+    is_deeply( \@asked,                                                   ['master of https://github.com/Troglodyne-Internet-Widgets/tPSGI.git'],           'read from master of the repository that the fragment clones' );
+    is_deeply( [ $recipe->package_sources( distro_release => 'noble' ) ], [],                                                                               'and no archive, as it declares none' );
+
 };
 
 Test::NoWarnings::had_no_warnings();

@@ -14,6 +14,10 @@ use Module::Runtime();
 use Path::Tiny();
 
 use Provisioner::Recipe::servicesudo();
+use Provisioner::Utils();
+
+# One copy for the fragment, deps and fetch_hosts.
+our $REPO = 'https://github.com/Troglodyne-Internet-Widgets/tPSGI.git';
 
 =head1 Provisioner::Recipe::tpsgi
 
@@ -45,6 +49,12 @@ C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.
 
 The checkout is the head of the default branch of tPSGI.  You cannot choose a
 commit.
+
+tPSGI declares the system packages that it needs under C<x_system_packages> in
+the F<metamerge.yml> of its repository.  C<deps> of the subclass for a
+distribution installs those that C<master> declares, with C<declared_for> of
+L<Provisioner::Recipe>, beside the packages that the build of the checkout
+needs, and names none of them itself.
 
 =cut
 
@@ -89,7 +99,7 @@ sub required_recipes {
 Dies when an entry of C<loggers> is not the name of a Perl module, such as
 C<1Foo::Bar>, because tPSGI loads each one by name.
 
-Returns C<%opts> as it came in.
+Returns C<%opts>, with C<repo_url>, the repository that the fragment clones.
 
     my %enriched = $recipe->enrich( loggers => ['Log::Dispatch::Screen'] );
 
@@ -101,7 +111,7 @@ sub enrich {
     my @bad = grep { local ($_) = $_; !Module::Runtime::is_module_name($_) } @{ $opts{loggers} // [] };
     die "loggers must be names of Perl modules, and these are not: @bad\n" if @bad;
 
-    return %opts;
+    return ( %opts, repo_url => $REPO );
 }
 
 sub args {
@@ -179,7 +189,7 @@ Returns C<github.com>, which serves the tPSGI checkout that this recipe clones.
 =cut
 
 sub fetch_hosts {
-    return qw{github.com};
+    return Provisioner::Utils::host_of($REPO);
 }
 
 1;

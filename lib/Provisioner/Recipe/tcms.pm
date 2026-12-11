@@ -10,15 +10,7 @@ use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
 
-use feature 'state';
-
-use File::Temp();
-use IPC::Run3();
 use Path::Tiny();
-
-use Dist::Conformance::Check::SystemPackages();
-use Dist::Conformance::Snapshot();
-use Dist::Conformance::Snapshot::Tree();
 
 use Provisioner::Cookbook();
 use Provisioner::Recipe::servicesudo();
@@ -205,9 +197,10 @@ tCMS declares the system packages that it needs under C<x_system_packages> in
 the F<metamerge.yml> of its repository, one for each dependency, and the
 archives that some of them come from under C<x_system_sources>.  See
 L<Dist::Conformance::Check::SystemPackages>.  So the recipe names no package
-itself: C<deps> of the subclass for a distribution asks C<declared_packages>
-for those of its packager, and the guest installs them at first boot, before
-the C<perl> recipe builds the modules of the checkout against them.  An archive
+itself: C<deps> of the subclass for a distribution asks C<declared_for> of
+L<Provisioner::Recipe> for those of its packager, and the guest installs them
+at first boot, before the C<perl> recipe builds the modules of the checkout
+against them.  An archive
 that tCMS declares for the guest goes to C<package_sources> of the subclass,
 with the fingerprint of its key, and first boot adds it before it installs.
 
@@ -242,109 +235,6 @@ sub args {
             secure_host => { type => 'string',  format  => 'hostname', description => 'The name that carries the logins of a site behind a relay, and that the relay passes through.  tCMS then sends the pages that need a login there, and readers to the domain.' },
         },
     );
-}
-
-=head2 declared_for(host, repo_url, repo_branch)
-
-What F<metamerge.yml> on C<repo_branch> of C<repo_url>, or on the default of
-each, declares for C<$host>, as
-C<resolve()> of L<Dist::Conformance::Check::SystemPackages> returns it: C<needs>,
-C<packages>, C<sources>, C<programs> and C<unresolved>, which is empty.  Each
-source has its C<fingerprint>, which L<Provisioner::Packager::Deb> holds its
-key to.
-
-It reads the file once for each repository and branch in each process, with
-C<fetch>, and resolves it for each call.
-
-It dies rather than return no packages, because tCMS does not run without them,
-and a guest without them fails long after the generation.  A dependency that
-the declaration gives no package on the host, with a null, is not an error,
-because the declaration says so for that host.
-
-=over 4
-
-=item host - HashRef - what C<resolve> takes: C<packager>, C<distro>, C<release> and C<codename>
-
-=item repo_url - Str - optional: the repository, by default the tCMS repository
-
-=item repo_branch - Str - optional: the branch, by default C<master>
-
-=back
-
-Returns HashRef, the resolved declaration.
-
-Dies when the file cannot be read, with what git said; when the branch has no
-F<metamerge.yml>; when the declaration is not valid, or cannot be resolved for
-the host, with what L<Dist::Conformance::Check::SystemPackages> said about it;
-when it declares no dependency at all; and when a dependency has no package of
-the packager for the host, naming each.
-
-    my $resolved = $recipe->declared_for( \%host, repo_url => 'https://git.test.test/tCMS.git', repo_branch => 'master' );
-
-=cut
-
-sub declared_for ( $self, $host, %opts ) {    ## no critic (ProhibitMisplacedMethods) -- the subclass of every distribution answers deps and package_sources with it, and Ubuntu is the only one yet
-    my $repo   = $opts{repo_url}    // $DEFAULT_REPO;
-    my $branch = $opts{repo_branch} // 'master';
-    my $where  = "$Dist::Conformance::Check::SystemPackages::FILE on $branch of $repo";
-
-    state %declared;
-    my $declaration = $declared{"$repo\n$branch"} //= do {
-        my $content  = $self->fetch( $repo, $branch ) // die "tcms: there is no $where, so tCMS declares no system packages, and the guest would install none of what it needs.\n";
-        my $snapshot = Dist::Conformance::Snapshot::Tree->new(
-            paths => { $Dist::Conformance::Check::SystemPackages::FILE => Dist::Conformance::Snapshot::blob_sha($content) },
-            fetch => sub ($) { return $content },
-        );
-        eval { Dist::Conformance::Check::SystemPackages->declared($snapshot) } // die "tcms: the system packages of tCMS at $where: $@";
-    };
-
-    die "tcms: $where declares no system packages, so the guest would install none of what tCMS needs.\n" unless %{ $declaration->{packages} };
-    my $resolved = eval { Dist::Conformance::Check::SystemPackages->resolve( $declaration, %$host ) } // die "tcms: the system packages of tCMS at $where: $@";
-    die "tcms: $where names no $host->{packager} package for $host->{distro} $host->{release} for " . join( ', ', @{ $resolved->{unresolved} } ) . ", so the guest would lack what tCMS needs.\n"
-      if @{ $resolved->{unresolved} };
-    return $resolved;
-}
-
-=head2 fetch(repo, branch)
-
-The content of F<metamerge.yml> on C<$branch> of the git repository C<$repo>.
-It clones the branch with git, one commit deep, with no checkout and no other
-file, so it reads from any host that git reaches.  git asks no password,
-because nobody is there to answer.  The one place this recipe reaches the
-network, so a test replaces it.
-
-=over 4
-
-=item repo - Str - the URL of the git repository
-
-=item branch - Str - the branch to read
-
-=back
-
-Returns Str or Undef, the content, or undef when the branch has no
-F<metamerge.yml>.
-
-Dies with what git said when it cannot clone the branch or read the file.
-
-    my $content = $recipe->fetch( 'https://git.test.test/tCMS.git', 'master' );
-
-=cut
-
-sub fetch ( $, $repo, $branch ) {
-    local $ENV{GIT_TERMINAL_PROMPT} = 0;
-    my $dir  = File::Temp->newdir;
-    my $file = $Dist::Conformance::Check::SystemPackages::FILE;
-    my $err  = q{};
-
-    IPC::Run3::run3( [ qw{git clone --quiet --depth 1 --single-branch --no-checkout --filter=blob:none --branch}, $branch, '--', $repo, "$dir/repo" ], \undef, \undef, \$err );
-    die "tcms: could not clone $branch of $repo: " . ( ( split m/\n/, $err )[0] // 'git exited with ' . ( $? >> 8 ) ) . "\n" if $?;
-
-    IPC::Run3::run3( [ 'git', '-C', "$dir/repo", 'cat-file', '-e', "HEAD:$file" ], \undef, \undef, \undef );
-    return if $?;
-
-    IPC::Run3::run3( [ 'git', '-C', "$dir/repo", 'show', "HEAD:$file" ], \undef, \my $content, \$err );
-    die "tcms: could not read $file on $branch of $repo: " . ( ( split m/\n/, $err )[0] // q{} ) . "\n" if $?;
-    return $content;
 }
 
 sub required_recipes {

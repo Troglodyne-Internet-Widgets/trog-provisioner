@@ -20,6 +20,12 @@ use File::Basename();
 use File::Spec();
 use File::Copy();
 use File::Slurper::Temp();
+use File::Temp();
+use IPC::Run3();
+
+use Dist::Conformance::Check::SystemPackages();
+use Dist::Conformance::Snapshot();
+use Dist::Conformance::Snapshot::Tree();
 
 use JSON::Validator::Schema::Troglodyne;
 use Mojo::JSON::Pointer();
@@ -858,6 +864,118 @@ takes.
 
 sub package_sources {
     return ();
+}
+
+=head3 $recipe->declared_for($host, $repo, $branch)
+
+What F<metamerge.yml> on C<$branch> of the git repository C<$repo> declares
+for C<$host>, as C<resolve()> of L<Dist::Conformance::Check::SystemPackages>
+returns it: C<needs>, C<packages>, C<sources>, C<programs> and C<unresolved>,
+which is empty.  Each source has its C<fingerprint>, which
+L<Provisioner::Packager::Deb> holds its key to.  A recipe that installs a
+project which declares its system packages there, under C<x_system_packages>,
+answers C<deps> and C<package_sources> of its distro subclass with it, and
+names none of those packages itself.
+
+It reads the file once for each repository and branch in each process, with
+C<fetch>, and resolves it for each call.  So the packages are those that the
+branch declares when the configuration is generated, and not those of the
+commit that a guest checks out later.
+
+It dies rather than return no packages, because a project that declares its
+packages does not run without them, and a guest without them fails long after
+the generation.  A dependency that the declaration gives no package on the
+host, with a null, is not an error, because the declaration says so for that
+host.
+
+=over 4
+
+=item host - HashRef - what C<resolve> takes, as C<declaration_host> of
+L<Provisioner::DistroRecipe> returns it
+
+=item repo - Str - the URL of the repository
+
+=item branch - Str - the branch
+
+=back
+
+Returns HashRef, the resolved declaration.
+
+Dies when the file cannot be read, with what git said; when the branch has no
+F<metamerge.yml>; when the declaration is not valid, or cannot be resolved for
+the host, with what L<Dist::Conformance::Check::SystemPackages> said about it;
+when it declares no dependency at all; and when a dependency has no package of
+the packager for the host, naming each.  Each message starts with the name of
+the recipe, and names the project by the last part of C<$repo>.
+
+    my $host     = Provisioner::Recipe::ubuntu->declaration_host( release => 'noble' );
+    my $resolved = $recipe->declared_for( $host, 'https://git.test.test/tCMS.git', 'master' );
+
+=cut
+
+sub declared_for ( $self, $host, $repo, $branch ) {
+    my $name    = $self->recipe_name;
+    my $project = File::Basename::basename( $repo, '.git' );
+    my $where   = "$Dist::Conformance::Check::SystemPackages::FILE on $branch of $repo";
+
+    state %declared;
+    my $declaration = $declared{"$repo\n$branch"} //= do {
+        my $content  = $self->fetch( $repo, $branch ) // die "$name: there is no $where, so $project declares no system packages, and the guest would install none of what it needs.\n";
+        my $snapshot = Dist::Conformance::Snapshot::Tree->new(
+            paths => { $Dist::Conformance::Check::SystemPackages::FILE => Dist::Conformance::Snapshot::blob_sha($content) },
+            fetch => sub ($) { return $content },
+        );
+        eval { Dist::Conformance::Check::SystemPackages->declared($snapshot) } // die "$name: the system packages of $project at $where: $@";
+    };
+
+    die "$name: $where declares no system packages, so the guest would install none of what $project needs.\n" unless %{ $declaration->{packages} };
+    my $resolved = eval { Dist::Conformance::Check::SystemPackages->resolve( $declaration, %$host ) } // die "$name: the system packages of $project at $where: $@";
+    die "$name: $where names no $host->{packager} package for $host->{distro} $host->{release} for " . join( ', ', @{ $resolved->{unresolved} } ) . ", so the guest would lack what $project needs.\n"
+      if @{ $resolved->{unresolved} };
+    return $resolved;
+}
+
+=head3 $recipe->fetch($repo, $branch)
+
+The content of F<metamerge.yml> on C<$branch> of the git repository C<$repo>,
+for C<declared_for>.  It clones the branch with git, one commit deep, with no
+checkout and no other file, so it reads from any host that git reaches.  git
+asks no password, because nobody is there to answer.  It reaches the network,
+so a test replaces it.
+
+=over 4
+
+=item repo - Str - the URL of the git repository
+
+=item branch - Str - the branch to read
+
+=back
+
+Returns Str or Undef, the content, or undef when the branch has no
+F<metamerge.yml>.
+
+Dies with what git said when it cannot clone the branch or read the file.
+
+    my $content = $recipe->fetch( 'https://git.test.test/tCMS.git', 'master' );
+
+=cut
+
+sub fetch ( $self, $repo, $branch ) {
+    local $ENV{GIT_TERMINAL_PROMPT} = 0;
+    my $name = $self->recipe_name;
+    my $dir  = File::Temp->newdir;
+    my $file = $Dist::Conformance::Check::SystemPackages::FILE;
+    my $err  = q{};
+
+    IPC::Run3::run3( [ qw{git clone --quiet --depth 1 --single-branch --no-checkout --filter=blob:none --branch}, $branch, '--', $repo, "$dir/repo" ], \undef, \undef, \$err );
+    die "$name: could not clone $branch of $repo: " . ( ( split m/\n/, $err )[0] // 'git exited with ' . ( $? >> 8 ) ) . "\n" if $?;
+
+    IPC::Run3::run3( [ 'git', '-C', "$dir/repo", 'cat-file', '-e', "HEAD:$file" ], \undef, \undef, \undef );
+    return if $?;
+
+    IPC::Run3::run3( [ 'git', '-C', "$dir/repo", 'show', "HEAD:$file" ], \undef, \my $content, \$err );
+    die "$name: could not read $file on $branch of $repo: " . ( ( split m/\n/, $err )[0] // q{} ) . "\n" if $?;
+    return $content;
 }
 
 =head3 $recipe->package_answers(%opts)
