@@ -155,7 +155,7 @@ mv autodiscover.xml '[% install_dir %]/autodiscover.[% domain %]/autodiscover/'
 mv config-v1.1.xml '[% install_dir %]/autodiscover.[% domain %]/mail/'
 chown -R www-data:www-data  '[% install_dir %]/autodiscover.[% domain %]'
 chmod -R 0770 '[% install_dir %]/autodiscover.[% domain %]'
-mv autodiscover_vhost /etc/nginx/sites-enabled/autodiscover.[% domain %].conf
+install -o root -g root -m 0644 autodiscover_vhost /etc/nginx/sites-enabled/autodiscover.[% domain %].conf
 [% script_dir %]/queue_postrun_task systemctl reload nginx
 # Set up the mailboxes and sieve scripts for each user.
 [%# doveadm takes the full address, <local part>@<domain>, because the

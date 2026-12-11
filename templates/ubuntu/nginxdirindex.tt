@@ -1,5 +1,5 @@
 # Install the dirindex vhost.
-mv nginxdirindex.domain.conf /etc/nginx/sites-enabled/[% domain %].conf
+install -o root -g root -m 0644 nginxdirindex.domain.conf /etc/nginx/sites-enabled/[% domain %].conf
 # Queued, as in nginxproxy.  nginx is a dependency of this recipe, and a
 # dependency runs after the recipe that needs it.  So conf.d/global.conf is not
 # there yet.

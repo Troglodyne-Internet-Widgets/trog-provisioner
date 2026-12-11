@@ -1,5 +1,5 @@
 # Set up the vhost for the domain and its aliases
-mv nginx.domain.conf /etc/nginx/sites-enabled/[% domain %].conf
+install -o root -g root -m 0644 nginx.domain.conf /etc/nginx/sites-enabled/[% domain %].conf
 # Queued, not immediate.  The nginx recipe is a dependency of this one, and a
 # dependency runs after the recipe that requires it.  So conf.d/global.conf is
 # not installed yet, and its map defines the $connection_upgrade this vhost uses.

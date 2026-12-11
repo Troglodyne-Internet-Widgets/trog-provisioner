@@ -1,7 +1,5 @@
 # Apply the kernel backlog settings.  This must happen before nginx starts.
-mv nginx.sysctl.conf /etc/sysctl.d/60-nginx-backlog.conf
-chown root:root /etc/sysctl.d/60-nginx-backlog.conf
-chmod 0644 /etc/sysctl.d/60-nginx-backlog.conf
+install -o root -g root -m 0644 nginx.sysctl.conf /etc/sysctl.d/60-nginx-backlog.conf
 sysctl -p /etc/sysctl.d/60-nginx-backlog.conf
 # Set worker_connections in the events{} block to the backlog.
 sed -i -E 's/worker_connections\s+[0-9]+/worker_connections [% backlog %]/' /etc/nginx/nginx.conf
@@ -9,7 +7,7 @@ sed -i -E 's/worker_connections\s+[0-9]+/worker_connections [% backlog %]/' /etc
     http block, so the line of the package goes. -%]
 sed -i -E 's/^(\s*ssl_protocols\s)/#\1/' /etc/nginx/nginx.conf
 # Install the global configuration.
-mv nginx.global.conf /etc/nginx/conf.d/global.conf
+install -o root -g root -m 0644 nginx.global.conf /etc/nginx/conf.d/global.conf
 # After the targets, because the vhosts include the names that the domain
 # fragment writes, and nginx refuses a vhost whose include is missing.
 [% script_dir %]/queue_postrun_task systemctl restart nginx

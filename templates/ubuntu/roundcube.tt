@@ -21,8 +21,7 @@ chown -R [% user %]:www-data [% install_dir %]/webmail.[% domain %]_data
 chown -R [% user %]:www-data [% install_dir %]/webmail.[% domain %]
 # Set up the vhost
 mkdir -p /etc/nginx/sites-enabled; /bin/true
-mv webmail_nginx.conf /etc/nginx/sites-enabled/webmail.[% domain %].conf
-chown root:root /etc/nginx/sites-enabled/webmail.[% domain %].conf
+install -o root -g root -m 0644 webmail_nginx.conf /etc/nginx/sites-enabled/webmail.[% domain %].conf
 [% script_dir %]/queue_postrun_task systemctl reload nginx
 # Clean up
 rm [% install_dir %]/webmail.[% domain %]/roundcube.tar.gz
