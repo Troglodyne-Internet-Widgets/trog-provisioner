@@ -852,6 +852,19 @@ sub addressed_names {
     return map { "$_.$opts{domain}" } qw{mail autodiscover};
 }
 
+# The guest of this installation that relay.host names, which runs mailrelay,
+# or nothing when relay.host is a host outside.
+my sub mailrelay_of ( $domain, %opts ) {
+    my $host = ( $opts{relay} // {} )->{host};
+    return unless Provisioner::Cookbook->configures($host);
+
+    die "mail: $domain relays through $host, which is a guest of this installation but runs no mailrelay.  Give $host the mailrelay recipe, or relay through a host outside.\n"
+      unless exists Provisioner::Cookbook->domain_config($host)->{mailrelay};
+    die "mail: $domain relays through $host, which runs mailrelay and sets its own port, so relay.port and relay.to are for a host outside.  Remove them.\n"
+      if defined $opts{relay}{port} || @{ $opts{relay}{to} // [] };
+    return $host;
+}
+
 =head2 $recipe->dns_records(%opts)
 
 The MX of the domain, which names C<mail.DOMAIN>, its SPF and DMARC policies,
@@ -860,6 +873,11 @@ port that a client sends or reads mail on, and C<dkim_records>.  See L<Provision
 The SPF policy passes the address of the domain and of its MX, which is the
 address of a mail relay where the domain has one.  The DMARC policy is
 C<dmarc_policy> of the configuration of the domain.
+
+Behind a mail relay of this installation, a client reaches only the services
+of C<proxied_ports>.  The SRV record of each other service, such as
+C<submission> on 587, has the target C<.>, which RFC 6186 reads as a service
+that the domain does not offer.  So a client does not try that port.
 
 Returns the records, as a list of hash references.
 
@@ -872,16 +890,18 @@ sub dns_records {
     my $domain = $opts{domain};
     my $mx     = "mail.$domain.";
     my %args   = $self->args;
-    my $dmarc  = ( Provisioner::Cookbook->domain_config($domain)->{mail} // {} )->{dmarc_policy} // $args{properties}{dmarc_policy}{default};
+    my $mail   = Provisioner::Cookbook->domain_config($domain)->{mail} // {};
+    my $dmarc  = $mail->{dmarc_policy}                                 // $args{properties}{dmarc_policy}{default};
 
-    my %srv = ( imaps => 993, pop3s => 995, submissions => 465, submission => 587 );
+    my %srv     = ( imaps => 993, pop3s => 995, submissions => 465, submission => 587 );
+    my %offered = defined mailrelay_of( $domain, %$mail ) ? $self->proxied_ports : %srv;
     return (
         { type => 'MX',  name => $domain,                      content => "10 $mx" },
         { type => 'TXT', name => $domain,                      content => 'v=spf1 +a +mx -all',                                       match => 'v=spf1' },
         { type => 'TXT', name => "_dmarc.$domain",             content => "v=DMARC1; p=$dmarc",                                       match => 'v=DMARC1' },
         { type => 'TXT', name => $domain,                      content => "mailconf=https://autoconfig.$domain/mail/config-v1.1.xml", match => 'mailconf=' },
         { type => 'SRV', name => "_autodiscover._tcp.$domain", content => "0 0 443 autodiscover.$domain.",                            match => q{} },
-        ( map { { type => 'SRV', name => "_$_._tcp.$domain", content => "0 0 $srv{$_} $mx", match => q{} } } sort keys %srv ),
+        ( map { { type => 'SRV', name => "_$_._tcp.$domain", content => ( $offered{$_} ? "0 0 $srv{$_} $mx" : '0 0 0 .' ), match => q{} } } sort keys %srv ),
         $self->dkim_records($domain),
     );
 }
@@ -1003,19 +1023,6 @@ Returns the grant as a list of one hash reference, or an empty list.
     my @grants = $recipe->grants( 'test.test', relay => { host => 'relay.test.test' } );
 
 =cut
-
-# The guest of this installation that relay.host names, which runs mailrelay,
-# or nothing when relay.host is a host outside.
-my sub mailrelay_of ( $domain, %opts ) {
-    my $host = ( $opts{relay} // {} )->{host};
-    return unless Provisioner::Cookbook->configures($host);
-
-    die "mail: $domain relays through $host, which is a guest of this installation but runs no mailrelay.  Give $host the mailrelay recipe, or relay through a host outside.\n"
-      unless exists Provisioner::Cookbook->domain_config($host)->{mailrelay};
-    die "mail: $domain relays through $host, which runs mailrelay and sets its own port, so relay.port and relay.to are for a host outside.  Remove them.\n"
-      if defined $opts{relay}{port} || @{ $opts{relay}{to} // [] };
-    return $host;
-}
 
 sub grants {
     my ( $self, $domain, %opts ) = @_;

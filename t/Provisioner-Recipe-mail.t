@@ -353,6 +353,33 @@ subtest 'the DMARC record asks for reject, unless the domain names another polic
     like( exception { $recipe->validate( %BASE, dmarc_policy => 'bogus' ) }, qr{dmarc_policy}, 'a policy that DMARC does not have is refused' );
 };
 
+# A mail relay chooses the guest by the name in the TLS handshake, so it cannot
+# pass a port where TLS starts later.
+subtest 'behind a mail relay, the SRV record of a port that the relay does not pass says that the port is not offered' => sub {
+    my $mail     = Provisioner::Cookbook->load('mail');
+    my $cookbook = Test::MockModule->new( 'Provisioner::Cookbook', no_auto => 1 );
+    my %config   = ( 'mail.test.test' => { mail => {} }, 'relay.test.test' => { mailrelay => {} } );
+    $cookbook->redefine( configuration => sub { return \%config } );
+
+    my $srv = sub {
+        my %by_name = map { $_->{name} => $_->{content} } grep { $_->{type} eq 'SRV' && $_->{name} !~ m/\A_autodiscover[.]/ } $mail->dns_records( domain => 'mail.test.test' );
+        return \%by_name;
+    };
+    my %direct = (
+        '_imaps._tcp.mail.test.test'       => '0 0 993 mail.mail.test.test.',
+        '_pop3s._tcp.mail.test.test'       => '0 0 995 mail.mail.test.test.',
+        '_submissions._tcp.mail.test.test' => '0 0 465 mail.mail.test.test.',
+        '_submission._tcp.mail.test.test'  => '0 0 587 mail.mail.test.test.',
+    );
+    is_deeply( $srv->(), \%direct, 'a domain with no relay offers every port' );
+
+    $config{'mail.test.test'}{mail}{relay} = { host => 'smtp.outside.test', port => 25 };
+    is_deeply( $srv->(), \%direct, 'and so does one that sends through a host outside, because its clients reach the guest itself' );
+
+    $config{'mail.test.test'}{mail}{relay} = { host => 'relay.test.test' };
+    is_deeply( $srv->(), { %direct, '_submission._tcp.mail.test.test' => '0 0 0 .' }, 'behind a mail relay of ours, 587 has the target that means not offered, and the ports that the relay passes stay' );
+};
+
 subtest 'spam_folders is a list that defaults to none, and takes no quote or percent sign' => sub {
     my %account = ( password => 'x', gecos => 'Me' );
     my %none    = $recipe->validate( %BASE, names => { me => {%account} } );
