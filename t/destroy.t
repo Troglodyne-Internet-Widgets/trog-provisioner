@@ -178,8 +178,8 @@ subtest 'the zone and the token of a domain come off the guest that its registra
 };
 
 # --- revoke_grants: the zone tokens ---
-subtest 'the zone tokens of a domain come off each pdns guest that an account names, and the zones stay' => sub {
-    my $domain   = 'web.lab.test.test';                              ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+subtest 'the token of a domain comes off the pdns guest that holds its zone for an account, and the zone stays' => sub {
+    my $domain   = 'web.one.example.org';                            ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     $cookbook->redefine( host_of => sub { return } );
     $cookbook->redefine(
@@ -187,7 +187,7 @@ subtest 'the zone tokens of a domain come off each pdns guest that an account na
             return {
                 registrar => {
                     accounts => {
-                        ours   => { authority => 'NS.test.test.', zones => [qw{one.test two.test}] },
+                        ours   => { authority => 'NS.test.test.', zones => [qw{one.example.org two.test}] },
                         hosted => { type      => 'easydns',       zones => ['three.test'] },
                     },
                 },
@@ -206,10 +206,7 @@ subtest 'the zone tokens of a domain come off each pdns guest that an account na
     capture { $revoked = Trog::Bin::Destroy::revoke_grants( $domain, 0 ) };
     is( $revoked, 1, 'one guest is asked once' );
     is_deeply( \@asked, ['ns.test.test'], 'the authority of the account, in the form that DNS compares' );
-    my $one = qr{pdns_client[ ]revoke[ ]one[.]test[ ]\Q$domain\E};
-    my $two = qr{pdns_client[ ]revoke[ ]two[.]test[ ]\Q$domain\E};
-    like( $ran[0], qr{$one[ ];[ ]\S+$two'\z}, 'for each zone of the account, with the domain as the client' );
-    unlike( $ran[0], qr/three[.]test|release/, 'and neither a zone of a registrar nor a zone itself is touched' );
+    like( $ran[0], qr{pdns_client[ ]revoke[ ]one[.]example[.]org[ ]\Q$domain\E'\z}, 'for the zone that holds the domain, with the domain as the client' );
 
     @ran = ();
     capture { Trog::Bin::Destroy::revoke_grants( $domain, 1 ) };
@@ -218,7 +215,7 @@ subtest 'the zone tokens of a domain come off each pdns guest that an account na
 
 # --- revoke_grants: a configuration that a recipe refuses ---
 subtest 'a recipe that dies on the configuration is named, and the rest are still asked' => sub {
-    my $domain   = 'web.test.test';                                  ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $domain   = 'web.example.org';                                ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     $cookbook->redefine( host_of => sub { return } );
     $cookbook->redefine(

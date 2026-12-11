@@ -160,12 +160,13 @@ The authority builds each of these zones, with an C<SOA> record and an C<NS>
 record that name its C<ns1>, which is the one nameserver of the zone.  A
 rebuild keeps a zone that its database holds already.  See L<Provisioner::Recipe::pdns/Zones that it holds for accounts>.
 
-A guest that serves a name in such a zone writes it through a token that the
-authority grants it.  See C<grants>.  The token can write the C<A> and C<CNAME>
-records of the names of that guest in the zone, and the challenges of those
-names, and nothing else.  So several guests can serve names in one zone, and
-none of them can change the names of another.  F<bin/destroy> removes the
-tokens of a guest, and leaves the zones.
+A domain that is one of these zones, or a name under one, writes its own names
+there through its own lexicon shortcut, with a token that the authority grants
+it.  See C<grants>.  The token can write the names that the domain serves in
+the zone, the records of the domain at and below its own name, and the
+challenges of those names, and nothing else.  So several guests can have
+domains in one zone, and none of them can change the names of another.
+F<bin/destroy> removes the token of a domain, and leaves the zone.
 
 The owner delegates the zone before its names are built, because the CA asks
 the delegated nameservers for each challenge.  F<bin/check_delegation> says
@@ -474,8 +475,10 @@ sub zone_unmanaged ( $self, %opts ) {
 
 The credentials with which C<$opts{domain}> writes its own zone at a
 registrar.  They are those of the account whose zone is the domain or holds
-it, as C<account_for> finds it.  Where no account lists such a zone, they are
-C<configured_credentials>.  Dies as C<configured_credentials> does.
+it, as C<account_for> finds it, and where that account has an C<authority>,
+the token that the authority grants the domain.  Where no account lists such a
+zone, they are C<configured_credentials>.  Dies as C<configured_credentials>
+does.
 
 Returns the credentials, as a list of key and value pairs, with the keys that
 C<lexicon_credentials> describes.
@@ -486,7 +489,7 @@ C<lexicon_credentials> describes.
 
 sub domain_credentials ( $self, %opts ) {
     my ( $zone, $account ) = $self->account_for( $opts{domain}, \%opts );
-    return $self->zone_credentials( $zone, $account ) if defined $zone;
+    return $self->zone_credentials( $zone, $account, Provisioner::Utils::dns_name( $opts{domain} ) ) if defined $zone;
     return $self->configured_credentials(%opts);
 }
 
@@ -610,32 +613,6 @@ sub configured_credentials {
     );
 }
 
-=head2 $recipe->zone_of($name, $domain, \%zones)
-
-The zone of an account that holds C<$name>, or undef where the zone of
-C<$domain> holds it, or where no account lists a zone that does.
-C<grant_terms> asks it which names of a guest are in a zone of an authority.
-
-A name in the zone of C<$domain> has none, because it is the business of the
-domain.  Where two zones hold the name, the longer one does.  C<%zones> is what
-C<account_zones> returns.  Where it is undef, this reads it for C<$domain> from
-L<Provisioner::Cookbook>, as C<configured_zones> does.
-
-Returns Str or undef: the zone, or undef (the empty list in list context) where
-no zone of an account holds the name.
-
-    my $zone = $recipe->zone_of( 'www.other.test', 'example.test' );
-
-=cut
-
-sub zone_of ( $self, $name, $domain, $zones = undef ) {
-    return if Provisioner::Utils::in_zone( $name, $domain );
-
-    $zones //= { $self->configured_zones($domain) };
-    my ($zone) = $self->longest_first( grep { Provisioner::Utils::in_zone( $name, $_ ) } keys %$zones );
-    return $zone;
-}
-
 =head2 $recipe->longest_first(@zones)
 
 C<@zones>, the longer first, and in order of the name where two are as long.
@@ -696,12 +673,13 @@ sub configured_zones ( $self, $domain ) {
     return $self->account_zones( %{ $self->configuration_of($domain) } );
 }
 
-=head2 $recipe->zone_credentials($zone, \%account)
+=head2 $recipe->zone_credentials($zone, \%account, $client)
 
 How lexicon writes C<$zone>, for C<%account>, which is what C<account_zones>
 maps C<$zone> to.  For an account with an C<authority>, it is what
-C<client_credentials()> of L<Provisioner::Recipe::pdns> returns for that guest.
-Otherwise it is C<configured_credentials>.
+C<client_credentials()> of L<Provisioner::Recipe::pdns> returns for that guest,
+with the token of C<$client>, which is C<$zone> by default.  Otherwise it is
+C<configured_credentials>.
 
 Returns the credentials, as a list of key and value pairs, with the keys that
 C<lexicon_credentials> describes.  Dies as C<configured_credentials> does.
@@ -710,8 +688,8 @@ C<lexicon_credentials> describes.  Dies as C<configured_credentials> does.
 
 =cut
 
-sub zone_credentials ( $self, $zone, $account ) {
-    return Provisioner::Cookbook->load('pdns')->client_credentials( Provisioner::Utils::dns_name( $account->{authority} ), $zone ) if defined $account->{authority};
+sub zone_credentials ( $self, $zone, $account, $client = $zone ) {
+    return Provisioner::Cookbook->load('pdns')->client_credentials( Provisioner::Utils::dns_name( $account->{authority} ), $zone, $client ) if defined $account->{authority};
     return $self->configured_credentials( %$account, domain => $zone );
 }
 
@@ -893,15 +871,14 @@ What the pdns guests that serve C<$domain> grant it, as C<grants> in
 L<Provisioner::Recipe> says.  See C<issue_grant()> of L<Provisioner::Recipe::pdns>.
 
 For a domain with an C<authority>, where this recipe holds the zone, the zone
-of the domain and its token, on the guest that C<delegated_to> names.  And for
-each guest that an account names the C<authority> of a zone, the tokens of the
-domain in those zones, as one grant with C<zones>.  See
-L</Zones that a pdns guest holds>.  This names every such zone, so that
-C<bin/destroy> asks about each of them.  C<grant_terms> leaves out a zone that
-holds no served name of the domain.
+of the domain and its token, on the guest that C<delegated_to> names.
+Otherwise, where the account that C<account_for> finds for the domain names an
+C<authority>, the token of the domain in the zone of that account, as a grant
+with C<zones>.  See L</Zones that a pdns guest holds>.  A domain whose own pdns
+holds its zone gets neither.
 
 Returns the grants, as a list of hash references with C<recipe>, C<guest>,
-C<client> and, for a grant of the zones of accounts, C<zones>.
+C<client> and, for a grant in the zone of an account, C<zones>.
 
     my @grants = $recipe->grants('example.test');
 
@@ -911,49 +888,42 @@ sub grants {
     my ( $self, $domain, undef ) = @_;
 
     my $client = Provisioner::Utils::dns_name($domain);
-    my @grants;
 
     my $own = $self->delegated_to($domain);
-    push( @grants, { recipe => 'pdns', guest => $own, client => $client } ) if defined $own;
+    return { recipe => 'pdns', guest => $own, client => $client } if defined $own;
+    return                                                        if defined $self->authority_of($domain);
 
-    my %zones = $self->configured_zones($domain);
-    my %of;
-    foreach my $zone ( sort keys %zones ) {
-        push( @{ $of{ Provisioner::Utils::dns_name( $zones{$zone}{authority} // next ) } }, $zone );
-    }
-    push( @grants, map { +{ recipe => 'pdns', guest => $_, client => $client, zones => $of{$_} } } sort keys %of );
-
-    return @grants;
+    my ( $zone, $account ) = $self->account_for( $domain, $self->configuration_of($domain) );
+    return unless defined $zone && defined $account->{authority};
+    return { recipe => 'pdns', guest => Provisioner::Utils::dns_name( $account->{authority} ), client => $client, zones => [$zone] };
 }
 
 =head2 $recipe->grant_terms($grant, %opts)
 
-For a grant with C<zones>, C<names>: each of those zones that holds a served
-name of the client, mapped to those names.  The served names are
-C<domain_aliases> of C<%opts>, where C<hostnames> is what the recipes on the
-domain handed over.  Otherwise nothing.
+For a grant with C<zones>, C<names>: the zone of the grant, mapped to the
+names that the domain writes in it.  They are the domain itself, each of its
+C<domain_aliases>, and its C<internal_name>, each where the zone holds it.
+The aliases of the domain and its C<internal_name> come from
+L<Provisioner::Cookbook> where C<%opts> lacks them, because C<bin/new_config>
+gives this the configuration of this recipe alone.  Otherwise nothing.
 
-Returns C<names>, a hash reference from each zone to an array reference of
-names, as a list of one pair, or an empty list for a grant without C<zones>.
+Returns C<names>, a hash reference from the zone to an array reference of
+names in lower case, sorted, as a list of one pair, or an empty list for a
+grant without C<zones>.
 
-    my %terms = $recipe->grant_terms( { recipe => 'pdns', guest => 'ns.example.test', client => 'example.test', zones => ['other.test'] }, %opts );
+    my %terms = $recipe->grant_terms( { recipe => 'pdns', guest => 'ns.example.test', client => 'www.other.test', zones => ['other.test'] }, %opts );
 
 =cut
 
 sub grant_terms {
     my ( $self, $grant, %opts ) = @_;
-    return () unless $grant->{zones};
+    my ($zone) = @{ $grant->{zones} // return () };
 
-    my $domain = $grant->{client};
-    my %zones  = $self->configured_zones($domain);
-    my %wanted = map { $_ => 1 } @{ $grant->{zones} };
-
-    my %names;
-    foreach my $name ( $self->domain_aliases( %opts, domain => $domain ) ) {
-        my $zone = $self->zone_of( $name, $domain, \%zones ) // next;
-        push( @{ $names{$zone} }, lc $name ) if $wanted{$zone};
-    }
-    return ( names => \%names );
+    my $domain   = $grant->{client};
+    my %served   = ( aliases => Provisioner::Cookbook->alias_map, %opts, domain => $domain );
+    my $internal = $opts{internal_name} // Provisioner::Cookbook->globals($domain)->{internal_name};
+    my @names    = grep { Provisioner::Utils::in_zone( $_, $zone ) } map { lc } grep { defined } $domain, $self->domain_aliases(%served), $internal;
+    return ( names => { $zone => [ sort( uniq(@names) ) ] } );
 }
 
 =head2 $recipe->publication(%opts)

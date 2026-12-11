@@ -9,7 +9,7 @@ use warnings FATAL => 'all';
 
 use Data::Validate::Domain ();
 use IPC::Open3             ();
-use List::Util             qw{any};
+use List::Util             qw{any uniq};
 
 =head1 pdns_client
 
@@ -52,12 +52,15 @@ runs it before it starts the recursor, because the database comes back from the
 salvage of the guest before it, and the recursor configuration does not.
 
 C<grant> is for a zone that this guest builds itself, because an account of
-the registrar names it as the C<authority> of that zone.  Several guests can
-serve names in one such zone, so it leaves the zone alone.  It replaces the
-token of CLIENT in ZONE with one that can write the C<A> and C<CNAME> records
-of each NAME, and the C<TXT> record of its C<_acme-challenge>, and nothing
-else.  It prints the token.  It refuses a NAME outside ZONE, and a ZONE that
-this guest does not hold.
+the registrar names it as the C<authority> of that zone, and CLIENT is a
+domain in it.  Several guests can have domains in one such zone, so it leaves
+the zone alone.  It replaces the token of CLIENT in ZONE with one that can
+write the C<A> and C<CNAME> records of each NAME, and the C<TXT> record of its
+C<_acme-challenge>.  The token can also write the records that the registrar
+publishes for CLIENT besides names: C<TXT> and C<MX> at CLIENT, and C<TXT> and
+C<SRV> below it, such as its SPF, DMARC and DKIM records and the C<SRV> records
+of mail.  It can write nothing else.  It prints the token.  It refuses a CLIENT
+or a NAME outside ZONE, and a ZONE that this guest does not hold.
 
 C<revoke> deletes the token of CLIENT in ZONE.  It can be gone already.
 
@@ -283,7 +286,7 @@ sub held {
 sub grant {
     my ( $zone, $client, @names ) = @_;
 
-    my @outside = grep { $_ ne $zone && !m/[.]\Q$zone\E\z/ } @names;
+    my @outside = grep { $_ ne $zone && !m/[.]\Q$zone\E\z/ } uniq( $client, @names );
     die "Not in the zone $zone: @outside\n" if @outside;
 
     held($zone);
@@ -292,7 +295,11 @@ sub grant {
     my $label = label_of( $zone, $client );
 
     my ( $said, $ok );
-    my @grants = map { ( [ "$_.", qw{--type A --type CNAME} ], [ "_acme-challenge.$_.", qw{--type TXT} ] ) } @names;
+    my @grants = (
+        ( map { ( [ "$_.", qw{--type A --type CNAME} ], [ "_acme-challenge.$_.", qw{--type TXT} ] ) } @names ),
+        [ "$client.",   qw{--type TXT --type MX} ],
+        [ "*.$client.", qw{--type TXT --type SRV} ],
+    );
     my ( $first, @rest ) = @grants;
 
     my $token;

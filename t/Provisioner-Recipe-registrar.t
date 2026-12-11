@@ -711,21 +711,6 @@ subtest 'each zone that an account lists gets the credentials of that account' =
     like( $twice, qr/the[ ]zone[ ]customer[.]test/,         'and the name of the zone' );
 };
 
-subtest 'the zone of a name, among the zones of the registrar' => sub {
-    my $registrar = Provisioner::Cookbook->load('registrar');
-    my %zones     = $registrar->account_zones( accounts => { %ACCOUNTS, ours => { type => 'easydns', zones => ['example.net'] } } );
-    my %of        = (
-        'customer.test'        => 'customer.test',
-        'shop.CUSTOMER.test'   => 'customer.test',
-        'a.deep.customer.test' => 'deep.customer.test',
-        'xcustomer.test'       => undef,
-        'other.example.net'    => 'example.net',
-        "www.$PUBLIC"          => undef,
-        $PUBLIC                => undef,
-    );
-    for my $key ( sort keys %of ) { is( $registrar->zone_of( $key, $PUBLIC, \%zones ), $of{$key}, "$key: " . ( $of{$key} // 'none' ) ); }
-};
-
 subtest 'a domain in a zone of an account writes its own zone with that account' => sub {
     my $registrar = Provisioner::Cookbook->load('registrar');
     my %conf      = ( accounts    => \%ACCOUNTS );
@@ -771,31 +756,29 @@ subtest 'an unmanaged domain publishes nothing' => sub {
     );
 };
 
-subtest 'a zone of an account with an authority grants a token for the names that the guest serves there' => sub {
-    my %accounts = (
-        ours   => { authority => 'NS.example.net', zones => ['Customer.test'] },
-        hosted => { type      => 'easydns',        zones => ['other.test'] },
-    );
-    my $configured = { registrar => { type => 'easydns', accounts => \%accounts } };
-    my $hostnames  = [ "www.$PUBLIC", qw{customer.test shop.customer.test x.other.test} ];
+subtest 'a domain in a zone that an authority holds writes its own names there, through its own wrapper' => sub {
+    my $zone   = 'customer.example.org';
+    my $name   = "web.$zone";
+    my %served = ( domain => $name, aliases => { $name => [ "alt.$name", 'elsewhere.test.test' ] }, hostnames => ["www.$name"] );
 
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
-    $cookbook->redefine( domain_config => sub { return $configured } );
+    $cookbook->redefine( domain_config => sub { return { registrar => { accounts => { ours => { authority => 'NS.example.net', zones => [ uc $zone ] } } } } } );
     $cookbook->redefine( host_of       => sub { return } );
-    my %secrets = fresh('registrar')->granted_secrets( $PUBLIC, %ON_PUBLIC, hostnames => $hostnames );
-    is_deeply( [ keys %secrets ], ['/etc/lexicon/customer.test.token'], 'the guest gets a token for the zone of the authority, and for no other' );
-    is( $secrets{'/etc/lexicon/customer.test.token'}{issue}{guest}, 'ns.example.net', 'from the authority, which issues it' );
-    like(
-        $secrets{'/etc/lexicon/customer.test.token'}{issue}{command},
-        qr{[ ]\Q$PUBLIC\E[ ]customer[.]test[ ]shop[.]customer[.]test\z},
-        'which grants the names of this guest in the zone, and no others'
-    );
 
-    my %none = fresh('registrar')->granted_secrets( $PUBLIC, %ON_PUBLIC, hostnames => ["www.$PUBLIC"] );
-    is_deeply( \%none, {}, 'and a guest with no name in the zone gets no token for it' );
+    my %creds = fresh('registrar')->credentials_for( domain => $name );
+    is( $creds{type},     'powerdns',                 'its own wrapper writes through the pdns of the authority' );
+    is( $creds{key_file}, "/etc/lexicon/$name.token", 'with a token of the domain, which no other domain of the guest shares' );
+    is( $creds{zone},     $zone,                      'in the zone that the authority holds' );
+    is_deeply( $creds{extra}, [ { key => 'PDNS_SERVER', value => 'https://dnsapi.ns.example.net' } ], 'at the API proxy of the authority' );
 
-    my @grants = fresh('registrar')->grants( $PUBLIC, %ON_PUBLIC );
-    is_deeply( \@grants, [ { recipe => 'pdns', guest => 'ns.example.net', client => $PUBLIC, zones => ['customer.test'] } ], 'but the grant names the zone still, so that bin/destroy takes back any token in it' );
+    my @grants = fresh('registrar')->grants( $name, %served );
+    is_deeply( \@grants, [ { recipe => 'pdns', guest => 'ns.example.net', client => $name, zones => [$zone] } ], 'the authority grants it the zone that holds it' );
+    my @names = ( "alt.$name", "internal.$name", $name, "www.$name" );
+    is_deeply( { fresh('registrar')->grant_terms( $grants[0], %served ) }, { names => { $zone => \@names } }, 'for the domain, its internal name, and each name that it serves in that zone' );
+
+    my %secrets = fresh('registrar')->granted_secrets( $name, %served );
+    is_deeply( [ keys %secrets ], ["/etc/lexicon/$name.token"], 'the token goes where its wrapper reads it' );
+    is( $secrets{"/etc/lexicon/$name.token"}{issue}{command}, "/root/bin/pdns_client grant $zone $name @names", 'and the authority issues it for those names' );
 };
 
 Test::NoWarnings::had_no_warnings();

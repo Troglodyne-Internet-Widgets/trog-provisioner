@@ -131,11 +131,13 @@ pdns guest of this installation holds the zone.
    zone is delegated here, and exits 0.  A change of `NS` records can take a
    day to reach every resolver.
 
-5. Add the public name to `nginx.public_names` of the guest that serves it, and
-   rebuild that guest.  The guest gets a token from the pdns guest that writes
-   only its own names in the zone, and their challenges.
+5. Build a guest whose domain is the zone, or a name in it.  It needs no
+   `registrar` block of its own.  Its own lexicon shortcut,
+   `/opt/lexicon/$domain`, gets a token from the pdns guest.  The token writes
+   only the names of that domain in the zone, its other records, such as SPF
+   and mail, and their challenges.
 
-Several guests can serve names in one zone.  `bin/destroy` of a guest removes
+Several guests can have domains in one zone.  `bin/destroy` of a guest removes
 its token, and the zone stays.  To give up the zone, remove it from the
 account.  The pdns guest keeps the zone in its database after that, so delete
 it there with `pdnsutil zone delete customer.example`.

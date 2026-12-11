@@ -194,7 +194,7 @@ subtest 'the files it writes are 644, whatever the umask and whatever was there'
 };
 
 my $ZONE   = 'customer.test';        ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
-my $CLIENT = 'web.lab.test.test';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+my $CLIENT = 'web.customer.test';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 
 # A guest that holds $ZONE, and makes any token that it is asked for.
 my $holds_zone = sub {
@@ -204,7 +204,7 @@ my $holds_zone = sub {
 };
 
 subtest 'grant gives a client a token for its own names in a zone, and leaves the zone alone' => sub {
-    my ( $ran, undef, $err, $out ) = against( $holds_zone, 'grant', $ZONE, $CLIENT, $ZONE, "www.$ZONE" );
+    my ( $ran, undef, $err, $out ) = against( $holds_zone, 'grant', $ZONE, $CLIENT, $CLIENT, "www.$CLIENT" );
 
     is( $err, undef,          'it succeeds' ) or diag $err;
     is( $out, 'a-zone-token', 'and prints the token, and nothing else' );
@@ -217,21 +217,29 @@ subtest 'grant gives a client a token for its own names in a zone, and leaves th
     my $label = qr/\Q$ZONE\E[ ]for[ ]\Q$CLIENT\E/;
     like( $acl[0], qr/token[ ]remove[ ]$label/, 'the old token of the client goes first' );
     my $in_zone = qr/--zone[ ]\Q$ZONE\E[.][ ]/;
-    like( $acl[1], qr/token[ ]add[ ]$label[ ]$in_zone/,                        'then a token in the zone' );
-    like( $acl[1], qr/--name[ ]\Q$ZONE\E[.][ ]--type[ ]A[ ]--type[ ]CNAME[ ]/, 'for the A and CNAME of the first name' );
-    like( $acl[1], qr/[ ]--write\z/,                                           'to write' );
+    like( $acl[1], qr/token[ ]add[ ]$label[ ]$in_zone/,                          'then a token in the zone' );
+    like( $acl[1], qr/--name[ ]\Q$CLIENT\E[.][ ]--type[ ]A[ ]--type[ ]CNAME[ ]/, 'for the A and CNAME of the first name' );
+    like( $acl[1], qr/[ ]--write\z/,                                             'to write' );
     my @grants = grep { m/grant[ ]add/ } @acl;
-    is( scalar @grants, 3, 'and a grant for each of the rest' );
-    my $challenge = qr/--name[ ]_acme-challenge[.]\Q$ZONE\E[.][ ]/;
-    like( $grants[0], qr/$challenge--type[ ]TXT[ ]--write\z/,                        'the challenge of each name gets TXT alone' );
-    like( $grants[1], qr/--name[ ]www[.]\Q$ZONE\E[.][ ]--type[ ]A[ ]--type[ ]CNAME/, 'and so on for the next name' );
-    is( scalar grep( { m/[*]/ } @acl ), 0, 'and no grant reaches a name that the client did not ask for' );
+    is( scalar @grants, 5, 'and a grant for each of the rest' );
+    my $challenge = qr/--name[ ]_acme-challenge[.]\Q$CLIENT\E[.][ ]/;
+    like( $grants[0], qr/$challenge--type[ ]TXT[ ]--write\z/,                          'the challenge of each name gets TXT alone' );
+    like( $grants[1], qr/--name[ ]www[.]\Q$CLIENT\E[.][ ]--type[ ]A[ ]--type[ ]CNAME/, 'and so on for the next name' );
+    my $own   = qr/--name[ ]\Q$CLIENT\E[.][ ]/;
+    my $below = qr/--name[ ][*][.]\Q$CLIENT\E[.][ ]/;
+    like( $grants[3], qr/$own--type[ ]TXT[ ]--type[ ]MX[ ]--write\z/,    'the client gets the TXT and MX records at its name, which the registrar publishes there' );
+    like( $grants[4], qr/$below--type[ ]TXT[ ]--type[ ]SRV[ ]--write\z/, 'and the TXT and SRV records below it' );
+    my @names = sort map { m/--name[ ](\S+)/ ? $1 : () } @acl;
+    is_deeply( \@names, [ sort "*.$CLIENT.", "$CLIENT.", "$CLIENT.", "_acme-challenge.$CLIENT.", "_acme-challenge.www.$CLIENT.", "www.$CLIENT." ], 'and no grant reaches a name outside the client' );
 };
 
-subtest 'grant refuses a name outside the zone, and a zone that this guest does not hold' => sub {
+subtest 'grant refuses a name or a client outside the zone, and a zone that this guest does not hold' => sub {
     my ( $ran, $rc, $err ) = against( $holds_zone, 'grant', $ZONE, $CLIENT, 'www.other.test' );
     like( $err, qr/Not[ ]in[ ]the[ ]zone[ ]\Q$ZONE\E:[ ]www[.]other[.]test/, 'a name outside it is refused' );
     is( scalar @{$ran}, 0, 'before anything is asked' );
+
+    ( $ran, $rc, $err ) = against( $holds_zone, 'grant', $ZONE, 'web.other.test', "www.$ZONE" );
+    like( $err, qr/Not[ ]in[ ]the[ ]zone[ ]\Q$ZONE\E:[ ]web[.]other[.]test/, 'and so is a client outside it, whose records the token would write' );
 
     ( $ran, $rc, $err ) = against( sub { return ( 'not found', 0 ) }, 'grant', $ZONE, $CLIENT, "www.$ZONE" );
     like( $err, qr/holds[ ]no[ ]zone[ ]\Q$ZONE\E/, 'and so is a zone that the API does not have' );
