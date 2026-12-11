@@ -15,6 +15,11 @@
 # the client-config-dir are the only record of these addresses.
 # Provisioner::Recipe::openvpn says more.
 #
+#     openvpn-client-config --reserve --address ADDRESS|auto NAME
+#
+# --reserve writes the address of NAME and prints it, and issues nothing.  The
+# provisioner does this when it configures a client, before it builds it.
+#
 # The output holds a private key.  Send it to its client the way that you send
 # a password.
 #
@@ -23,6 +28,12 @@
 # test uses them, so that a provision issues no certificate from the real CA.
 
 set -euo pipefail
+
+RESERVE=
+if [ "${1:-}" = --reserve ]; then
+    RESERVE=1
+    shift
+fi
 
 ADDRESS=
 if [ "${1:-}" = --address ]; then
@@ -36,8 +47,9 @@ EASYRSA_DIR="${OPENVPN_EASYRSA_DIR:-/etc/openvpn/easy-rsa}"
 CCD="${OPENVPN_CCD_DIR:-/etc/openvpn/server/ccd}"
 PKI="$EASYRSA_DIR/pki"
 
-if [ -z "$NAME" ] || [ $# -gt 2 ]; then
+if [ -z "$NAME" ] || [ $# -gt 2 ] || { [ -n "$RESERVE" ] && { [ -z "$ADDRESS" ] || [ $# -gt 1 ]; }; }; then
     echo "usage: $0 [--address ADDRESS|auto] NAME [REMOTE] > NAME.ovpn" >&2
+    echo "       $0 --reserve --address ADDRESS|auto NAME" >&2
     exit 2
 fi
 
@@ -127,6 +139,14 @@ if [ -n "$ADDRESS" ]; then
         printf '%s\n' "$PUSH" > "$CCD/$NAME"
         CHANGED=1
     fi
+fi
+
+if [ -n "$RESERVE" ]; then
+    if [ -n "$CHANGED" ] && [ "$CCD" = /etc/openvpn/server/ccd ]; then
+        /usr/local/sbin/openvpn-stage-pki
+    fi
+    echo "$ADDRESS"
+    exit 0
 fi
 
 if [ ! -f "$PKI/issued/$NAME.crt" ]; then

@@ -256,6 +256,12 @@ ok(-x '/usr/local/sbin/openvpn-stage-pki', 'the script that stages the pki is in
     is(slurp("$copy/ccd-auto/$client"), "ifconfig-push $want[0] [% netmask %]\n", 'and the same one again when it is issued again');
     $said = `$auto /usr/local/sbin/openvpn-client-config --address auto provisioner-auto 2>&1 >/dev/null`;
     is(slurp("$copy/ccd-auto/provisioner-auto"), "ifconfig-push $want[1] [% netmask %]\n", 'and another client gets the next one') or diag $said;
+
+    # As the provisioner reserves the address of a client before it builds it.
+    my $reserve = "OPENVPN_EASYRSA_DIR='$copy' OPENVPN_CCD_DIR='$copy/ccd-reserve'";
+    is(scalar `$reserve /usr/local/sbin/openvpn-client-config --reserve --address auto provisioner-reserved 2>&1`, "$want[0]\n", 'openvpn-client-config --reserve prints the address that it gives the client');
+    is(slurp("$copy/ccd-reserve/provisioner-reserved"), "ifconfig-push $want[0] [% netmask %]\n", 'and writes it');
+    ok(!-e "$copy/pki/issued/provisioner-reserved.crt", 'and issues no certificate');
 [% END -%]
 
     my $listed = `OPENVPN_EASYRSA_DIR='$copy' /usr/local/sbin/openvpn-list-clients 2>&1`;

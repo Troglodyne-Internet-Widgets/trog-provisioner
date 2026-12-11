@@ -980,6 +980,9 @@ sub handle_domain {
         }
     }
 
+    # Now and not when it is built, because its recipes render the address.
+    Provisioner::IPPool::reserve_client_address($domain);
+
     # Also for a guest with no address of the pool, because the templates name
     # the other guests by what they hold, and a VPN client reaches them.
     $ip_conf = Provisioner::IPPool::assignments();

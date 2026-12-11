@@ -184,10 +184,19 @@ This writes F</etc/openvpn/server/ccd/NAME>, which gives C<NAME> that address
 at each connect.  With C<auto>, the address is the one that C<NAME> already
 has in the bin, or else the first address of the bin that no client has.  It
 refuses an address that another client already has.  One run at a time
-chooses and writes, under a lock beside the directory.  A guest that runs
-L<Provisioner::Recipe::openvpnclient> with C<issue_from> gets its address and
-its configuration this way, with C<auto>, when it is built, so a rebuilt client
-keeps its address.  C<bin/destroy> revokes it, which removes the file.
+chooses and writes, under a lock beside the directory.
+
+    openvpn-client-config --reserve --address auto NAME
+
+With C<--reserve>, the script writes the address and prints it, and issues no
+certificate and no configuration.
+
+A guest that runs L<Provisioner::Recipe::openvpnclient> with C<issue_from> gets
+its address with C<--reserve> when C<bin/new_config> configures it, because
+its recipes and those of the guests that use it render the address.  It gets
+its configuration with C<auto> when it is built, which keeps that address, so
+a rebuilt client keeps its address too.  C<bin/destroy> revokes it, which
+removes the file.
 
 The files of that directory are the only record of these addresses: no
 F<ips.db> holds them.  L<Provisioner::IPPool> asks this server with
@@ -712,6 +721,30 @@ Returns Str, the command.
 
 sub static_clients_command {
     return '/usr/local/sbin/openvpn-list-clients --static';
+}
+
+=head2 $recipe->reserve_address_command($client)
+
+The shell command that root runs on this server to give C<$client> its static
+address, with C<auto>, and no certificate.  L<Provisioner::IPPool> runs it when
+it configures the client, which gets its certificate later, when it is built.
+See L</Static addresses>.
+
+=over 4
+
+=item client - Str - the name of the client
+
+=back
+
+Returns Str, the command.
+
+    my $command = $recipe->reserve_address_command('client.test.test');
+
+=cut
+
+sub reserve_address_command {
+    my ( $self, $client ) = @_;
+    return "/usr/local/sbin/openvpn-client-config --reserve --address auto $client";
 }
 
 sub restores {

@@ -89,9 +89,10 @@ not in any database: C<via> gives them out, and it is the only record of them.
 L<Provisioner::Recipe::openvpn> gives each client of the bin the first free
 address of the bin, or the one that the client already has, and
 L<Provisioner::Recipe::openvpnclient> asks for one with C<issue_from>.  So
-C<assign> refuses such a bin, and C<main_addresses> and the subs that read it
-ask C<via> for the address of a client, with C<via_clients>, and die when it
-cannot be asked.
+C<assign> refuses such a bin, and C<reserve_client_address> has C<via> give the
+address when C<bin/new_config> configures the client.  C<main_addresses> and
+the subs that read it ask C<via> for the address of a client, with
+C<via_clients>, and die when it cannot be asked.
 
 =head1 WHY A DATABASE
 
@@ -612,16 +613,66 @@ server cannot be asked.
 
 =cut
 
+# What root on the VPN server $via prints for $command.  The stderr goes,
+# because sudo runs the command in a pty that carries it along with stdout.
+my sub ask_via ( $via, $command ) {
+    my $guest = Trog::Hypervisors->guest_of($via)
+      or die "$via is not up, so it cannot give or say the addresses of its VPN clients, and it is the only record of them.  Start $via, and try again.\n";
+    return $guest->capture_sudo( qw{sh -c}, "exec 2>/dev/null; $command" ) // q{};
+}
+
+# The server that gives $domain its address, and the bins of the pool that it
+# gives them from, or nothing when it has no such server.
+my sub client_of ($domain) {
+    my $via  = ( Provisioner::Cookbook->domain_config($domain)->{openvpnclient}   // {} )->{issue_from} // return;
+    my %bins = bins_via( Provisioner::Cookbook->global_config($domain)->{ip_pool} // {}, $via );
+    return %bins ? ( $via, %bins ) : ();
+}
+
 sub client_addresses {
     my ($domain) = @_;
-    my $via      = ( Provisioner::Cookbook->domain_config($domain)->{openvpnclient}   // {} )->{issue_from} // return {};
-    my %bins     = bins_via( Provisioner::Cookbook->global_config($domain)->{ip_pool} // {}, $via );
-    return {} unless %bins;
+    my ( $via, %bins ) = client_of($domain) or return {};
 
     my %clients = via_clients($via);
     my $address = $clients{$domain} // return {};
     my ($bin)   = grep { local ($_) = $_; Net::CIDR::cidrlookup( $address, blocks( $bins{$_} ) ) } sort keys %bins;
     return defined $bin ? { $bin => $address } : {};
+}
+
+=head2 reserve_client_address($domain)
+
+Has the server of C<$domain> give it a static address as a client of the VPN,
+before anything issues the client its certificate.  The recipes of C<$domain>
+and of the guests that use it render that address, and C<bin/provision> issues
+the certificate only after the guest exists.  The server keeps the address that
+the domain already has.  It runs the C<reserve_address_command> of
+L<Provisioner::Recipe::openvpn> there as root.
+
+Returns what C<client_addresses> returns after that.  Empty, and nobody is
+asked, for a domain that C<client_addresses> asks nobody about.  Dies when the
+server is not up, or when it gives the domain no address in its bins.
+
+=over 4
+
+=item domain - Str - the domain
+
+=back
+
+    my $by_bin = Provisioner::IPPool::reserve_client_address('laptop.test.test');
+
+=cut
+
+sub reserve_client_address {
+    my ($domain) = @_;
+    my ($via)    = client_of($domain) or return {};
+
+    my $command = Provisioner::Cookbook->load('openvpn')->reserve_address_command($domain);
+    ask_via( $via, $command );
+
+    my $address = client_addresses($domain);
+    die "$via gave $domain no address in its bins.  Run $command there to see why.  A server built before the option --reserve must be built again first.\n"
+      unless %$address;
+    return $address;
 }
 
 =head2 nic_addresses($domain)
@@ -1015,13 +1066,10 @@ sub via_clients {
     my ($via) = @_;
 
     my $command = Provisioner::Cookbook->load('openvpn')->static_clients_command();
-    my $guest   = Trog::Hypervisors->guest_of($via)
-      or die "$via is not up, so it cannot say which addresses its VPN clients have, and it is the only record of them.  Start $via, and try again.\n";
 
-    # capture_cmd gives no exit status, so the last line says that the
-    # command finished.  The stderr goes, because sudo runs the command in a
-    # pty that carries it along with stdout.
-    my $said = $guest->capture_sudo( qw{sh -c}, "exec 2>/dev/null; $command && echo END" ) // q{};
+    # capture_sudo gives no exit status, so the last line says that the
+    # command finished.
+    my $said = ask_via( $via, "$command && echo END" );
     die "$via did not say which addresses its VPN clients have.  Run $command there to see why.\n"
       unless $said =~ s/^END\n?\z//m;
 
