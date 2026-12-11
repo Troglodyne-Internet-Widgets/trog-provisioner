@@ -95,6 +95,49 @@ subtest 'openvpn-client-config --address auto: the server chooses a free address
     like( $err, qr/one[.]test[.]test[ ]already[ ]has[ ]10[.]8[.]0[.]253/, 'an address that a client has is still refused by hand' );
 };
 
+subtest 'openvpn-client-config --reserve: the address of a client before its certificate, which then keeps it' => sub {
+    my $dir  = tempdir( CLEANUP => 1 );
+    my %pool = ( ip_pool => { bins => { vpnclients => { cidr => '10.8.0.252/30', via => 'vpn.test.test' } } } );
+
+    my $script = "$dir/openvpn-client-config";
+    File::Slurper::Temp::write_text( $script, fresh()->render_file( 'files/openvpn.client-config.tt', %BASE, %pool ) );
+
+    # No easyrsa in the copy, so a run that tried to issue a certificate fails.
+    my $pki = "$dir/easy-rsa/pki";
+    File::Path::make_path( map { "$pki/$_" } qw{issued private} );
+    IPC::Run3::run3( [ qw{openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test.test -keyout}, "$pki/private/ca.key", '-out', "$pki/ca.crt" ], \undef, \undef, \undef );
+    File::Slurper::Temp::write_text( "$pki/ta.key", "THE TA\n" );
+
+    my $ccd = "$dir/ccd";
+    local @ENV{qw{OPENVPN_EASYRSA_DIR OPENVPN_CCD_DIR}} = ( "$dir/easy-rsa", $ccd );
+    my $run = sub (@args) {
+        IPC::Run3::run3( [ 'bash', $script, @args ], \undef, \my $out, \my $err );
+        return ( $? >> 8, $out, $err );
+    };
+    my $pushed = sub ($client) { return ( File::Slurper::read_text("$ccd/$client") =~ m/\Aifconfig-push[ ](\S+)[ ]/ )[0] };
+
+    my ( $code, $out, $err ) = $run->(qw{--reserve --address auto two.test.test});
+    is( $code,                      0,              'a client gets an address' ) or diag $err;
+    is( $out,                       "10.8.0.253\n", 'and the script prints it, and nothing else' );
+    is( $pushed->('two.test.test'), '10.8.0.253',   'which the server pushes at each connect' );
+    ok( !-e "$pki/issued/two.test.test.crt" && !-e "$pki/private/two.test.test.key", 'and nothing is issued' );
+
+    ( $code, $out ) = $run->(qw{--reserve --address auto two.test.test});
+    is( $out, "10.8.0.253\n", 'a client reserved again keeps its address' );
+
+    File::Copy::copy( "$pki/ca.crt",         "$pki/issued/two.test.test.crt" )  or die "Could not copy the certificate: $!";
+    File::Copy::copy( "$pki/private/ca.key", "$pki/private/two.test.test.key" ) or die "Could not copy the key: $!";
+    ( $code, $out, $err ) = $run->(qw{--address auto two.test.test});
+    is( $code,                      0,            'the build issues the configuration of the client after that' ) or diag $err;
+    is( $pushed->('two.test.test'), '10.8.0.253', 'at the address that it reserved' );
+
+    for my $args ( [qw{--reserve two.test.test}], [qw{--reserve --address auto two.test.test vpn.test.test}] ) {
+        ( $code, undef, $err ) = $run->(@$args);
+        is( $code, 2, "'@$args' is refused, because a reservation names an address and nothing to connect to" );
+        like( $err, qr/usage:/, 'with the usage' );
+    }
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

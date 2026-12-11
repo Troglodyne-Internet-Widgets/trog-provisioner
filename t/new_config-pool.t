@@ -124,6 +124,17 @@ subtest 'a pool with addresses gives the guest one, as it always did' => sub {
     );
 };
 
+subtest 'a client of a VPN gets its address from the server before its recipes render it' => sub {
+    my @reserved;
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( reserve_client_address => sub ($domain) { push @reserved, $domain; return { vpnclients => '10.8.0.129' } } );
+
+    my %vpn = ( vpnclients => { cidr => '10.8.0.128/25', via => 'vpn.test.test' } );
+    my ( undef, $died ) = generate( nics => [], bins => \%vpn, on_nat_network => 1, recipes => { openvpnclient => { server => 'vpn.test.test', issue_from => 'vpn.test.test' } } );
+    like( $died, qr/\Afar[ ]enough$/m, 'got past the addresses' ) or diag $died;
+    is_deeply( \@reserved, ['vm.test.test'], 'and the server was asked to reserve one for the domain, also without a static adapter' );
+};
+
 subtest 'a guest gets an address on each of its static adapters' => sub {
     my %pools = ( br0 => { cidr => ['192.0.2.0/24'] }, virbr1 => { cidr => ['10.0.0.0/25'] } );
     my ( undef, $died, $assigned ) = generate( nics => [qw{br0 virbr1}], pools => \%pools, on_nat_network => 0 );

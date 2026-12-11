@@ -467,6 +467,51 @@ subtest 'client_addresses: the address of a client of the VPN comes from its ser
     like( exception { Provisioner::IPPool::main_addresses('laptop.test') }, qr/vpn[.]test[.]test[ ]is[ ]not[ ]up/, 'a server that cannot be asked stops the question, by name' );
 };
 
+subtest 'reserve_client_address: the server gives a client its address before the client exists' => sub {
+    fresh_db();
+
+    # A server whose clients are the ones that it has reserved.
+    my %given;
+    my $said = q{};
+    my @ran;
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( guest_of => via_server( \$said, \@ran ) );
+    local *ViaProbe::capture_sudo = sub {
+        my ( undef, @argv ) = @_;
+        push( @ran, $argv[-1] );
+        if ( $argv[-1] =~ m/--reserve[ ]--address[ ]auto[ ](\S+)\z/ ) {
+            my $next = '10.8.0.' . ( 129 + keys %given );
+            $given{$1} //= $next;
+            return "$given{$1}\n";
+        }
+        return join( q{}, map { "$_\t$given{$_}\n" } sort keys %given ) . "END\n";
+    };
+    my %config = (
+        'laptop.test' => { openvpnclient => { issue_from => 'vpn.test.test' } },
+        'plain.test'  => {},
+    );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub ( $, $domain, @ ) { return $config{$domain} // {} } );
+    $cookbook->redefine( global_config => sub { return { ip_pool => $VIA_POOL } } );
+
+    like( exception { Provisioner::IPPool::reachable_address('laptop.test') }, qr/laptop[.]test[ ]has[ ]no[ ]address/, 'a client that the server does not know yet has no address' );
+    is_deeply( Provisioner::IPPool::reserve_client_address('laptop.test'), { vpnclients => '10.8.0.129' }, 'until the server reserves one' );
+    is( ( grep { index( $_, '--reserve' ) >= 0 } @ran )[0],    'exec 2>/dev/null; /usr/local/sbin/openvpn-client-config --reserve --address auto laptop.test', 'which it asks with the command of the openvpn recipe' );
+    is( Provisioner::IPPool::reachable_address('laptop.test'), '10.8.0.129',                                                                                   'and then the guests reach it there' );
+    is_deeply( Provisioner::IPPool::reserve_client_address('laptop.test'), { vpnclients => '10.8.0.129' }, 'and it keeps that address when it is reserved again' );
+
+    @ran = ();
+    is_deeply( Provisioner::IPPool::reserve_client_address('plain.test'), {}, 'a domain that is no client of a server of the pool gets nothing' );
+    is_deeply( \@ran,                                                     [], 'and nobody is asked' );
+
+    # As a server built before --reserve answers: no address, and a list without the client.
+    local *ViaProbe::capture_sudo = sub { return "END\n" };
+    like( exception { Provisioner::IPPool::reserve_client_address('laptop.test') }, qr/gave[ ]laptop[.]test[ ]no[ ]address.*--reserve/, 'a server that reserves nothing stops the build, and says that it may be too old' );
+
+    $said = undef;
+    like( exception { Provisioner::IPPool::reserve_client_address('laptop.test') }, qr/vpn[.]test[.]test[ ]is[ ]not[ ]up/, 'and so does a server that is not up, by name' );
+};
+
 subtest 'a database from before bins keeps every row, in the guests bin' => sub {
     fresh_db();
 

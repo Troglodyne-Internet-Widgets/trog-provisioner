@@ -225,6 +225,7 @@ chrony
 chronyd
 chroot
 chrooted
+cidr
 cisofy
 claude
 codeload
@@ -312,6 +313,7 @@ hotplug
 html
 http
 https
+hv
 hvconf
 imagemagick
 img

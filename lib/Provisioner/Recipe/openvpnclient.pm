@@ -61,10 +61,13 @@ C<ssl.get_cert> waits in the same way for the server that answers its challenge.
             issue_from: vpn.test.test
 
 C<issue_from> names the guest that runs L<Provisioner::Recipe::openvpn>.  A bin
-of the C<ip_pool> must name that guest in C<via>.  C<bin/provision> asks the
-server for a configuration with C<openvpn-client-config --address auto>,
-before the makefile starts, and the server gives this domain the address that
-it has in that bin, or else the first free one.  The server must be up first.
+of the C<ip_pool> must name that guest in C<via>.  C<bin/new_config> asks the
+server for an address with C<openvpn-client-config --reserve --address auto>,
+and the server gives this domain the address that it has in that bin, or else
+the first free one.  The recipes of this domain and of the guests that use it
+render that address.  C<bin/provision> then asks the server for a
+configuration with C<--address auto>, before the makefile starts, which keeps
+the address.  The server must be up first.
 So this domain always connects with that address, and the guests reach it
 there.  The server is the only record of the address: no F<ips.db> holds it,
 and a guest that needs it asks the server.  See
