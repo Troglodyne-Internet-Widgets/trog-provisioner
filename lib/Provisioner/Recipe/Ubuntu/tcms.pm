@@ -18,19 +18,22 @@ Provisioner::Recipe::Ubuntu::tcms - Ubuntu's C<deps> and archives for L<Provisio
 
 =cut
 
-# The guest, as Dist::Conformance resolves a declaration for it: the release
-# of the domain, or the pinned one.
-my sub host (%opts) {
-    my $ubuntu   = 'Provisioner::Recipe::ubuntu';
-    my $codename = $ubuntu->release_of( release => $opts{distro_release} );
-    return { packager => $ubuntu->packager, distro => $ubuntu->distribution, release => $ubuntu->release_version($codename), codename => $codename };
+# What tCMS declares for the release of the domain, or the pinned one.
+my sub declared ( $self, %opts ) {
+    my $ubuntu = 'Provisioner::Recipe::ubuntu';
+    return $self->declared_for(
+        $ubuntu->declaration_host( release => $opts{distro_release} ),
+        $opts{repo_url}    // $Provisioner::Recipe::tcms::DEFAULT_REPO,
+        $opts{repo_branch} // 'master',
+    );
 }
 
 =head2 $recipe->deps(%opts)
 
 git, which the fragment clones tCMS with, and the packages that tCMS
 declares for the release of Ubuntu in C<distro_release>.  See
-L<Provisioner::Recipe::tcms/THE SYSTEM PACKAGES>, which also says when it dies.
+L<Provisioner::Recipe::tcms/THE SYSTEM PACKAGES>.  Dies as C<declared_for> of
+L<Provisioner::Recipe> does.
 
 =over 4
 
@@ -47,7 +50,7 @@ Returns a list of Str, the names of the packages.
 
 sub deps {
     my ( $self, %opts ) = @_;
-    return ( 'git', @{ $self->declared_for( host(%opts), %opts )->{packages} } );
+    return ( 'git', @{ declared( $self, %opts )->{packages} } );
 }
 
 =head2 $recipe->package_sources(%opts)
@@ -70,7 +73,7 @@ source> describes it.  Dies as C<deps> does.
 
 sub package_sources {
     my ( $self, %opts ) = @_;
-    return @{ $self->declared_for( host(%opts), %opts )->{sources} };
+    return @{ declared( $self, %opts )->{sources} };
 }
 
 1;
