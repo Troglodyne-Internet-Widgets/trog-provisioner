@@ -337,11 +337,12 @@ sub socket_credentials {
     );
 }
 
-=head2 client_credentials(guest, name)
+=head2 client_credentials(guest, name, client)
 
 What lexicon needs on another guest to write C<$name> through the proxy on
 C<$guest>, as C<lexicon_credentials()> of L<Provisioner::Recipe::registrar> returns it.
- The token is in C<key_file>, which C<issue_grant> puts there.
+The token is in C<key_file>, at C<token_path> of C<$client>, where
+C<issue_grant> puts it.
 
 C<opts> is C<--resolve-zone-name>, so that lexicon asks the DNS for the zone.
 The guest resolves its own zone through C<$guest>.  See
@@ -359,22 +360,24 @@ C<www.$name> is written.
 
 =item name - Str - the name to write
 
+=item client - Str - optional: the domain that holds the token, C<$name> by default
+
 =back
 
 Returns the credentials, as a list of key and value pairs.
 
-    my %credentials = $recipe->client_credentials( 'dns.test.test', 'www.test.test' );
+    my %credentials = $recipe->client_credentials( 'dns.test.test', 'test.test', 'www.test.test' );
 
 =cut
 
 sub client_credentials {
-    my ( $self, $guest, $name ) = @_;
+    my ( $self, $guest, $name, $client ) = @_;
 
     return (
         type     => 'powerdns',
         user     => q{},
         key      => q{},
-        key_file => $self->token_path($name),
+        key_file => $self->token_path( $client // $name ),
         opts     => '--resolve-zone-name',
         zone     => $name,
         extra    => [ { key => 'PDNS_SERVER', value => "https://dnsapi.$guest" } ],
@@ -414,12 +417,12 @@ and the token that a build before this one made, so each build starts from an
 empty zone, which the guest fills again in its postrun.
 
 With C<< zones => \@zones >>, the guest builds each of C<@zones> because an
-account of L<Provisioner::Recipe::registrar> names it as the authority.
-C<%terms> has C<< names => { $zone => \@names } >>, and for each zone with
-names, the file is the token that lets the client write only those names and
-their challenges, at C<token_path> of the zone.  The command is
-F<scripts/pdns_client> C<grant>.  It leaves the zone alone, because other guests
-serve names in it.  A zone with no names gets no token.
+account of L<Provisioner::Recipe::registrar> names it as the authority, and
+the client is in one of them.  C<%terms> has C<< names => { $zone => \@names } >>
+for that zone, and the file is the token that lets the client write only those
+names, its own records, and their challenges, at C<token_path> of the client.
+The command is F<scripts/pdns_client> C<grant>.  It leaves the zone alone,
+because other guests serve names in it.  A zone with no names gets no token.
 
 =over 4
 
@@ -450,7 +453,7 @@ sub issue_grant {
     foreach my $zone ( @{ $grant->{zones} // [] } ) {
         my @names = sort @{ $terms{names}{$zone} // next };
         $self->checked_names( $guest, $zone, $client, @names );
-        $commands{$zone} = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/pdns_client grant", $zone, $client, @names );
+        $commands{$client} = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/pdns_client grant", $zone, $client, @names );
     }
 
     return map { local ($_) = $_; $self->token_path($_) => { issue => { guest => $guest, command => $commands{$_} }, owner => 'root:root', mode => '0600' } } keys %commands;
@@ -569,9 +572,9 @@ sub enrich {
 
     $opts{acme_port} = Provisioner::Cookbook->load('acmeca')->port_for( $opts{domain} ) if any { $_ eq 'acmeca' } @{ $opts{modules} // [] };
 
-    # Not every served name: pdns refuses a record outside its zone, and a name
-    # in a zone of a registrar account is published there.  See zone_aliases
-    # in Provisioner::Recipe::registrar.
+    # The names that the registrar publishes in the zone of the domain, so the
+    # zone file and the publisher agree.  See zone_aliases in
+    # Provisioner::Recipe::registrar.
     my $registrar = Provisioner::Cookbook->load('registrar');
     $opts{domain_aliases} = [ $registrar->zone_aliases(%opts) ];
     $opts{address_names}  = [ $registrar->zone_address_names(%opts) ];

@@ -226,25 +226,7 @@ subtest 'a public name that no vhost of the guest can answer for stops the build
     like( exception { enriched( ip_pool => { cidr => '10.0.0.0/24' }, sites => ['web.test.test'], public_names => publics( 'web.test.test' => 'web.test.test' ) ) }, qr/where[ ]the[ ]proxy[ ]connects/, 'no network to believe the header from' );
 };
 
-subtest 'a public name in a zone of the registrar is served as it is, without a stand-in' => sub {
-    my $mock = Test::MockModule->new('Provisioner::Cookbook');
-    $mock->redefine( domain_config => sub { return { registrar => { accounts => { customer => { type => 'route53', zones => ['customer.test'] } } } } } );
-    $mock->redefine( host_of       => sub { return } );
-
-    my $nginx = 'Provisioner::Recipe::nginx';
-    is_deeply(
-        [ $nginx->served_names( domain => 'web.test.test', public_names => publics( 'shop.customer.test' => 'webmail.web.test.test', 'customer.test' => 'webmail.web.test.test' ) ) ],
-        [qw{customer.test shop.customer.test}],
-        'each name of that zone is published and certified, and no public.VHOST joins them'
-    );
-    is_deeply(
-        [ $nginx->served_names( domain => 'web.test.test', public_names => publics( 'shop.customer.test' => 'webmail.web.test.test', 'other.example.test' => 'webmail.web.test.test' ) ) ],
-        [qw{shop.customer.test public.webmail.web.test.test}],
-        'and a name of no zone that the guest can answer for still gets one'
-    );
-};
-
-subtest 'a proxy routes every public name, and public.VHOST beside a name outside every zone' => sub {
+subtest 'a proxy routes every public name, and public.VHOST beside a name outside the zone of the domain' => sub {
     my $nginx = 'Provisioner::Recipe::nginx';
     is_deeply(
         [ $nginx->proxied_names( domain => 'web.test.test', public_names => publics( 'shop.web.test.test' => 'web.test.test', 'www.customer.test' => 'www.web.test.test', 'mail.customer.test' => 'webmail.web.test.test' ) ) ],
@@ -361,11 +343,11 @@ subtest 'a media name is fetched by the relay on 8080, and gets a certificate of
 
     # What each case changes in %media, and why the build stops.
     my %refused = (
-        'a media name with no relay'                 => [ [ relay        => undef ],                                               qr/no[ ]relay/ ],
-        'a media name outside every zone'            => [ [ media_names  => { 'media.customer.test' => 'web.test.test' } ],        qr/cannot[ ]get[ ]the[ ]certificate/ ],
-        'a name that is public and media'            => [ [ public_names => publics( 'media.web.test.test' => 'web.test.test' ) ], qr/both[ ]a[ ]public[ ]name[ ]and[ ]a[ ]media[ ]name/ ],
-        'a media name that a vhost lists'            => [ [ sites        => [qw{web.test.test media.web.test.test}] ],             qr/a[ ]vhost[ ]lists/ ],
-        'a media name of a vhost that nothing lists' => [ [ media_names  => { 'media.web.test.test' => 'other.web.test.test' } ],  qr/no[ ]recipe/ ],
+        'a media name with no relay'                  => [ [ relay        => undef ],                                               qr/no[ ]relay/ ],
+        'a media name outside the zone of the domain' => [ [ media_names  => { 'media.customer.test' => 'web.test.test' } ],        qr/cannot[ ]get[ ]the[ ]certificate/ ],
+        'a name that is public and media'             => [ [ public_names => publics( 'media.web.test.test' => 'web.test.test' ) ], qr/both[ ]a[ ]public[ ]name[ ]and[ ]a[ ]media[ ]name/ ],
+        'a media name that a vhost lists'             => [ [ sites        => [qw{web.test.test media.web.test.test}] ],             qr/a[ ]vhost[ ]lists/ ],
+        'a media name of a vhost that nothing lists'  => [ [ media_names  => { 'media.web.test.test' => 'other.web.test.test' } ],  qr/no[ ]recipe/ ],
     );
     foreach my $case ( sort keys %refused ) {
         my ( $change, $why ) = @{ $refused{$case} };
@@ -430,12 +412,12 @@ subtest 'a cached name is fetched by the relay on 8080, on a certificate that na
     is( deployed( "$dir/nginx_relay_cert", 'web.test.test' ), q{}, 'and never the certificate of the domain, which names the secure name too' );
 
     my %refused = (
-        'a cached name with no relay'                 => [ [ relay => undef ],                                                                                                            qr/no[ ]relay/ ],
-        'a cached name outside every zone'            => [ [ cached_names => { 'www.customer.test' => 'web.test.test' } ],                                                                qr/cannot[ ]get[ ]the[ ]certificate/ ],
-        'a name that is public and cached'            => [ [ public_names => publics( 'web.test.test' => 'web.test.test' ) ],                                                             qr/both[ ]a[ ]public[ ]name[ ]and[ ]a[ ]cached[ ]name/ ],
-        'a name that is media and cached'             => [ [ media_names => { 'media.web.test.test' => 'web.test.test' }, cached_names => { 'media.web.test.test' => 'web.test.test' } ], qr/both[ ]a[ ]media[ ]name[ ]and[ ]a[ ]cached[ ]name/ ],
-        'a cached name of a vhost that nothing lists' => [ [ cached_names => { 'shop.web.test.test' => 'other.web.test.test' } ],                                                         qr/no[ ]recipe/ ],
-        'a cached name that another vhost lists'      => [ [ sites => [qw{web.test.test shop.web.test.test}], cached_names => { 'shop.web.test.test' => 'web.test.test' } ],              qr/another[ ]vhost[ ]lists/ ],
+        'a cached name with no relay'                  => [ [ relay => undef ],                                                                                                            qr/no[ ]relay/ ],
+        'a cached name outside the zone of the domain' => [ [ cached_names => { 'www.customer.test' => 'web.test.test' } ],                                                                qr/cannot[ ]get[ ]the[ ]certificate/ ],
+        'a name that is public and cached'             => [ [ public_names => publics( 'web.test.test' => 'web.test.test' ) ],                                                             qr/both[ ]a[ ]public[ ]name[ ]and[ ]a[ ]cached[ ]name/ ],
+        'a name that is media and cached'              => [ [ media_names => { 'media.web.test.test' => 'web.test.test' }, cached_names => { 'media.web.test.test' => 'web.test.test' } ], qr/both[ ]a[ ]media[ ]name[ ]and[ ]a[ ]cached[ ]name/ ],
+        'a cached name of a vhost that nothing lists'  => [ [ cached_names => { 'shop.web.test.test' => 'other.web.test.test' } ],                                                         qr/no[ ]recipe/ ],
+        'a cached name that another vhost lists'       => [ [ sites => [qw{web.test.test shop.web.test.test}], cached_names => { 'shop.web.test.test' => 'web.test.test' } ],              qr/another[ ]vhost[ ]lists/ ],
     );
     foreach my $case ( sort keys %refused ) {
         my ( $change, $why ) = @{ $refused{$case} };

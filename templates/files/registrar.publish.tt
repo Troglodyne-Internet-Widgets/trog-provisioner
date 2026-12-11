@@ -25,13 +25,4 @@ install -o root -g root -m 0644 registrar-records.json /etc/provisioner/records/
 [% END -%]
 [% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records [% IF zone_records.size() %]--records /etc/provisioner/records/[% domain %].json [% END %][% IF own_nameserver %]--addressed [% own_nameserver %] [% END %][% FOREACH name IN address_names %]--addressed [% name %] [% END %][% domain %] [% address %][% FOREACH alias IN domain_aliases.sort() %] [% alias %][% END %]
 [% END -%]
-[%# A name in a zone of a registrar account is a CNAME of the domain, but the
-    apex of that zone holds an A record.  See publication in
-    Provisioner::Recipe::registrar. -%]
-[% FOREACH zone IN zone_apexes -%]
-[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% zone %] [% zone %] [% address %]
-[% END -%]
-[% FOREACH zone IN zone_cnames.keys().sort() -%]
-[% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --shortcut /opt/lexicon/zones/[% zone %] --alias-of [% domain %][% FOREACH name IN zone_cnames[zone].sort() %] [% name %][% END %]
-[% END -%]
 [% END -%]

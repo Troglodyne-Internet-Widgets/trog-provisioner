@@ -394,30 +394,6 @@ subtest 'a delegation goes to the zone above, through the shortcut it is given' 
     like( exception { Trog::PublishDNSRecords::main( '--delegate', '--shortcut', $shortcut, $zone, $ns, 1, 2 ) }, qr/usage/, 'and one address at most' );
 };
 
-subtest 'names of another zone become CNAMEs of a target outside it, and nothing else' => sub {
-    against(
-        holding(),
-        sub {
-            my ($ran) = @_;
-
-            my $rc;
-            capture { $rc = Trog::PublishDNSRecords::main( '--shortcut', $shortcut, '--alias-of', $DOMAIN, 'www.partner.test', 'shop.partner.test' ) };
-            is( $rc, 0, 'the run succeeds' );
-
-            my @creates = sent( $ran, 'create' );
-            is( scalar @creates, 2, 'one record per name' );
-            my $cname = qr/[ ]create[ ]CNAME[ ]/;
-            like( $creates[0], qr/$cname--name='shop[.]partner[.]test'[ ]/, 'each a CNAME' );
-            like( $creates[0], qr/--content='\Q$DOMAIN\E[.]'/,              'of the target, absolute, so that lexicon does not qualify it into the zone' );
-            is( scalar grep( { index( $_, ' create A ' ) >= 0 } @creates ), 0, 'and no A record, because the target holds its address in its own zone' );
-        }
-    );
-
-    like( exception { Trog::PublishDNSRecords::main( '--alias-of', $DOMAIN, 'www.partner.test' ) },                           qr/usage/, 'the names are of another zone, so they need its shortcut' );
-    like( exception { Trog::PublishDNSRecords::main( '--shortcut', $shortcut, '--alias-of', $DOMAIN ) },                      qr/usage/, 'and at least one name' );
-    like( exception { Trog::PublishDNSRecords::main( '--shortcut', $shortcut, '--alias-of', $DOMAIN, qw{--delegate z ns} ) }, qr/usage/, 'and not a delegation as well' );
-};
-
 subtest 'a name that holds a CNAME gets no other record, and one that holds an A record gets no CNAME' => sub {
     against(
         holding( { name => $DOMAIN, type => 'CNAME', content => 'elsewhere.test', id => 'c' }, { name => "www.$DOMAIN", type => 'A', content => '10.0.0.9', id => 'a' } ),
