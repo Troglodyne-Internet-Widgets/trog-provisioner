@@ -39,7 +39,7 @@ each one answers.  These are the documents to keep at hand:
 |---|---|
 | `AGENTS.md` | build and test commands, recipe anatomy, template style |
 | `STYLE.md` | how the perl is written, and `perltidy` |
-| `t/TESTING.md` | what a test is for here, and what kind to write |
+| `t/TESTING.md` | where the `testing-perl` skill is, and what this repository does differently |
 | `docs/APPROACH.md` | the choices a recipe is expected to make |
 | `perldoc Provisioner::Recipe` | fragments, generated files, tests, and the three ways a makefile fragment is not a shell script |
 

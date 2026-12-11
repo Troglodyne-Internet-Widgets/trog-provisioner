@@ -167,7 +167,7 @@ Not repeated here, because it is written down:
 | `perldoc Provisioner::Recipe` | the methods, the fragment-is-a-makefile rules, generated files, tests |
 | [docs/APPROACH.md](../../../docs/APPROACH.md) | sockets, SSL, target ordering, waiting on things |
 | `provisioning-recipes` skill | what tends to be wrong, and building a guest to find out |
-| [t/TESTING.md](../../../t/TESTING.md) | what a test is for here |
+| [t/TESTING.md](../../../t/TESTING.md) | where the `testing-perl` skill is, and what differs here |
 
 Two of those are worth naming anyway because they are where a schema change
 shows up next:
