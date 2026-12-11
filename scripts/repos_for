@@ -101,6 +101,7 @@ sub main {
 
     write_cache( $path, $cache ) if $fetched;
 
+    my %fork     = fork_by_name($cache);
     my $failures = 0;
     foreach my $entity (@entities) {
         my $repos = $cache->{$api_url}{$entity} // {};
@@ -109,7 +110,7 @@ sub main {
             $failures += $failed;
             next if $failed;
             install_hooks($repo);
-            mark_fork( $repo, $repos->{$repo} );
+            mark_fork( $repo, $fork{$repo} );
         }
     }
 
@@ -258,31 +259,57 @@ sub install_hooks {
     return @installed;
 }
 
-=head2 mark_fork($repo, $robj)
+=head2 %fork = fork_by_name($cache)
+
+Maps the name of each repository in C<$cache>, under every api_url and entity,
+to 1 when an entry of that name says that it is a fork, and to 0 when the
+entries say that none is.  A name whose entries have no C<fork> key, from a
+cache older than the key, is not in the map.
+
+Two entities can each have a repository of one name, such as a fork and the
+project that it came from, and both are one clone.  So a name is a fork when
+any entry calls it one, which is also how F<scripts/smoke_perl_modules.pl>
+reads the cache.
+
+=cut
+
+sub fork_by_name {
+    my ($cache) = @_;
+
+    my %fork;
+    foreach my $repos ( map { values %$_ } values %$cache ) {
+        foreach my $name ( grep { exists $repos->{$_}{fork} } keys %$repos ) {
+            $fork{$name} ||= $repos->{$name}{fork} ? 1 : 0;
+        }
+    }
+    return %fork;
+}
+
+=head2 mark_fork($repo, $fork)
 
 Sets C<admincode.fork> to C<true> in the local git configuration of the clone
-C<$repo> when C<$robj>, its cache entry, says that the repository is a fork.
-When the entry says that it is not, it removes the setting.  It runs for a
-clone that was there already too.  So a repository that stops being a fork
-loses the mark at the next C<--reset>.
+C<$repo> when C<$fork>, its entry in C<fork_by_name>, is true.  When C<$fork>
+is false, it removes the setting.  It runs for a clone that was there already
+too.  So a repository that stops being a fork loses the mark at the next
+C<--reset>.
 
 The C<claude> function that L<Provisioner::Recipe::admincode> writes reads the
 setting, and does not load the skills of a fork.  An admin can set it by hand on
 a clone that C<repos_for> did not make.  On a clone that C<repos_for> lists, the
 next run puts back what the API says.
 
-An entry with no C<fork> key, from a cache older than the key, changes nothing.
+An undefined C<$fork>, from a cache older than the key, changes nothing.
 Neither does a C<$repo> with no F<.git>.  Does not die.  A mark that cannot be
 set is a warning.
 
 =cut
 
 sub mark_fork {
-    my ( $repo, $robj ) = @_;
+    my ( $repo, $fork ) = @_;
 
-    return unless exists $robj->{fork} && -e "$repo/.git";
+    return unless defined $fork && -e "$repo/.git";
 
-    unless ( $robj->{fork} ) {
+    unless ($fork) {
 
         # git exits 5 when the setting is not there, which is the usual case.
         run( qw{git -C}, $repo, qw{config --local --unset admincode.fork} );
