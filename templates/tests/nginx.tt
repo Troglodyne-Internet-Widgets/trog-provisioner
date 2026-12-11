@@ -27,6 +27,12 @@ foreach my $vhost (glob '/etc/nginx/sites-enabled/*') {
 my $global = '/etc/nginx/conf.d/global.conf';
 ok(-f $global, 'the global config was installed');
 
+# nginx runs as root what these files say, so only root may change them.
+foreach my $file (grep { -f } glob '/etc/nginx/conf.d/* /etc/nginx/sites-enabled/*') {
+    my ($mode, $uid) = (stat $file)[2, 4];
+    ok($uid == 0 && !($mode & 022), sprintf('%s belongs to root, and only root can write it (uid %d, mode %04o)', $file, $uid, $mode & 07777));
+}
+
 my $text = do { local (@ARGV, $/) = $global; <> } // '';
 like($text, qr/map \$http_upgrade \$connection_upgrade/,
     'it defines connection_upgrade, which every proxy vhost uses');
