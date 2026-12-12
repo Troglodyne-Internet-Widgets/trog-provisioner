@@ -75,13 +75,26 @@ sub same_content {
 
 # What the provider already holds of this type, as a list of rows.
 #
+# The seconds that existing() waits before it asks again for a list that failed.
+# A list only reads, so a second one cannot change the zone.  A create or an
+# update is not sent again, because one that timed out can still have reached
+# the provider.
+our @LIST_RETRY_DELAYS = ( 5, 15, 45 );
+
 # An empty list is an answer -- a zone with no records of the type -- and a
 # command that failed is not, so the two are told apart before anything is
 # published over the difference.
 sub existing {
     my ( $shortcut, $type ) = @_;
 
-    my ( $output, $ok ) = run( join ' ', quoted($shortcut), 'list', $type, '--output=JSON' );
+    my $command = join ' ', quoted($shortcut), 'list', $type, '--output=JSON';
+    my ( $output, $ok ) = run($command);
+    foreach my $delay (@LIST_RETRY_DELAYS) {
+        last if $ok;
+        warn "Could not ask the provider what $type records it has, asking again in ${delay}s:\n$output";
+        sleep $delay;
+        ( $output, $ok ) = run($command);
+    }
     die "Could not ask the provider what $type records it has:\n$output" unless $ok;
 
     my $rows = eval { JSON::PP->new->decode($output) };
