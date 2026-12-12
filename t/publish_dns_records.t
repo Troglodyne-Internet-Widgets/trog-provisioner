@@ -30,6 +30,9 @@ use FindBin::libs;
 my $script = "$FindBin::Bin/../scripts/publish_dns_records";
 require_ok($script) or BAIL_OUT("$script does not load; there is nothing to test");
 
+# Every retry at once.  The waits are real seconds, and a test only counts the tries.
+local @Trog::PublishDNSRecords::LIST_RETRY_DELAYS = (0) x @Trog::PublishDNSRecords::LIST_RETRY_DELAYS;
+
 my $DOMAIN  = 'guest.test.test';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 my $ADDRESS = '192.0.2.50';         ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 
@@ -299,7 +302,32 @@ subtest 'a provider that cannot be asked stops the run rather than publishing ov
                 qr/Could[ ]not[ ]ask[ ]the[ ]provider/,
                 'it says it could not ask'
             );
-            is( scalar sent( $ran, 'create' ), 0, 'and creates nothing on the strength of an answer it did not get' );
+            is( scalar sent( $ran, 'create' ), 0,                                               'and creates nothing on the strength of an answer it did not get' );
+            is( scalar sent( $ran, 'list' ),   1 + @Trog::PublishDNSRecords::LIST_RETRY_DELAYS, 'after it asked once and then once for each retry' );
+        }
+    );
+};
+
+subtest 'a list that fails once is asked again, and the run goes on with the answer' => sub {
+    my $provider = holding();
+    my $failed   = 0;
+    against(
+        sub {
+            my ($command) = @_;
+            return ( 'Read timed out.', 0 ) if is_action( $command, 'list' ) && !$failed++;
+            return $provider->($command);
+        },
+        sub {
+            my ($ran) = @_;
+
+            my ( $rc, $err );
+            ( undef, $err ) = capture { $rc = Trog::PublishDNSRecords::main( $DOMAIN, $ADDRESS ) };
+            is( $rc, 0, 'the run succeeds' ) or diag $err;
+            like( $err, qr/asking[ ]again.*Read[ ]timed[ ]out/s, 'and says that it asks again, and what failed' );
+            ok( first_sent( $ran, 'create' ), 'the record is created from the second answer' );
+
+            # One more than the two lists of a run that nothing interrupts.
+            is( scalar sent( $ran, 'list' ), 3, 'and only the list that failed was asked again' );
         }
     );
 };
