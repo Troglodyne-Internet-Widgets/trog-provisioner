@@ -75,6 +75,10 @@ sub main {
 
     my $encoder = Cpanel::JSON::XS->new->pretty->canonical;
 
+    # Reading the configuration puts the recipes of each libdir that it names
+    # on the search path, so it comes before the list and any one name.
+    Provisioner::Cookbook->configuration();
+
     my $name = shift @args;
     return list( $encoder, $json ) unless defined $name;
 

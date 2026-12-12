@@ -25,6 +25,7 @@ use Provisioner::Vars();
 use Provisioner::Cookbook();
 use Test::MockModule qw{strict};
 use File::Temp       qw{tempdir};
+use File::Path();
 use File::Slurper();
 use File::Slurper::Temp();
 use YAML::XS();
@@ -273,6 +274,38 @@ subtest 'it checks every recipe name before writing any of the file' => sub {
     like( $err, qr/'nosuchrecipe'/, 'names the bad one' );
     like( $err, qr/'alsobogus'/,    'and the other one, rather than stopping at the first' );
     ok( !-e "$dir/recipes.d/x.test.yaml", 'and wrote nothing' );
+};
+
+subtest 'a recipe in a libdir that the configuration names can be scaffolded and described' => sub {
+    my $dir    = tempdir( CLEANUP => 1 );
+    my $vendor = tempdir( CLEANUP => 1 );
+    local $ENV{TROG_PROVISIONER_CONFIG} = $dir;
+
+    File::Path::make_path("$vendor/lib/Provisioner/Recipe");
+    File::Slurper::Temp::write_text( "$vendor/lib/Provisioner/Recipe/vendortestthing.pm", <<'RECIPE' );
+package Provisioner::Recipe::vendortestthing;
+#ABSTRACT: A recipe that lives outside the checkout.
+use parent qw{Provisioner::Recipe};
+sub args { return ( type => 'object', required => ['knob'], properties => { knob => { type => 'string' } } ) }
+1;
+RECIPE
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", "---\n_base:\n  _global:\n$SETTINGS    libdir:\n      - $vendor\n" );
+    Provisioner::Cookbook->forget();
+
+    is( quietly( sub { Trog::Bin::NewGuest::main(qw{--hostname vendor.test vendortestthing}) } ), 0, 'new_guest runs' );
+    my $config = YAML::XS::Load( File::Slurper::read_text("$dir/recipes.d/vendor.test.yaml") );
+    is( $config->{'vendor.test'}{vendortestthing}{knob}, 'CHANGEME', 'and scaffolds the vendor recipe from its schema' );
+
+    # A separate process, because the one above already put the libdir on the
+    # search path, and use_libdirs is process-wide.
+    my ( $out, $err, $rc ) = run_bin( 'recipes', 'vendortestthing' );
+    is( $rc, 0, 'bin/recipes describes it' ) or diag $err;
+    is_deeply( Cpanel::JSON::XS->new->decode($out)->{required}, ['knob'], 'from its schema' );
+
+    ( $out, $err, $rc ) = run_bin('recipes');
+    like( $out, qr/^vendortestthing\s+A[ ]recipe[ ]that[ ]lives/m, 'and lists it' ) or diag $err;
+
+    Provisioner::Cookbook->forget();
 };
 
 subtest 'a hostname has to be one' => sub {
