@@ -148,7 +148,7 @@ sub run {
     # its packages from.
     require Provisioner::Recipe::tcms;
     my $tcms_mock = Test::MockModule->new('Provisioner::Recipe::tcms');
-    $tcms_mock->redefine( fetch => sub { return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n" } );
+    $tcms_mock->redefine( fetch_repo_meta => sub { return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n" } );
 
     # In this test's own configuration directory.
     Trog::Test::Store::throwaway();
