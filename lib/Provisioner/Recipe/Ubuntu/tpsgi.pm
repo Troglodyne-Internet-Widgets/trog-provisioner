@@ -21,14 +21,14 @@ Provisioner::Recipe::Ubuntu::tpsgi - Ubuntu's C<deps> and archives for L<Provisi
 # What master of tPSGI declares for the release of the domain, or the pinned one.
 my sub declared ( $self, %opts ) {
     my $ubuntu = 'Provisioner::Recipe::ubuntu';
-    return $self->declared_for( $ubuntu->declaration_host( release => $opts{distro_release} ), $Provisioner::Recipe::tpsgi::REPO, 'master' );
+    return $self->package_deps_declared_for_repo( $ubuntu->declaration_host( release => $opts{distro_release} ), $Provisioner::Recipe::tpsgi::REPO, 'master' );
 }
 
 =head2 $recipe->deps(%opts)
 
-C<git>, C<autoconf>, C<libtool> and C<libseccomp-dev>, which the build of
-the checkout needs, and the packages that tPSGI declares for the release of
-Ubuntu in C<distro_release>.  Dies as C<declared_for> of
+C<git>, C<autoconf>, C<libtool> and C<libseccomp-dev>, which the build of the
+checkout needs, and the packages that tPSGI declares for the release of Ubuntu
+in C<distro_release>.  Dies as C<package_deps_declared_for_repo> of
 L<Provisioner::Recipe> does.
 
 =over 4

@@ -866,7 +866,7 @@ sub package_sources {
     return ();
 }
 
-=head3 $recipe->declared_for($host, $repo, $branch)
+=head3 $recipe->package_deps_declared_for_repo($host, $repo, $branch)
 
 What F<metamerge.yml> on C<$branch> of the git repository C<$repo> declares
 for C<$host>, as C<resolve()> of L<Dist::Conformance::Check::SystemPackages>
@@ -878,9 +878,9 @@ answers C<deps> and C<package_sources> of its distro subclass with it, and
 names none of those packages itself.
 
 It reads the file once for each repository and branch in each process, with
-C<fetch>, and resolves it for each call.  So the packages are those that the
-branch declares when the configuration is generated, and not those of the
-commit that a guest checks out later.
+C<fetch_repo_meta>, and resolves it for each call.  So the packages are those
+that the branch declares when the configuration is generated, and not those of
+the commit that a guest checks out later.
 
 It dies rather than return no packages, because a project that declares its
 packages does not run without them, and a guest without them fails long after
@@ -909,18 +909,18 @@ the packager for the host, naming each.  Each message starts with the name of
 the recipe, and names the project by the last part of C<$repo>.
 
     my $host     = Provisioner::Recipe::ubuntu->declaration_host( release => 'noble' );
-    my $resolved = $recipe->declared_for( $host, 'https://git.test.test/tCMS.git', 'master' );
+    my $resolved = $recipe->package_deps_declared_for_repo( $host, 'https://git.test.test/tCMS.git', 'master' );
 
 =cut
 
-sub declared_for ( $self, $host, $repo, $branch ) {
+sub package_deps_declared_for_repo ( $self, $host, $repo, $branch ) {
     my $name    = $self->recipe_name;
     my $project = File::Basename::basename( $repo, '.git' );
     my $where   = "$Dist::Conformance::Check::SystemPackages::FILE on $branch of $repo";
 
     state %declared;
     my $declaration = $declared{"$repo\n$branch"} //= do {
-        my $content  = $self->fetch( $repo, $branch ) // die "$name: there is no $where, so $project declares no system packages, and the guest would install none of what it needs.\n";
+        my $content  = $self->fetch_repo_meta( $repo, $branch ) // die "$name: there is no $where, so $project declares no system packages, and the guest would install none of what it needs.\n";
         my $snapshot = Dist::Conformance::Snapshot::Tree->new(
             paths => { $Dist::Conformance::Check::SystemPackages::FILE => Dist::Conformance::Snapshot::blob_sha($content) },
             fetch => sub ($) { return $content },
@@ -935,13 +935,16 @@ sub declared_for ( $self, $host, $repo, $branch ) {
     return $resolved;
 }
 
-=head3 $recipe->fetch($repo, $branch)
+=head3 $recipe->fetch_repo_meta($repo, $branch)
 
 The content of F<metamerge.yml> on C<$branch> of the git repository C<$repo>,
-for C<declared_for>.  It clones the branch with git, one commit deep, with no
-checkout and no other file, so it reads from any host that git reaches.  git
-asks no password, because nobody is there to answer.  It reaches the network,
-so a test replaces it.
+for C<package_deps_declared_for_repo>.  It clones the branch with git, one
+commit deep, with no checkout and no other file, so it reads from any host that
+git reaches.  git asks no password, because nobody is there to answer.
+
+It is a method, and not a lexical sub, so that a test or a recipe can override
+it.  A test does, because it reaches the network.  A recipe does when it
+delivers a conforming project by means other than its git repository.
 
 =over 4
 
@@ -956,11 +959,11 @@ F<metamerge.yml>.
 
 Dies with what git said when it cannot clone the branch or read the file.
 
-    my $content = $recipe->fetch( 'https://git.test.test/tCMS.git', 'master' );
+    my $content = $recipe->fetch_repo_meta( 'https://git.test.test/tCMS.git', 'master' );
 
 =cut
 
-sub fetch ( $self, $repo, $branch ) {
+sub fetch_repo_meta ( $self, $repo, $branch ) {
     local $ENV{GIT_TERMINAL_PROMPT} = 0;
     my $name = $self->recipe_name;
     my $dir  = File::Temp->newdir;

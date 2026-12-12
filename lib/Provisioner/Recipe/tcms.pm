@@ -197,12 +197,12 @@ tCMS declares the system packages that it needs under C<x_system_packages> in
 the F<metamerge.yml> of its repository, one for each dependency, and the
 archives that some of them come from under C<x_system_sources>.  See
 L<Dist::Conformance::Check::SystemPackages>.  So the recipe names no package
-itself: C<deps> of the subclass for a distribution asks C<declared_for> of
-L<Provisioner::Recipe> for those of its packager, and the guest installs them
-at first boot, before the C<perl> recipe builds the modules of the checkout
-against them.  An archive
-that tCMS declares for the guest goes to C<package_sources> of the subclass,
-with the fingerprint of its key, and first boot adds it before it installs.
+itself: C<deps> of the subclass for a distribution asks
+C<package_deps_declared_for_repo> of L<Provisioner::Recipe> for those of its
+packager, and the guest installs them at first boot, before the C<perl> recipe
+builds the modules of the checkout against them.  An archive that tCMS declares
+for the guest goes to C<package_sources> of the subclass, with the fingerprint
+of its key, and first boot adds it before it installs.
 
 They are read when the configuration is generated, from C<repo_branch> of
 C<repo_url>, and not from the checkout on the guest.  A guest that keeps the

@@ -139,7 +139,7 @@ subtest 'a kept checkout is fast-forwarded to the branch of the repository, befo
 subtest 'the packages are those that tCMS declares, and never none' => sub {
     my ( $answer, @asked );
     my $mock = Test::MockModule->new('Provisioner::Recipe::tcms');
-    $mock->redefine( fetch => sub { push @asked, "$_[2] of $_[1]"; return ref $answer ? $answer->() : $answer } );
+    $mock->redefine( fetch_repo_meta => sub { push @asked, "$_[2] of $_[1]"; return ref $answer ? $answer->() : $answer } );
     my $recipe = Provisioner::Cookbook->load( 'tcms', distro => 'ubuntu' )->new(
         template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
         output_dir    => '/nonexistent',
@@ -249,9 +249,9 @@ subtest 'fetch reads metamerge.yml from a branch of a git repository' => sub {
     $run->(qw{-c user.name=Test -c user.email=test@test.test commit --quiet -m two});
 
     my $recipe = Provisioner::Cookbook->load( 'tcms', distro => 'ubuntu' );
-    is( $recipe->fetch( "file://$work", 'main' ), "x_system_packages:\n  Gpp:\n    deb: g++\n", 'the file on the branch' );
-    is( $recipe->fetch( "file://$work", 'bare' ), undef,                                        'and none on a branch that has none' );
-    like( exception { $recipe->fetch( "file://$work", 'nowhere' ) }, qr/could[ ]not[ ]clone[ ]nowhere[ ]of[ ]file:/, 'and a branch that is not there stops it' );
+    is( $recipe->fetch_repo_meta( "file://$work", 'main' ), "x_system_packages:\n  Gpp:\n    deb: g++\n", 'the file on the branch' );
+    is( $recipe->fetch_repo_meta( "file://$work", 'bare' ), undef,                                        'and none on a branch that has none' );
+    like( exception { $recipe->fetch_repo_meta( "file://$work", 'nowhere' ) }, qr/could[ ]not[ ]clone[ ]nowhere[ ]of[ ]file:/, 'and a branch that is not there stops it' );
 };
 
 Test::NoWarnings::had_no_warnings();

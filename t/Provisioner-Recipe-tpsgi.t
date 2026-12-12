@@ -68,7 +68,7 @@ subtest 'loggers are names that a class can have' => sub {
 subtest 'the packages are those that the build needs, and those that tPSGI declares' => sub {
     my @asked;
     my $mock = Test::MockModule->new('Provisioner::Recipe::tpsgi');
-    $mock->redefine( fetch => sub { push @asked, "$_[2] of $_[1]"; return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n    rpm: file-devel\n" } );
+    $mock->redefine( fetch_repo_meta => sub { push @asked, "$_[2] of $_[1]"; return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n    rpm: file-devel\n" } );
     my $recipe = Provisioner::Cookbook->load( 'tpsgi', distro => 'ubuntu' )->new(
         template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
         output_dir    => '/nonexistent',

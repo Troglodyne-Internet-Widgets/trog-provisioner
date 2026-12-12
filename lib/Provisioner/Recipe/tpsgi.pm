@@ -52,9 +52,9 @@ commit.
 
 tPSGI declares the system packages that it needs under C<x_system_packages> in
 the F<metamerge.yml> of its repository.  C<deps> of the subclass for a
-distribution installs those that C<master> declares, with C<declared_for> of
-L<Provisioner::Recipe>, beside the packages that the build of the checkout
-needs, and names none of them itself.
+distribution installs those that C<master> declares, with
+C<package_deps_declared_for_repo> of L<Provisioner::Recipe>, beside the
+packages that the build of the checkout needs, and names none of them itself.
 
 =cut
 

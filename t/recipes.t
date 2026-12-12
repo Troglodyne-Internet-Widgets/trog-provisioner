@@ -84,11 +84,11 @@ x_system_sources:
       fingerprint: 0123456789ABCDEF0123456789ABCDEF01234567
 YAML
 my $tcms = Test::MockModule->new('Provisioner::Recipe::tcms');
-$tcms->redefine( fetch => sub { return $TCMS_DECLARATION } );
+$tcms->redefine( fetch_repo_meta => sub { return $TCMS_DECLARATION } );
 
 # tpsgi reads its packages from the metamerge.yml of tPSGI in the same way.
 my $tpsgi = Test::MockModule->new('Provisioner::Recipe::tpsgi');
-$tpsgi->redefine( fetch => sub { return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n" } );
+$tpsgi->redefine( fetch_repo_meta => sub { return "x_system_packages:\n  File::LibMagic:\n    deb: libmagic-dev\n" } );
 
 # The mail relay binds its relay to its own address in the pool, which bin/new_config
 # assigns before it renders, and this file never does.

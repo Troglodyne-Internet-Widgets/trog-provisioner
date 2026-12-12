@@ -21,7 +21,7 @@ Provisioner::Recipe::Ubuntu::tcms - Ubuntu's C<deps> and archives for L<Provisio
 # What tCMS declares for the release of the domain, or the pinned one.
 my sub declared ( $self, %opts ) {
     my $ubuntu = 'Provisioner::Recipe::ubuntu';
-    return $self->declared_for(
+    return $self->package_deps_declared_for_repo(
         $ubuntu->declaration_host( release => $opts{distro_release} ),
         $opts{repo_url}    // $Provisioner::Recipe::tcms::DEFAULT_REPO,
         $opts{repo_branch} // 'master',
@@ -30,10 +30,10 @@ my sub declared ( $self, %opts ) {
 
 =head2 $recipe->deps(%opts)
 
-git, which the fragment clones tCMS with, and the packages that tCMS
-declares for the release of Ubuntu in C<distro_release>.  See
-L<Provisioner::Recipe::tcms/THE SYSTEM PACKAGES>.  Dies as C<declared_for> of
-L<Provisioner::Recipe> does.
+git, which the fragment clones tCMS with, and the packages that tCMS declares
+for the release of Ubuntu in C<distro_release>.  See
+L<Provisioner::Recipe::tcms/THE SYSTEM PACKAGES>.  Dies as
+C<package_deps_declared_for_repo> of L<Provisioner::Recipe> does.
 
 =over 4
 

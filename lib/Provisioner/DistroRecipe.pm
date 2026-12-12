@@ -246,8 +246,9 @@ sub release_of ( $class, %conf ) {
 =head2 $distro->declaration_host(%conf)
 
 A guest of this distribution, as C<resolve()> of
-L<Dist::Conformance::Check::SystemPackages> takes it, for C<declared_for> of
-L<Provisioner::Recipe>.  Dies as C<release_of> does.
+L<Dist::Conformance::Check::SystemPackages> takes it, for
+C<package_deps_declared_for_repo> of L<Provisioner::Recipe>.  Dies as
+C<release_of> does.
 
 =over 4
 
