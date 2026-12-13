@@ -70,6 +70,12 @@ subtest 'a guest with page names registers them too, and gets the same key for t
     is( $files{ $relay->media_key_path('web.test.test') }{issue}{command}, '/root/bin/relay_client nginx media-key web.test.test 192.0.2.10',                                                               'and a guest with page names and no media name gets the key of the certificates' );
 };
 
+subtest 'nginx on the relay registers the names of the guest with the stream proxy of the relay' => sub {
+    my %required = $relay->required_recipes();
+    is_deeply( { $required{nginx}->() },                   { own_relay_port => 4443 }, 'at tls_port, by default' );
+    is_deeply( { $required{nginx}->( tls_port => 5443 ) }, { own_relay_port => 5443 }, 'and at the tls_port that is configured' );
+};
+
 subtest 'bin/destroy releases them by the same script' => sub {
     my %revocation = $relay->revoke_grant( { recipe => 'nginxrelay', guest => 'relay.test.test', client => 'web.test.test' } );
     is( $revocation{command}, '/root/bin/relay_client nginx release web.test.test', 'relay_client nginx release, for the domain' );

@@ -237,6 +237,28 @@ subtest 'the API proxy' => sub {
     like( $fresh->()->render_file( 'ubuntu/pdns.tt', %held ), qr{^systemctl[ ]restart[ ]pdns$}m,             'which the fragment of the domain restarts pdns after' );
 };
 
+# A relay gives a name that nobody registered there no TLS handshake, so the
+# guests that name this one as their authority reach dnsapi only when it is a
+# public name.
+subtest 'behind a relay, dnsapi is a public name, also when the relay is the guest itself' => sub {
+    my $recipe = Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' );
+    my %config;
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( configuration => sub { return { $DOMAIN => {%config} } } );
+    my $asked = sub {
+        my %required = $recipe->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => tempdir( CLEANUP => 1 ), distro => 'ubuntu' )->required_recipes(%VARS);
+        return { $required{nginx}->() };
+    };
+    my $public = { sites => ["dnsapi.$DOMAIN"], public_names => { "dnsapi.$DOMAIN" => { vhost => "dnsapi.$DOMAIN" } } };
+
+    %config = ( nginx => { relay => 'relay.test.test' }, pdns => {} );
+    is_deeply( $asked->(), $public, 'a relay on another guest passes dnsapi through' );
+    %config = ( nginxrelay => undef, pdns => {} );
+    is_deeply( $asked->(), $public, 'and so does the relay on this guest' );
+    %config = ( nginx => {}, pdns => {} );
+    is_deeply( $asked->(), { sites => ["dnsapi.$DOMAIN"] }, 'and without a relay, dnsapi is only a vhost' );
+};
+
 # One server for the guest, and one key, which stays with pdns and the proxy.
 # lexicon on the guest presents a token for the zone of its domain, so a domain
 # layered onto a guest cannot write the zone of the guest.

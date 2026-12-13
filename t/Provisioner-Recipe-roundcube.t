@@ -39,6 +39,11 @@ subtest 'with a relay, webmail is a public name, and its jail bans through the r
     is_deeply( $asked->{proxied_jails}, ['roundcube-auth'],                                                          'and the jail that reads its failed logins bans through the relay' );
 };
 
+subtest 'a guest that runs nginxrelay is its own relay, so webmail is a public name there too' => sub {
+    my $asked = asked_of_nginx( nginxrelay => undef, nginx => {}, roundcube => { version => '1.6.9' } );
+    is_deeply( $asked->{public_names}, { 'webmail.webmail.test.test' => { vhost => 'webmail.webmail.test.test' } }, 'which the relay on the guest sends to its vhost' );
+};
+
 subtest 'without a relay, webmail is only a vhost of the guest' => sub {
     foreach my $case ( [ 'nginx without a relay' => { nginx => {} } ], [ 'no nginx block' => {} ] ) {
         my ( $what, $config ) = @$case;

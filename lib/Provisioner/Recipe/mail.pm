@@ -14,6 +14,7 @@ use parent qw{Provisioner::Recipe};
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
 use Provisioner::MailAccount();
+use Provisioner::Recipe::nginx();
 use Provisioner::Utils();
 use Trog::Secrets();
 
@@ -534,7 +535,7 @@ sub required_recipes {
         cron    => sub { return ( files     => { "$opts{domain}-mailcron" => 'mailcron' } ) },
         nginx   => sub {
             my @sites = map { "$_.$opts{domain}" } qw{autodiscover autoconfig};
-            return ( sites => \@sites ) unless defined( ( Provisioner::Cookbook->domain_config( $opts{domain} )->{nginx} // {} )->{relay} );
+            return ( sites => \@sites ) unless defined Provisioner::Recipe::nginx::relay_of( $opts{domain} );
             return ( sites => \@sites, public_names => { map { $_ => { vhost => $_ } } @sites } );
         },
         letsencrypt => sub { return ( certificate_readers => [qw{postfix dovecot}] ) },

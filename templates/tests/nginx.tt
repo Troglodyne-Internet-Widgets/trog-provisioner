@@ -100,10 +100,11 @@ subtest 'each vhost that a public name names answers for it behind the proxy' =>
 subtest 'nginx believes X-Forwarded-For on 8080 only from proxy_from' => sub {
     require IO::Socket::INET;
 
-    # 127.0.0.1 is not in proxy_from, so this header is a client that lies.
+    # 127.0.0.2 is in no proxy_from, so this header is a client that lies.
+    # Not 127.0.0.1, which is in proxy_from on a guest that is its own relay.
     # The vhost, because only its servers on 8080 read the header.
     my $marker = "proxy-check-$$-" . time;
-    my $sock   = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 8080, Proto => 'tcp', Timeout => 10 );
+    my $sock   = IO::Socket::INET->new( LocalAddr => '127.0.0.2', PeerAddr => '127.0.0.1', PeerPort => 8080, Proto => 'tcp', Timeout => 10 );
     ok( $sock, 'nginx listens on 8080' ) or return;
     print $sock "GET /$marker HTTP/1.0\r\nHost: [% proxied.keys().sort().0 %]\r\nX-Forwarded-For: 203.0.113.7\r\n\r\n";
     1 while <$sock>;
@@ -115,11 +116,41 @@ subtest 'nginx believes X-Forwarded-For on 8080 only from proxy_from' => sub {
         last if $log;
         sleep 1;
     }
-    like( $log, qr/\A127[.]0[.]0[.]1 /m, 'the log names the address that connected, not the one in the header' ) or diag $log;
+    like( $log, qr/\A127[.]0[.]0[.]2 /m, 'the log names the address that connected, not the one in the header' ) or diag $log;
 
     # The requests above pass no firewall, and the proxy is on another host.
     my $ufw = `ufw status 2>&1`;
     like( $ufw, qr/^nginx-proxy\s+ALLOW\s/m, 'ufw lets the proxy reach the two ports' ) or diag $ufw;
+};
+[% END -%]
+[% IF own_relay -%]
+
+# The stream proxy of the relay on this guest, where ufw sends 443 from
+# outside.  A connection from here to 443 is not sent there, so this asks the
+# stream proxy itself.
+subtest 'each public name reaches its vhost through the relay of this guest' => sub {
+
+    # The status of a request for $name there, or 000 when nothing answers.
+    my $status = sub {
+        my ($name) = @_;
+        my $code = `curl -sk --max-time 10 -o /dev/null -w '%{http_code}' --resolve '$name:[% own_relay.port %]:127.0.0.1' 'https://$name:[% own_relay.port %]/' 2>/dev/null`;
+        return $code || '000';
+    };
+
+[% FOR name IN own_relay.names -%]
+    {
+        # The registration reloads nginx in the postrun, whose new workers
+        # take a moment to answer.
+        my $code = '000';
+        for ( 1 .. 5 ) {
+            $code = $status->('[% name %]');
+            last if $code ne '000';
+            sleep 1;
+        }
+        isnt( $code, '000', '[% name %] gets a TLS handshake and an answer on [% own_relay.port %]' );
+    }
+[% END -%]
+    is( $status->('nosuch.test.test'), '000', 'and a name that nobody registered still gets none' );
 };
 [% END -%]
 [% IF relay_cert -%]

@@ -99,7 +99,9 @@ C</acme/> to that CA, for the guests that name this one as their authority.
 See L<Provisioner::Recipe::acmeca/Or on the authority, for the guests that name it>.
 The vhost answers only the addresses that this installation gives its guests,
 the addresses of this machine, the guest itself, and the networks in
-C<api_allow>.  The addresses of the guests are the C<guests> bin of the
+C<api_allow>.  Through a relay, nginx takes the address of the client from the
+PROXY header of the relay, so the same addresses get in that way.  See
+L<Provisioner::Recipe::nginx/The names of a relay guest>.  The addresses of the guests are the C<guests> bin of the
 C<ip_pool> of this guest, the pool of its hypervisor, whole, so that a guest
 that is built after this one gets in, and each address that the installation
 already gave out.
@@ -138,6 +140,7 @@ use Time::HiRes qw{time};
 
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
+use Provisioner::Recipe::nginx();
 use Provisioner::Utils();
 use Provisioner::Vars();
 
@@ -212,7 +215,11 @@ sub needs_address {
 =head2 $recipe->required_recipes(%opts)
 
 Adds C<nostubresolver> and C<lexicon>, C<perl>, which installs the API proxy,
-and C<nginx>, which serves it.
+and C<nginx>, which serves it.  When C<relay_of()> of
+L<Provisioner::Recipe::nginx> names a relay, C<dnsapi.$domain> is also a
+public name of nginx, so the relay passes it to this guest.  On a guest that
+runs L<Provisioner::Recipe::nginxrelay>, that relay is the guest itself.  See
+L<Provisioner::Recipe::nginx/The names of a relay guest>.
 
 L<Provisioner::Recipe::lexicon> is the client that writes records into the zone
 of this server.
@@ -249,7 +256,10 @@ sub required_recipes {
         # The perl target runs after this fragment, so the proxy starts in the
         # postrun, when Starman and the proxy are installed.
         perl  => sub { return ( cpan_deps => [ { install => [ 'Starman', 'PowerDNS::API::ACL~>= 0.002' ] } ] ) },
-        nginx => sub { return ( sites     => [@served] ) },
+        nginx => sub {
+            return ( sites => [@served] ) unless defined Provisioner::Recipe::nginx::relay_of( $opts{domain} );
+            return ( sites => [@served], public_names => { map { $_ => { vhost => $_ } } @served } );
+        },
     );
 }
 
