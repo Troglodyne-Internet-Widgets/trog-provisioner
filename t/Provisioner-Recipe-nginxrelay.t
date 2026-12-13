@@ -33,8 +33,8 @@ subtest 'a guest registers its names on the relay, which issues it a key' => sub
             '/etc/fail2ban/nginxrelay/web.test.test.key.b64' => {
                 issue => {
                     guest   => 'relay.test.test',
-                    command => '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 public.web.test.test www.customer.test --key-file /run/nginxrelay-web.test.test.key.b64',
-                    file    => '/run/nginxrelay-web.test.test.key.b64',
+                    command => '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 public.web.test.test www.customer.test --key-file /run/relay-issue/nginxrelay-web.test.test.key.b64',
+                    file    => '/run/relay-issue/nginxrelay-web.test.test.key.b64',
                 },
                 owner => 'root:root',
                 mode  => '0600',
@@ -54,14 +54,14 @@ subtest 'a guest with media names registers them too, and gets a key to send the
     my $grant = { recipe => 'nginxrelay', guest => 'relay.test.test', client => 'web.test.test' };
     my %files = $relay->issue_grant( $grant, upstreams => { tls => '192.0.2.10:8443', http => '192.0.2.10:8080' }, names => ['public.web.test.test'], media => ['media.web.test.test'] );
 
-    is( $files{ $relay->key_path('web.test.test') }{issue}{command}, '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 public.web.test.test --media media.web.test.test --key-file /run/nginxrelay-web.test.test.key.b64', 'each media name goes to register after --media' );
+    is( $files{ $relay->key_path('web.test.test') }{issue}{command}, '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 public.web.test.test --media media.web.test.test --key-file /run/relay-issue/nginxrelay-web.test.test.key.b64', 'each media name goes to register after --media' );
     is_deeply(
         $files{ $relay->media_key_path('web.test.test') },
         {
             issue => {
                 guest   => 'relay.test.test',
-                command => '/root/bin/relay_client nginx media-key web.test.test 192.0.2.10 --key-file /run/nginxrelay-web.test.test.media.key.b64',
-                file    => '/run/nginxrelay-web.test.test.media.key.b64',
+                command => '/root/bin/relay_client nginx media-key web.test.test 192.0.2.10 --key-file /run/relay-issue/nginxrelay-web.test.test.media.key.b64',
+                file    => '/run/relay-issue/nginxrelay-web.test.test.media.key.b64',
             },
             owner => 'root:root',
             mode  => '0600'
@@ -78,8 +78,8 @@ subtest 'a guest with page names registers them too, and gets the same key for t
     my $grant = { recipe => 'nginxrelay', guest => 'relay.test.test', client => 'web.test.test' };
     my %files = $relay->issue_grant( $grant, upstreams => { tls => '192.0.2.10:8443', http => '192.0.2.10:8080' }, names => ['secure.web.test.test'], pages => ['web.test.test'] );
 
-    is( $files{ $relay->key_path('web.test.test') }{issue}{command},       '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 secure.web.test.test --page web.test.test --key-file /run/nginxrelay-web.test.test.key.b64', 'each page name goes to register after --page' );
-    is( $files{ $relay->media_key_path('web.test.test') }{issue}{command}, '/root/bin/relay_client nginx media-key web.test.test 192.0.2.10 --key-file /run/nginxrelay-web.test.test.media.key.b64',                                                         'and a guest with page names and no media name gets the key of the certificates' );
+    is( $files{ $relay->key_path('web.test.test') }{issue}{command},       '/root/bin/relay_client nginx register web.test.test 192.0.2.10:8443 192.0.2.10:8080 secure.web.test.test --page web.test.test --key-file /run/relay-issue/nginxrelay-web.test.test.key.b64', 'each page name goes to register after --page' );
+    is( $files{ $relay->media_key_path('web.test.test') }{issue}{command}, '/root/bin/relay_client nginx media-key web.test.test 192.0.2.10 --key-file /run/relay-issue/nginxrelay-web.test.test.media.key.b64',                                                         'and a guest with page names and no media name gets the key of the certificates' );
 };
 
 subtest 'nginx on the relay registers the names of the guest with the stream proxy of the relay' => sub {

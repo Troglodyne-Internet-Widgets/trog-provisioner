@@ -579,7 +579,8 @@ sub guest_secrets {
 }
 
 sub tests {
-    return qw{mailrelay.tt};
+    my ($self) = @_;
+    return ( $self->SUPER::tests(), qw{mailrelay.tt} );
 }
 
 1;

@@ -1,0 +1,7 @@
+[Unit]
+Description=Remove the secrets that a relay issued and nothing took, from [% issue_dir %]
+Documentation=man:systemd-tmpfiles(8)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-tmpfiles --clean --prefix=[% issue_dir %]

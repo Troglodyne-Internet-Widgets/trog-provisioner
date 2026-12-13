@@ -17,6 +17,7 @@ use Test::More;
 use Test::Fatal      qw{exception};
 use Capture::Tiny    qw{capture};
 use Test::MockModule qw{strict};
+use File::Find();
 use File::Temp();
 use File::Slurper();
 use File::Slurper::Temp();
@@ -123,6 +124,42 @@ subtest 'main: a relay that is neither, or no command, is refused' => sub {
     like( exception { Trog::RelayClient::main( 'mail', 'cert', $DOMAIN ) },                                         qr/\Ausage:/, 'a command of the web relay on the mail relay' );
     like( exception { Trog::RelayClient::main( 'nginx', 'register-clients', $DOMAIN, $ADDRESS, $DOMAIN, @PORTS ) }, qr/\Ausage:/, 'and one of the mail relay on the web relay' );
     is_deeply( \@ran, [], 'and none of them ran anything' );
+};
+
+# A signal that ends the client after ssh-keygen made a key, and before the
+# client handed it over, must not leave the private half in the temporary
+# directory where ssh-keygen wrote it.  The client runs in a child, which the
+# fake ssh-keygen signals.  The child ends as the script does, through exit
+# and END, where File::Temp removes what it made.
+subtest 'run_main: a hangup or a termination while a key is made leaves no key behind' => sub {
+    foreach my $signal (qw{HUP TERM}) {
+        fresh_relay('nginx');
+        my $tmp  = File::Temp::tempdir( CLEANUP => 1 );
+        my $file = key_file();
+        my $pid  = fork // die "Cannot fork: $!";
+        if ( !$pid ) {
+            local $ENV{TMPDIR} = $tmp;
+            $files->redefine(
+                run => sub {
+                    my (@command) = @_;
+                    my ($key)     = map { $command[ $_ + 1 ] } grep { $command[$_] eq '-f' } 0 .. $#command;
+                    if ( $command[0] eq 'ssh-keygen' ) {
+                        File::Slurper::Temp::write_text( $key,       "PRIVATE KEY\n" );
+                        File::Slurper::Temp::write_text( "$key.pub", "ssh-ed25519 AAAAbogus bans of $DOMAIN\n" );
+                        kill( $signal, $$ );
+                    }
+                    return ( q{}, 1 );
+                }
+            );
+            my $ended = eval { Trog::RelayClient::run_main( 'nginx', 'register', $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', $file ); 1 };
+            exit( !$ended && $@ =~ m/SIG$signal/ ? 3 : 4 );
+        }
+        waitpid( $pid, 0 );
+        is( $? >> 8, 3, "SIG$signal ends the client through die, as a signal that it catches" ) or diag "it ended with $?";
+        my @left;
+        File::Find::find( { wanted => sub { push( @left, $File::Find::name ) unless $File::Find::name eq $tmp }, no_chdir => 1 }, $tmp );
+        is_deeply( \@left, [], 'and the temporary directory of the key is gone' );
+    }
 };
 
 # Where register writes the key that it issues, in a directory of its own.

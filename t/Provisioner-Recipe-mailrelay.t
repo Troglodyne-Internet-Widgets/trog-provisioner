@@ -38,8 +38,8 @@ subtest 'a mail guest gets a login on the relay, and loses it' => sub {
             '/etc/postfix/mailrelay/web.test.test.password' => {
                 issue => {
                     guest   => 'relay.test.test',
-                    command => '/root/bin/relay_client mail register web.test.test 192.0.2.10 --key-file /run/mailrelay-web.test.test.password',
-                    file    => '/run/mailrelay-web.test.test.password',
+                    command => '/root/bin/relay_client mail register web.test.test 192.0.2.10 --key-file /run/relay-issue/mailrelay-web.test.test.password',
+                    file    => '/run/relay-issue/mailrelay-web.test.test.password',
                 },
                 owner => 'root:root',
                 mode  => '0600',
@@ -47,8 +47,8 @@ subtest 'a mail guest gets a login on the relay, and loses it' => sub {
             '/etc/fail2ban/mailrelay/web.test.test.key.b64' => {
                 issue => {
                     guest   => 'relay.test.test',
-                    command => '/root/bin/relay_client mail register-clients web.test.test 192.0.2.10 web.test.test mail.web.test.test --port 465=10465:mail.web.test.test,web.test.test --port 993=10993:mail.web.test.test,web.test.test --port 995=10995:mail.web.test.test,web.test.test --key-file /run/mailrelay-web.test.test.key.b64',
-                    file    => '/run/mailrelay-web.test.test.key.b64',
+                    command => '/root/bin/relay_client mail register-clients web.test.test 192.0.2.10 web.test.test mail.web.test.test --port 465=10465:mail.web.test.test,web.test.test --port 993=10993:mail.web.test.test,web.test.test --port 995=10995:mail.web.test.test,web.test.test --key-file /run/relay-issue/mailrelay-web.test.test.key.b64',
+                    file    => '/run/relay-issue/mailrelay-web.test.test.key.b64',
                 },
                 owner => 'root:root',
                 mode  => '0600',
@@ -73,7 +73,7 @@ subtest 'a guest that only sends gets a login, and no route in and no mail clien
     my %issued = $relay->issue_grant( \%grant );
     is_deeply(
         $issued{'/etc/postfix/mailrelay/web.test.test.password'}{issue},
-        { guest => 'relay.test.test', command => '/root/bin/relay_client mail register web.test.test --key-file /run/mailrelay-web.test.test.password', file => '/run/mailrelay-web.test.test.password' },
+        { guest => 'relay.test.test', command => '/root/bin/relay_client mail register web.test.test --key-file /run/relay-issue/mailrelay-web.test.test.password', file => '/run/relay-issue/mailrelay-web.test.test.password' },
         'relay_client mail registers the login with no address for the mail that comes in'
     );
     ok( !exists $issued{'/etc/fail2ban/mailrelay/web.test.test.key.b64'}, 'and registers no mail clients, which a guest that only sends does not have' );

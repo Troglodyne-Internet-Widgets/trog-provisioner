@@ -569,7 +569,8 @@ sub template_files {
 }
 
 sub tests {
-    return qw{nginxrelay.tt};
+    my ($self) = @_;
+    return ( $self->SUPER::tests(), qw{nginxrelay.tt} );
 }
 
 1;

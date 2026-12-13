@@ -6,7 +6,7 @@
 # this log.  Answers what the command wrote to FILE, and removes FILE.
 sub issued {
     my ( $doing, @args ) = @_;
-    my $file = '/run/relay-selftest.issued';
+    my $file = '[% issue_dir %]/relay-selftest.issued';
     unlink $file;
     my $said = `$client @args --key-file $file 2>&1`;
     is( $?, 0, $doing ) or diag 'it printed ' . length($said) . ' characters';

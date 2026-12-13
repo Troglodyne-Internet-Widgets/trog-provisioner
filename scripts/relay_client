@@ -619,6 +619,17 @@ sub main {
     return $run->( $domain, @args );
 }
 
-exit main(@ARGV) unless caller;
+# main, as the script runs it: a hangup, an interrupt, a broken pipe or a
+# termination dies, rather than killing perl.  Perl runs no END block when a
+# signal kills it, so File::Temp would leave the private half of a key that
+# issue_key made in /tmp, when a signal ends the client before it hands the
+# key over.  A die runs END, and File::Temp removes it.
+sub run_main {
+    my (@argv) = @_;
+    local @SIG{qw{HUP INT PIPE TERM}} = ( sub { die "relay_client: SIG$_[0]\n" } ) x 4;
+    return main(@argv);
+}
+
+exit run_main(@ARGV) unless caller;
 
 1;

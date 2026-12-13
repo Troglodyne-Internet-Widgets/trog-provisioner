@@ -1,0 +1,35 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+[%# What every relay shares.  See Issued secrets in Provisioner::RelayRecipe. -%]
+# The secrets that the relay issues pass through [% issue_dir %], and a file
+# that a run left there is swept within the age and one run of the timer.
+my $dir = '[% issue_dir %]';
+my @dir = stat $dir;
+ok( -d _, "$dir exists" );
+is( sprintf( '%04o', ( $dir[2] // 0 ) & oct 7777 ), '0700', 'and only root can enter it' );
+is( $dir[4] // -1, 0, 'which owns it' );
+
+my $timer = `systemctl is-active relay-issue-clean.timer 2>&1`;
+chomp $timer;
+is( $timer, 'active', 'the timer that sweeps it runs' );
+
+# The content is not a secret: what matters is how long the file lives.
+my $planted = "$dir/relay-selftest.planted";
+open( my $fh, '>', $planted ) or die "Cannot write $planted: $!";
+print {$fh} "not a secret\n";
+close $fh or die "Cannot write $planted: $!";
+
+my $swept = system( 'systemctl', 'start', 'relay-issue-clean.service' );
+is( $swept, 0, 'the sweep runs' );
+ok( -e $planted, 'and keeps a file younger than [% issue_age %], so a secret being issued is not swept from under its reader' );
+
+# The age, and one more minute for the timer to come round, and some slack.
+my $waited = 0;
+while ( -e $planted && $waited < 150 ) { sleep 5; $waited += 5 }
+ok( !-e $planted, 'the timer removes a file older than [% issue_age %] by itself' ) or unlink $planted;
+diag "waited ${waited}s for the sweep";
+
+done_testing;
