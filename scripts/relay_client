@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 
 use Cwd            ();
 use File::Basename ();
+use File::Spec     ();
 use Getopt::Long   ();
 use List::Util     qw{any};
 
@@ -18,7 +19,7 @@ BEGIN { require( File::Basename::dirname( Cwd::abs_path(__FILE__) ) . '/relay_fi
 
 =head2 SYNOPSIS
 
-    relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...]
+    relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...] [--key-file PATH]
     relay_client nginx media-key DOMAIN ADDRESS
     relay_client nginx cert DOMAIN    # "install NAME" from ssh, and the PEM on stdin
     relay_client mail register DOMAIN ADDRESS
@@ -38,8 +39,12 @@ each keeps its registrations in a directory of its own.
 A registration replaces what DOMAIN registered before.  It refuses a name that
 another domain registered, because nginx would send that name to only one of
 them.  If C<nginx -t> refuses the result, it puts the old files of DOMAIN back.
-Then it makes a new key for DOMAIN, and prints the private half in base64 on
-one line.  The guest of DOMAIN pushes its bans to the relay with that key.  The
+Then it makes a new key for DOMAIN.  The web relay writes the private half in
+base64 on one line to the absolute path that C<--key-file> names, readable by
+root alone, and prints nothing, so the key stays out of logs and transcripts.
+Without C<--key-file>, it makes no key, and DOMAIN keeps the key that it has,
+which works from the address that it had.  C<register-clients> of the mail relay
+prints the private half.  The guest of DOMAIN pushes its bans to the relay with that key.  The
 public half goes into F<authorized_keys.root>, which sshd reads beside the keys
 of root.  It can run only F<relay_ban> for DOMAIN and the set of bans of RELAY,
 and only from the address of the guest.  See F<scripts/relay_ban>.
@@ -133,7 +138,7 @@ C<release> also removes the login and the route in.
 
 =cut
 
-my $USAGE = "usage: relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...]
+my $USAGE = "usage: relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...] [--key-file PATH]
 " . "       relay_client nginx media-key DOMAIN ADDRESS
 " . "       relay_client nginx cert DOMAIN
 " . "       relay_client mail register DOMAIN [ADDRESS]
@@ -256,9 +261,12 @@ sub routes_of {
 # Writes %$files, each path to its content or undef, and the ports of
 # $registration for $domain, as Trog::RelayFiles::write_ports takes them, in
 # the directory $dir of $relay.  Puts all of it back when nginx refuses it.
-# Then prints the ban key of $domain.  The caller holds the lock.
+# Then issues a new ban key of $domain and hands it to the sub in the deliver
+# of $registration, or keeps the key that $domain has when there is none.  The
+# caller holds the lock.
 sub register_names {
     my ( $dir, $relay, $domain, $registration, $files ) = @_;
+    my $deliver = $registration->{deliver};
 
     my %old       = map { $_ => scalar Trog::RelayFiles::read_file($_) } keys %$files;
     my $old_ports = Trog::RelayFiles::port_snapshot($dir);
@@ -272,10 +280,10 @@ sub register_names {
         die "nginx refused what $domain registered, so it keeps what it had: $said\n";
     }
 
-    my $key = Trog::RelayFiles::issue_ban_key( $dir, $domain, $registration->{address}, "$RELAYS{$relay}{name}-bans" );
+    my $key = $deliver ? Trog::RelayFiles::issue_ban_key( $dir, $domain, $registration->{address}, "$RELAYS{$relay}{name}-bans" ) : undef;
     reload('nginx');
     open_ports($relay);
-    print $key;
+    $deliver->($key) if $deliver;
     return 0;
 }
 
@@ -374,9 +382,10 @@ sub nginx_owned_files {
 
 sub nginx_register {
     my ( $domain, @args ) = @_;
-    Getopt::Long::GetOptionsFromArray( \@args, 'media=s@' => \my @media, 'page=s@' => \my @pages, 'port=s@' => \my @port_specs ) or die $USAGE;
+    Getopt::Long::GetOptionsFromArray( \@args, 'media=s@' => \my @media, 'page=s@' => \my @pages, 'port=s@' => \my @port_specs, 'key-file=s' => \my $key_file ) or die $USAGE;
     my ( $tls, $http, @names ) = @args;
     die $USAGE unless Trog::RelayFiles::upstream($tls) && Trog::RelayFiles::upstream($http) && ( @names || @media || @pages );
+    die $USAGE if defined $key_file && !File::Spec->file_name_is_absolute($key_file);
     die $USAGE if any { !Trog::RelayFiles::dns_name($_) } @names, @media, @pages;
     my %routes = routes_of( 'nginx', \@port_specs, @names );
     my %count;
@@ -401,7 +410,8 @@ sub nginx_register {
         } keys %served,
     );
     my ($address) = split( m/:/, $tls );
-    return register_names( $dir, 'nginx', $domain, { address => $address, routes => \%routes }, \%files );
+    my $deliver = defined $key_file ? sub { Trog::RelayFiles::write_file( $key_file, $_[0], oct 600 ) } : undef;
+    return register_names( $dir, 'nginx', $domain, { address => $address, routes => \%routes, deliver => $deliver }, \%files );
 }
 
 sub media_key {
@@ -550,7 +560,7 @@ sub register_clients {
 
     my $dir = lock_relay('mail');
     refuse_taken( $dir, $domain, @names );
-    return register_names( $dir, 'mail', $domain, { address => $address, routes => \%routes }, {} );
+    return register_names( $dir, 'mail', $domain, { address => $address, routes => \%routes, deliver => sub { print $_[0] } }, {} );
 }
 
 # Moves the routes of each service that an older build kept in $dir into the

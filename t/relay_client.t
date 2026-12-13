@@ -125,15 +125,25 @@ subtest 'main: a relay that is neither, or no command, is refused' => sub {
     is_deeply( \@ran, [], 'and none of them ran anything' );
 };
 
+# Where register writes the key that it issues, in a directory of its own.
+sub key_file {
+    return File::Temp::tempdir( CLEANUP => 1 ) . '/issued.key.b64';
+}
+
 subtest 'nginx register: a domain registers each name, for TLS and for plain HTTP, and gets a key' => sub {
     my $relay = fresh_relay('nginx');
-    my ( $out, $err, $rc ) = register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES );
+    my $file  = key_file();
+    my ( $out, $err, $rc ) = register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', $file );
 
     is( $rc,                                                 0,                                                                             'it exits 0' ) or diag $err;
     is( File::Slurper::read_text("$relay/$DOMAIN.tls.map"),  "public.web.test.test 192.0.2.10:8443;\nwww.customer.test 192.0.2.10:8443;\n", 'each name goes to the TLS port of the guest by its SNI name' );
     is( File::Slurper::read_text("$relay/$DOMAIN.http.map"), "public.web.test.test 192.0.2.10:8080;\nwww.customer.test 192.0.2.10:8080;\n", 'and to its HTTP port by its Host header' );
-    is( MIME::Base64::decode_base64($out),                   "PRIVATE KEY\n",                                                               'it prints the private half of the key, in base64' );
-    unlike( $out, qr/\n/, 'on one line, which is what bin/provision takes from it' );
+    my $key = -e $file ? File::Slurper::read_text($file) : q{};
+    is( MIME::Base64::decode_base64($key), "PRIVATE KEY\n", 'it writes the private half of the key to the key file, in base64' );
+    unlike( $key, qr/\n/, 'on one line, which is what bin/provision takes from it' );
+    is( ( ( stat $file )[2] // 0 ) & oct 7777, oct 600, 'which root alone reads' );
+    is( $out,                                  q{},     'and it prints nothing, so the key stays out of logs and transcripts' );
+    ok( index( $out . $err, MIME::Base64::encode_base64( "PRIVATE KEY\n", q{} ) ) < 0, 'on either stream' );
     my $authorized = File::Slurper::read_text("$relay/authorized_keys.root");
     my $command    = qr/command="\S+\/relay_ban[ ]nginxrelay-bans[ ]\Q$DOMAIN\E"/;
     my $options    = qr/restrict,from="192[.]0[.]2[.]10",$command/;
@@ -142,6 +152,25 @@ subtest 'nginx register: a domain registers each name, for TLS and for plain HTT
 
     register( $DOMAIN, qw{192.0.2.10:8443 192.0.2.10:8080 www.customer.test} );
     is( File::Slurper::read_text("$relay/$DOMAIN.tls.map"), "www.customer.test 192.0.2.10:8443;\n", 'a second registration replaces the first' );
+};
+
+subtest 'nginx register: without a key file, it issues no key, and the domain keeps the one that it has' => sub {
+    my $relay = fresh_relay('nginx');
+    register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', key_file() );
+    my $authorized = File::Slurper::read_text("$relay/authorized_keys.root");
+
+    @ran = ();
+    my ( $out, $err, $rc ) = register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES );
+    is( $rc,  0,   'it exits 0' ) or diag $err;
+    is( $out, q{}, 'and prints nothing' );
+    ok( !( grep { m/\Assh-keygen/ } @ran ), 'and makes no key' );
+    is( File::Slurper::read_text("$relay/authorized_keys.root"), $authorized, 'so the key that the guest holds still sends its bans' );
+
+    ( $out, $err, $rc ) = register(qw{new.test.test 192.0.2.13:8443 192.0.2.13:8080 new.test.test});
+    is( $rc, 0, 'a domain with no key registers without one' ) or diag $err;
+    ok( !-e "$relay/new.test.test.ban.pub", 'and gets none' );
+
+    like( ( register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', 'relative.key' ) )[1], qr/\Ausage:/, 'a key file that is not an absolute path is refused' );
 };
 
 subtest 'nginx register: a domain registers ports of its own, for the names that list them alone' => sub {
@@ -184,7 +213,7 @@ subtest 'nginx register: root takes only a key that is restricted' => sub {
     my $relay = fresh_relay('nginx');
     File::Slurper::Temp::write_text( "$relay/old.test.test.ban.pub", "ssh-ed25519 AAAAbare bans of old.test.test\n" );
 
-    register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES );
+    register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', key_file() );
     my @lines = split m/\n/, File::Slurper::read_text("$relay/authorized_keys.root");
     is( scalar @lines, 1, 'a bare public key in nginxrelay.d is not authorized, because it would log in as root with no restriction' );
     like( $lines[0], qr/\Q$DOMAIN\E/, 'and the restricted key of the domain is' );

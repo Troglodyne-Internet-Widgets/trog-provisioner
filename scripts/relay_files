@@ -140,8 +140,9 @@ sub write_file {
     }
 
     # open keeps the mode of a file that exists, such as one a failed run left.
+    # With a $mode, nobody else can read the file before the chmod gives it.
     unlink "$file.new";
-    my $umask  = umask oct 22;
+    my $umask  = umask( defined $mode ? oct 77 : oct 22 );
     my $opened = open( my $fh, '>', "$file.new" );
     umask $umask;
     $opened or die "Cannot write $file.new: $!\n";

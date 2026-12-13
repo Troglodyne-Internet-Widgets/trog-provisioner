@@ -51,7 +51,9 @@ for what the guest does on those ports.
 
 Nothing in the configuration of this guest names the guests behind it.  Each
 guest registers its own names when it is built, through C<relay_client nginx
-register>, which C<bin/provision> runs here as root.  C<bin/destroy> runs
+register>, which C<bin/provision> runs here as root.  The command writes the
+key that it issues to a file, which C<bin/provision> reads and removes, and
+prints nothing, so the key is in no log of a run.  C<bin/destroy> runs
 C<relay_client nginx release> when the guest goes away.  See
 F<scripts/relay_client>.
 
@@ -73,7 +75,8 @@ and the postrun of the build runs C<relay_client nginx register> for those
 names, with the upstreams C<127.0.0.1:8443> and C<127.0.0.1:8080>.  nginx
 believes the PROXY header from 127.0.0.1.  So a vhost of this guest sees the
 address of the client, and pdns lets in from outside the addresses that it lets
-in on the guest.  See
+in on the guest.  The registration names no C<--key-file>, so it issues no
+key, because a ban by ufw here already drops a client of these names.  See
 L<Provisioner::Recipe::nginx/The names of a relay guest>.
 
 =head2 Media names
@@ -393,11 +396,14 @@ of C<$client> with C<%terms>, as C<registration_files> describes them.  The
 nginx of a guest that runs this recipe queues it for its own names.  See
 L</The names of this guest>.
 
+With C<key_file>, the relay issues a new ban key, and writes it to that file
+on the relay.  Without it, the relay issues no key.
+
 =over 4
 
 =item client - Str - the domain that registers
 
-=item terms - HASH - C<upstreams>, C<names>, and C<media>, C<pages> and C<ports> if it has them
+=item terms - HASH - C<upstreams>, C<names>, and C<media>, C<pages>, C<ports> and C<key_file> if it has them
 
 =back
 
@@ -422,6 +428,7 @@ sub register_command {
         ( map { ( '--media', $_ ) } @{ $terms{media} // [] } ),
         ( map { ( '--page',  $_ ) } @{ $terms{pages} // [] } ),
         Provisioner::RelayRecipe::port_args( $terms{ports} // {} ),
+        ( defined $terms{key_file} ? ( '--key-file', $terms{key_file} ) : () ),
     );
 }
 
@@ -438,7 +445,9 @@ goes to C<relay_client> as C<--port PORT=GUEST_PORT:NAME,...>.  See L</Ports>.
 
 The command is F<scripts/relay_client> C<nginx register>, which root runs on the
 relay.  C<$tls> and C<$http> are each an IPv4 address and a port, where the
-relay sends TLS and plain HTTP for C<@names>.  See L</Registration>.
+relay sends TLS and plain HTTP for C<@names>.  The command writes the key to a
+file in F</run> of the relay, which C<file> of the issue names, and prints
+nothing.  See L</Registration>.
 
 With C<@media>, the relay also registers each of them as a media name, which
 it fetches from C<$http>, and with C<@pages>, each of them as a page name.  If
@@ -470,9 +479,12 @@ sub registration_files {
     my $client = $grant->{client};
     my $script = "$Provisioner::Vars::SCRIPT_DIR/relay_client nginx";
 
-    my %files = (
+    # Where the relay writes the ban key for bin/provision, which reads it and
+    # removes it.  /run is a tmpfs, so the key never reaches a disk there.
+    my $issued = "/run/nginxrelay-$client.key.b64";
+    my %files  = (
         $self->key_path($client) => {
-            issue => { guest => $grant->{guest}, command => $self->register_command( $client, %terms ) },
+            issue => { guest => $grant->{guest}, command => $self->register_command( $client, %terms, key_file => $issued ), file => $issued },
             owner => 'root:root',
             mode  => '0600',
         },

@@ -274,7 +274,11 @@ subtest 'a domain with a relay registers there the names that the proxy routes, 
         \%files,
         {
             '/etc/fail2ban/nginxrelay/shop.test.test.key.b64' => {
-                issue => { guest => 'relay.test.test', command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test' },
+                issue => {
+                    guest   => 'relay.test.test',
+                    command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test --key-file /run/nginxrelay-shop.test.test.key.b64',
+                    file    => '/run/nginxrelay-shop.test.test.key.b64',
+                },
                 owner => 'root:root',
                 mode  => '0600',
             },
@@ -296,7 +300,7 @@ subtest 'a domain with a relay registers there the names that the proxy routes, 
             'shop.customer.test' => { vhost => 'shop.test.test' },
         }
     );
-    my ($port_args) = $ported{'/etc/fail2ban/nginxrelay/shop.test.test.key.b64'}{issue}{command} =~ m/[ ](--port[ ].*)\z/;
+    my ($port_args) = $ported{'/etc/fail2ban/nginxrelay/shop.test.test.key.b64'}{issue}{command} =~ m/[ ](--port[ ].*?)[ ]--key-file[ ]/;
     is(
         $port_args,
         '--port 5349=5349:chat.customer.test --port 8448=8449:www.customer.test --port 8448=9449:chat.customer.test',
