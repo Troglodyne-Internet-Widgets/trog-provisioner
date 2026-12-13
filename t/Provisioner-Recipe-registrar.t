@@ -222,6 +222,62 @@ subtest 'a guest that holds its own zone is delegated as one under another guest
     );
 };
 
+subtest 'what bin/destroy runs to take a delegation back out of the zone above' => sub {
+    my $name = 'web.lab.example.net';                            ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $conf = Test::MockModule->new('Provisioner::Cookbook');
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    my %ipmap;
+    $pool->redefine( assignments => sub { return {%ipmap} } );
+
+    authority_conf( $conf, $name, 'NS.example.net.' );
+    my $undelegation = fresh('registrar')->undelegation($name);
+    is( $undelegation->{guest}, $name, 'on the guest of the domain, which holds the shortcut of the zone above' );
+    my $undelegate = "/root/bin/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$name $name ns.example.net";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    is( $undelegation->{command}, $undelegate, 'the NS that names the authority, and no glue, because the authority is outside the zone' );
+    like( $undelegation->{stays}, qr/\Q$undelegate\E/, 'and what stays when the guest is not up says what to run' );
+
+    # A guest that holds its own zone: ns1 is inside it, so glue was written.
+    $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $domain eq $name ? { pdns => {}, registrar => { authority => $name } } : {} } );
+    %ipmap = ( $name => '192.0.2.6' );
+    is(
+        fresh('registrar')->undelegation($name)->{command},
+        "/root/bin/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$name $name ns1.$name 192.0.2.6",
+        'the NS of its ns1, and the glue at the address of the guest'
+    );
+    $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $domain eq $name ? { pdns => {}, registrar => { authority => $name, address => '198.51.100.6' } } : {} } );
+    like( fresh('registrar')->undelegation($name)->{command}, qr/[ ]ns1[.]\Q$name\E[ ]198[.]51[.]100[.]6\z/, 'at the address that its A record publishes, where that is another' );
+    %ipmap = ();
+    $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $domain eq $name ? { pdns => {}, registrar => { authority => $name } } : {} } );
+    like( fresh('registrar')->undelegation($name)->{command}, qr/[ ]ns1[.]\Q$name\E\z/, 'and only the NS where the address is not known, because no other glue is ours to delete' );
+
+    # What enrich writes no delegation for, this takes none back.
+    authority_conf( $conf, 'web.lab.test', 'ns.test' );
+    is( fresh('registrar')->undelegation('web.lab.test'), undef, 'a domain under a reserved TLD has no zone above to write to' );
+    authority_conf( $conf, 'example.net', 'ns.example.org' );
+    is( fresh('registrar')->undelegation('example.net'), undef, 'nor a registered domain, which cannot name an authority' );
+    $conf->redefine( domain_config => sub { return { registrar => { type => 'easydns' } } } );
+    is( fresh('registrar')->undelegation($name), undef, 'nor a domain whose registrar holds its zone' );
+};
+
+subtest 'the zones that an authority holds for other domains of the installation' => sub {
+    my $conf   = Test::MockModule->new('Provisioner::Cookbook');
+    my %config = (
+        'ns.test.test'      => { pdns      => {}, registrar => { authority => 'ns.test.test' } },
+        'web.lab.test.test' => { registrar => { authority => 'NS.test.test.' } },
+        'mail.lab.test'     => { registrar => { authority => 'ns.test.test' } },
+        'other.lab.test'    => { registrar => { authority => 'ns.other.test' } },
+        'plain.test.test'   => { registrar => { type      => 'easydns' } },
+    );
+    $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $config{$domain} // {} } );
+    $conf->redefine( host_of       => sub { return } );
+    $conf->redefine( domains       => sub { my @domains = sort keys %config; return @domains } );
+
+    my $registrar = Provisioner::Cookbook->load('registrar');
+    is_deeply( [ $registrar->zones_held_by('ns.test.test') ],    [qw{mail.lab.test web.lab.test.test}], 'each domain that names it as its authority, and not the authority itself' );
+    is_deeply( [ $registrar->zones_held_by('NS.test.test.') ],   [qw{mail.lab.test web.lab.test.test}], 'in the form that DNS compares' );
+    is_deeply( [ $registrar->zones_held_by('plain.test.test') ], [],                                    'and a guest that is no authority holds none' );
+};
+
 subtest 'the authority is built first, as any guest that a setting names is' => sub {
     my %conf = ( 'ns.test.test' => { pdns => {} }, 'web.lab.test.test' => { registrar => { authority => 'ns.test.test' } } );
 

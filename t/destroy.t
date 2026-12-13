@@ -177,6 +177,59 @@ subtest 'the zone and the token of a domain come off the guest that its registra
     is( Trog::Bin::Destroy::revoke_grants( 'other.test.test', 0 ), 0, 'a domain that names no authority has nothing to remove' );
 };
 
+# --- undelegate: the NS and the glue in the zone above ---
+subtest 'the delegation of a domain comes out of the zone above, through the shortcut on its guest' => sub {
+    my $domain = 'web.lab.test.test';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+
+    # .test is reserved, and a reserved TLD has no zone above to write to.  Here
+    # it stands for a public name, so that no real one is written down.
+    local @Provisioner::Utils::RESERVED_TLDS = qw{invalid};
+
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { my ( undef, $asked ) = @_; return $asked eq $domain ? { pdns => {}, registrar => { authority => $domain } } : {} } );
+    $cookbook->redefine( host_of       => sub { return } );
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( assignments => sub { return { $domain => '192.0.2.6' } } );
+
+    my ( @ran, $rc, @asked );
+    no warnings 'once';
+    local *UpstreamProbe::run_cmd = sub { my ( undef, $cmd ) = @_; push( @ran, $cmd ); return $rc };
+    use warnings;
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( guest_of => sub { push( @asked, $_[1] ); return bless {}, 'UpstreamProbe' } );
+
+    $rc = 0;
+    my ( $out, $removed );
+    ($out) = capture { $removed = Trog::Bin::Destroy::undelegate( $domain, 0 ) };
+    is( $removed, 1, 'it is removed' );
+    is_deeply( \@asked, [$domain], 'on the guest of the domain, which holds the credentials of the zone above' );
+    is( $ran[0], "sudo -n sh -c '/root/bin/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$domain $domain ns1.$domain 192.0.2.6'", 'as root, by the script that wrote it, naming its nameserver and glue' );
+    like( $out, qr/\QRemoved the delegation of $domain from the zone above on $domain\E/, 'and says so' );
+
+    @ran = ();
+    capture { Trog::Bin::Destroy::undelegate( $domain, 1 ) };
+    is( scalar @ran, 0, 'a dry run sends nothing' );
+
+    $fleet->redefine( guest_of => sub { return } );
+    my ( undef, $warned ) = capture { $removed = Trog::Bin::Destroy::undelegate( $domain, 0 ) };
+    is( $removed, 0, 'a guest that is not up removes nothing' );
+    like( $warned, qr/\Q$domain is not up\E .* \Qpublish_dns_records --undelegate\E/, 'and the warning says what to run, and the destroy goes on' );
+
+    @asked = ();
+    {
+        local @Provisioner::Utils::RESERVED_TLDS = qw{test};
+        is( Trog::Bin::Destroy::undelegate( $domain, 0 ), 0, 'a domain under a reserved TLD has no delegation to remove' );
+    }
+    is( Trog::Bin::Destroy::undelegate( 'other.test.test', 0 ), 0, 'nor has a domain with no authority' );
+    is_deeply( \@asked, [], 'and no guest is asked' );
+
+    my $broken = Test::MockModule->new('Provisioner::Recipe::registrar');
+    $broken->redefine( undelegation => sub { die "a configuration that the registrar refuses\n" } );
+    ( undef, $warned ) = capture { $removed = Trog::Bin::Destroy::undelegate( $domain, 0 ) };
+    is( $removed, 0, 'a configuration that the registrar dies on removes nothing' );
+    like( $warned, qr/\Q$domain\E.*refuses/, 'and says why, and the destroy goes on' );
+};
+
 # --- revoke_grants: the zone tokens ---
 subtest 'the token of a domain comes off the pdns guest that holds its zone for an account, and the zone stays' => sub {
     my $domain   = 'web.one.example.org';                            ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
@@ -483,13 +536,14 @@ subtest 'the POD documents the interface' => sub {
     );
     close($fh) or die "Could not close the POD capture: $!";
 
-    like( $text, qr/--purge/,      'POD documents --purge' );
-    like( $text, qr/--dryrun/,     'POD documents --dryrun' );
-    like( $text, qr/--hypervisor/, 'POD documents --hypervisor' );
-    like( $text, qr/DOMAIN/,       'POD documents the DOMAIN argument' );
-    like( $text, qr/--purge-data/, 'POD documents --purge-data' );
-    like( $text, qr/--orphans/,    'POD documents --orphans' );
-    like( $text, qr/--backups/,    'POD documents --backups' );
+    like( $text, qr/--purge/,            'POD documents --purge' );
+    like( $text, qr/--dryrun/,           'POD documents --dryrun' );
+    like( $text, qr/--hypervisor/,       'POD documents --hypervisor' );
+    like( $text, qr/DOMAIN/,             'POD documents the DOMAIN argument' );
+    like( $text, qr/--purge-data/,       'POD documents --purge-data' );
+    like( $text, qr/--orphans/,          'POD documents --orphans' );
+    like( $text, qr/--backups/,          'POD documents --backups' );
+    like( $text, qr/--undelegate-zones/, 'POD documents --undelegate-zones' );
 };
 
 # --- the data directory, and the sweep for what runs left behind ---
@@ -916,9 +970,70 @@ subtest 'a domain no hypervisor holds still gives its address back' => sub {
     is( $released, 'tenant.test', 'and the address goes back to the pool' );
     like( $out, qr/only[ ]what[ ]is[ ]on[ ]this[ ]side[ ]goes/, 'saying it is cleaning up this side alone' );
 
-    # This replaces the class-wide hypervisor, which is why the subtest sits last
-    # in the file: the ones above it resolve their paths through Trog::HV->new()
-    # and do not survive having it swapped out from under them.
+    # This replaces the class-wide hypervisor, which is why the subtest sits at
+    # the end of the file: the ones above it resolve their paths through
+    # Trog::HV->new() and do not survive having it swapped out from under them.
+    Trog::HV->forget();
+};
+
+# --- the authority itself ---
+# A run of main too, so it sits at the end for the same reason.
+subtest 'an authority that still holds the zones of other domains is not destroyed unless asked to undelegate them' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    local @Provisioner::Utils::RESERVED_TLDS = qw{invalid};
+
+    my %config = (
+        'ns.test.test'      => { pdns      => {}, registrar => { authority => 'ns.test.test' } },
+        'web.lab.test.test' => { registrar => { authority => 'ns.test.test' } },
+        'app.lab.test.test' => { registrar => { authority => 'ns.test.test' } },
+        'own.lab.test.test' => { registrar => { type      => 'easydns' } },
+    );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { my ( undef, $asked ) = @_; return $config{$asked} // {} } );
+    $cookbook->redefine( host_of       => sub { return } );
+    $cookbook->redefine( domains       => sub { my @domains = sort keys %config; return @domains } );
+
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( find => sub { return undef } );    # every hypervisor answered no
+
+    my @order;
+    my $bin = Test::MockModule->new( 'Trog::Bin::Destroy', no_auto => 1 );
+    $bin->redefine( undelegate => sub { push( @order, "undelegate $_[0]" ); 1 } );
+    for my $item (qw{remove_guest_key remove_rsync_modules revoke_grants release_ip}) {
+        $bin->redefine( $item => sub { push( @order, $item ); 1 } );
+    }
+    my $steps = Test::MockModule->new('Trog::Steps');
+    $steps->redefine( revert => sub { return } );
+
+    Trog::HV->forget();
+    my $refused = exception {
+        says( sub { Trog::Bin::Destroy::main( '--domaindir', $dir, 'ns.test.test' ) } )
+    };
+    like( $refused, qr/ns[.]test[.]test[ ]holds[ ]the[ ]zones/,            'it refuses' );
+    like( $refused, qr/app[.]lab[.]test[.]test.*web[.]lab[.]test[.]test/s, 'naming each domain whose zone it holds' );
+    unlike( $refused, qr/own[.]lab/, 'and not one that it does not hold' );
+    like( $refused, qr/--undelegate-zones/, 'and the option that goes on' );
+    is_deeply( \@order, [], 'before it changes anything' );
+
+    $refused = exception {
+        says( sub { Trog::Bin::Destroy::main( '--domaindir', $dir, '--dryrun', 'ns.test.test' ) } )
+    };
+    like( $refused, qr/holds[ ]the[ ]zones/, 'a dry run is refused the same way, which is what it is for' );
+
+    my ( $said, $rc ) = says( sub { Trog::Bin::Destroy::main( '--domaindir', $dir, '--undelegate-zones', 'ns.test.test' ) } );
+    is( $rc, 0, 'with the option it goes on' );
+    is_deeply(
+        [ @order[ 0 .. 2 ] ],
+        [ 'undelegate app.lab.test.test', 'undelegate web.lab.test.test', 'undelegate ns.test.test' ],
+        'each zone that it holds comes out of the zone above first, then its own'
+    ) or diag explain \@order;
+    ok( ( grep { $_ eq 'release_ip' } @order ), 'and the rest of the destroy runs' );
+
+    @order = ();
+    ( $said, $rc ) = says( sub { Trog::Bin::Destroy::main( '--domaindir', $dir, 'web.lab.test.test' ) } );
+    is( $rc,       0,                              'a domain that holds no zone of another is destroyed without the option' );
+    is( $order[0], 'undelegate web.lab.test.test', 'its own delegation coming out first, while its guest is up' );
+
     Trog::HV->forget();
 };
 

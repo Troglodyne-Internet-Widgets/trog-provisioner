@@ -17,7 +17,9 @@ use File::Slurper::Temp();
 use List::Util qw{uniq};
 
 use Provisioner::Cookbook();
+use Provisioner::IPPool();
 use Provisioner::Utils();
+use Provisioner::Vars();
 use Trog::Utils();
 
 =head1 Provisioner::Recipe::registrar
@@ -102,6 +104,20 @@ first, and the CA finds no zone.  The delegation needs only lexicon and the
 shortcut of the zone above, and both are on the guest before the postrun
 starts.  Under a reserved TLD there is no zone above to write to, and the
 guest writes none.
+
+C<bin/destroy> takes the delegation back before the guest goes, through the
+same shortcut on the guest: the C<NS> record that names the nameserver of the
+domain, and the glue, each only where it still has the content that the guest
+wrote.  An C<NS> record of another nameserver, or another address of the name,
+stays.  If the guest is not up, the delegation stays, and C<bin/destroy> says
+what to run.  See C<undelegation>.
+
+A guest that is the authority of other domains holds their zones, and the zone
+above each of them delegates it to that guest.  So C<bin/destroy> refuses to
+destroy the guest while the configuration names it as the authority of a
+domain.  It names those domains.  With C<--undelegate-zones>, it takes the
+delegation of each of them back, on the guest of each domain, and then
+destroys the guest.  See C<zones_held_by>.
 
 So the domain needs at least three labels, as C<web.example.net> does.  A
 registered domain itself is delegated at the registry, with glue records, which
@@ -1023,13 +1039,9 @@ is dropped.
 Where a server of this installation holds the zone, the guest itself or
 another guest, and the domain is not under a reserved TLD, also adds what the
 zone above needs to delegate the zone: C<upstream>, the credentials of the
-registrar of the zone above, C<parent>, the name above the domain,
-C<nameserver>, the name that the C<NS> record names, and C<glue>, the address
-of the nameserver where its name is inside the zone, as C<ns1> of a guest that
-holds its own zone is.  The nameserver is the authority, or C<ns1> of the
-server of the domain, which is the name that F<pdns.zone.tt> gives its own
-nameserver.  The address of C<ns1> is the address of the A record of the
-domain, as C<publication> says.
+registrar of the zone above, and C<parent>, C<nameserver> and C<glue>, as
+C<delegation> says.  The address of C<ns1> is the address of the A record of
+the domain, as C<publication> says.
 
 Where the registrar of C<type> holds the zone, it asks C<zone_unmanaged>.  Where
 that is true, it sets C<unmanaged>, and the guest publishes nothing in the zone
@@ -1079,19 +1091,130 @@ sub enrich {
     my %publication = $self->publication( %opts, own_zone => $holder eq $domain );
     return ( %opts, %publication ) unless $delegated;
 
-    # The guest itself answers at the address that its A record publishes.
-    my $nameserver = $holder eq $server ? "ns1.$server"         : $holder;
-    my $glue       = $holder eq $server ? $publication{address} : $address;
-    my $in_zone    = Provisioner::Utils::in_zone( $nameserver, $domain );
-    die "$domain is delegated to $nameserver, which is inside its zone, and the installation gave $holder no address to publish for it.  Give it an address of the pool.\n"
-      if $in_zone && !$glue;
+    my %delegation = $self->delegation( $domain, holder => $holder, address => $publication{address}, ipmap => $opts{ipmap} );
+    die "$domain is delegated to $delegation{nameserver}, which is inside its zone, and the installation gave $holder no address to publish for it.  Give it an address of the pool.\n"
+      if Provisioner::Utils::in_zone( $delegation{nameserver}, $domain ) && !$delegation{glue};
 
-    $opts{upstream}   = { $self->parent_credentials( %opts, domain => $domain ) };
-    $opts{parent}     = ( split m/[.]/, $domain, 2 )[1] // $domain;
-    $opts{nameserver} = $nameserver;
-    $opts{glue}       = $in_zone ? $glue : undef;
+    $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };
+    return ( %opts, %delegation, %publication );
+}
 
-    return ( %opts, %publication );
+=head2 $recipe->delegation($domain, %opts)
+
+What the zone above holds to delegate the zone of C<$domain>, which the pdns of
+C<$opts{holder}> holds.  See L</The zone above delegates the zone>.
+
+=over 4
+
+=item domain - Str - the domain
+
+=item holder - Str - the guest whose pdns holds the zone, as C<authority_of> names it
+
+=item address - Str|Undef - the address of the A record of the domain
+
+=item ipmap - HashRef|Undef - the address of each guest of the installation
+
+=back
+
+The nameserver is the holder, or C<ns1> of the server of the domain where the
+server holds the zone itself, which is the name that F<pdns.zone.tt> gives its
+own nameserver.  Its glue is C<$opts{address}> for C<ns1>, because the guest
+answers at the address that its A record publishes, and the address of the
+holder in C<$opts{ipmap}> otherwise.  A nameserver outside the zone needs no
+glue.  C<enrich> gives these to the templates, which delegate the zone, and
+C<undelegation> takes back what they wrote.
+
+Returns C<parent>, the name above the domain, C<nameserver>, the name that the
+C<NS> record names, and C<glue>, the address of the nameserver where its name is
+inside the zone and the address is known, or undef, as a list of key and value
+pairs.
+
+    my %delegation = $recipe->delegation( 'web.lab.example.test', holder => 'web.lab.example.test', address => '192.0.2.6' );
+
+=cut
+
+sub delegation ( $, $domain, %opts ) {
+    my $holder     = $opts{holder};
+    my $server     = Provisioner::Cookbook->machine_of($domain);
+    my $nameserver = $holder eq $server ? "ns1.$server"  : $holder;
+    my $glue       = $holder eq $server ? $opts{address} : ( $opts{ipmap} // {} )->{$holder};
+
+    return (
+        parent     => ( split m/[.]/, $domain, 2 )[1] // $domain,
+        nameserver => $nameserver,
+        glue       => Provisioner::Utils::in_zone( $nameserver, $domain ) ? $glue : undef,
+    );
+}
+
+=head2 $recipe->undelegation($domain)
+
+How F<bin/destroy> takes the delegation of the zone of C<$domain> back out of
+the zone above, in the form of a revocation, as C<revoke_grant()> in
+L<Provisioner::Recipe> says, with the C<guest> to run it on.
+
+The guest is the server of C<$domain>, because the guest wrote the delegation,
+and the shortcut of the registrar of the zone above, with its credentials, is
+on it.  The command is F<scripts/publish_dns_records> C<--undelegate>, with the
+arguments that the fragment gave C<--delegate>, from C<delegation>.  The glue
+is the address that the configuration gives the A record of the domain, or its
+address in C<assignments()> of L<Provisioner::IPPool>.  Where neither is known,
+the command takes back the C<NS> record alone, because it deletes only what has
+the content that it is given.
+
+Returns undef where C<enrich> wrote no delegation: where no pdns of this
+installation holds the zone, under a reserved TLD, and for a domain of fewer
+than three labels.
+
+Returns HashRef, with C<guest>, C<command>, C<doing>, C<done> and C<stays>, or
+undef.  Dies where a name is not a domain, as C<checked_names()> of
+L<Provisioner::Recipe::pdns> says, or the glue is not an address.
+
+    my $undelegation = $recipe->undelegation('web.lab.example.test');
+
+=cut
+
+sub undelegation ( $self, $domain ) {
+    $domain = Provisioner::Utils::dns_name($domain);
+    my $holder = $self->authority_of($domain) // return;
+    return if Provisioner::Utils::reserved_tld($domain) || ( $domain =~ tr/.// ) < 2;
+
+    my $ipmap      = Provisioner::IPPool::assignments();
+    my $address    = $self->configuration_of($domain)->{address} // $ipmap->{$domain};
+    my %delegation = $self->delegation( $domain, holder => $holder, address => $address, ipmap => $ipmap );
+    my @glue       = grep { defined } $delegation{glue};
+
+    # Each of them goes into a command that root runs on the guest.
+    Provisioner::Cookbook->load('pdns')->checked_names( $domain, $delegation{nameserver} );
+    die "The glue of $delegation{nameserver}, '$glue[0]', is not an address\n" if @glue && !Trog::Utils::is_ipv4( $glue[0] );
+
+    my $command = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$domain", $domain, $delegation{nameserver}, @glue );
+    return {
+        guest   => Provisioner::Cookbook->machine_of($domain),
+        command => $command,
+        doing   => "remove the delegation of $domain from the zone above",
+        done    => "Removed the delegation of $domain from the zone above",
+        stays   => "the zone $delegation{parent} still delegates $domain to $delegation{nameserver}.  Run this where the shortcut of that zone is, or delete the records by hand: $command",
+    };
+}
+
+=head2 $recipe->zones_held_by($guest)
+
+The domains of this installation whose zone the pdns of C<$guest> holds,
+because their registrar names it as their C<authority>.  They are the domains
+that C<delegated_to> says are delegated to C<$guest>, so not C<$guest> itself,
+nor a domain that is layered onto it.  It reads the configuration, and does not
+ask the guest.
+
+Returns the domains, sorted, as a list.
+
+    my @domains = $recipe->zones_held_by('ns.example.test');
+
+=cut
+
+sub zones_held_by ( $self, $guest ) {
+    my $name = Provisioner::Utils::dns_name($guest);
+    my @held = sort grep { local ($_) = $_; ( $self->delegated_to($_) // q{} ) eq $name } Provisioner::Cookbook->domains();
+    return @held;
 }
 
 =head2 $recipe->generate_files($output_dir, %vars)

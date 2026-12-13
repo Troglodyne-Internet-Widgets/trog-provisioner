@@ -37,6 +37,7 @@ destroy - remove a provisioned VM
     destroy vm.example.com
     destroy --purge --hypervisor hv1 vm.example.com
     destroy --purge --purge-data vm.test
+    destroy --undelegate-zones ns.example.com
 
 =head1 OPTIONS
 
@@ -75,6 +76,20 @@ C<--purge> does not include this option.  Do not use it on a domain that you
 will restore.  The data directory of a real domain is where its backups come
 back from.  The option is for throwaway guests, and the teardown of the
 provisioning-recipes skill passes it for them.
+
+=item B<--undelegate-zones>
+
+Destroy a guest that is the authority of other domains.  Such a guest runs
+pdns and holds the zones of the domains whose registrar names it as their
+C<authority>, and the zone above each of them delegates it to the guest.
+Without this option, destroy refuses such a guest, and names those domains,
+because each would stay delegated to a nameserver that is gone.  With it,
+destroy first takes the delegation of each of them out of the zone above, on
+the guest of that domain, and then destroys the guest.
+
+The domains come from the configuration, not from the guest.  Name another
+authority for them before they are built again, because a build delegates the
+zone to the authority that the configuration names.
 
 =item B<--orphans>
 
@@ -134,8 +149,11 @@ Say what destroy will remove, and remove nothing.
 
 =head1 DESCRIPTION
 
-destroy undoes what C<provision> did.  It stops and undefines the VM, destroys
-its disks, and removes the authorized keys that were added for it.  It undoes
+destroy undoes what C<provision> did.  First, while the guest is still up, it
+takes the delegation of the zone of the domain out of the zone above, where a
+pdns of this installation holds the zone.  That is the C<NS> record and the
+glue that the guest wrote there.  See C<undelegate>.  Then it stops and
+undefines the VM, destroys its disks, and removes the authorized keys that were added for it.  It undoes
 what the recipes of the domain changed on other machines, last change first,
 through L<Trog::Steps>.  For a runner, that is its key and its account on each
 hypervisor.  A change that cannot be undone gets a warning that says what
@@ -150,19 +168,20 @@ sub main {
 
     umask oct('022');
 
-    my ( $purge, $purge_data, $orphans, $backups, $dryrun, $hv_name, $domain_dir, $hvconf, $credentials, $help );
+    my ( $purge, $purge_data, $undelegate_zones, $orphans, $backups, $dryrun, $hv_name, $domain_dir, $hvconf, $credentials, $help );
     GetOptionsFromArray(
         \@args,
-        'domaindir=s'  => \$domain_dir,
-        'purge'        => \$purge,
-        'purge-data'   => \$purge_data,
-        'orphans'      => \$orphans,
-        'backups'      => \$backups,
-        'dryrun'       => \$dryrun,
-        'hypervisor=s' => \$hv_name,
-        'hvconf=s'     => \$hvconf,
-        'credentials'  => \$credentials,
-        'help'         => \$help,
+        'domaindir=s'      => \$domain_dir,
+        'purge'            => \$purge,
+        'purge-data'       => \$purge_data,
+        'undelegate-zones' => \$undelegate_zones,
+        'orphans'          => \$orphans,
+        'backups'          => \$backups,
+        'dryrun'           => \$dryrun,
+        'hypervisor=s'     => \$hv_name,
+        'hvconf=s'         => \$hvconf,
+        'credentials'      => \$credentials,
+        'help'             => \$help,
     ) or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $help;
 
@@ -181,6 +200,10 @@ sub main {
     $domain =~ s/\///g;
     pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => 'That is not a domain' )
       if $domain =~ m/\A[.]*\z/;
+
+    # Before anything changes, and from the configuration, so that a refusal
+    # needs no hypervisor and no guest.
+    my @held = held_zones( $domain, $undelegate_zones );
 
     # A domain that no hypervisor holds is not always a mistake.  A guest that
     # shares the machine of another domain never had a VM of its own.  We still
@@ -220,6 +243,12 @@ sub main {
     # undefine.  delete_volume only warns and returns false.
     my $failure;
     eval {
+        # 0. Take the delegations out of the zones above: of each zone that
+        # this guest holds for another domain, on the guest of that domain,
+        # and of its own zone.  Before the VM goes, because the guest of the
+        # domain holds the shortcut of the zone above that wrote it.
+        foreach my $zone ( @held, $domain ) { undelegate( $zone, $dryrun ) }
+
         # 1. Stop and undefine the VM
         #
         # Only if there is one.  A domain that nothing hosts has no VM and no
@@ -422,6 +451,56 @@ sub revoke_grants {
         }
     }
     return $revoked;
+}
+
+=head2 held_zones($domain, $undelegate_zones)
+
+The domains whose zone the guest of C<$domain> holds as their authority, as
+C<zones_held_by()> of L<Provisioner::Recipe::registrar> finds them in the
+configuration.  Destroying the guest leaves each of them delegated to a
+nameserver that is gone.  So it dies, and names them, unless
+C<$undelegate_zones> is true.  Then it says that their zones go with the guest.
+
+Returns the domains, sorted, as a list.  Dies when there are any and
+C<$undelegate_zones> is false.
+
+=cut
+
+sub held_zones {
+    my ( $domain, $undelegate_zones ) = @_;
+
+    my @held = Provisioner::Cookbook->load('registrar')->zones_held_by($domain) or return;
+    my $list = join( q{}, map { "  $_\n" } @held );
+    die "$domain holds the zones of these domains, as the authority of their registrar:\n$list" . "Destroying it leaves each of them delegated to a nameserver that is gone.\n" . "Name another authority for them first, or run this again with --undelegate-zones to take each delegation out of the zone above.\n"
+      unless $undelegate_zones;
+
+    print "$domain holds the zones of these domains, which go with it, so each delegation comes out of the zone above:\n$list";
+    return @held;
+}
+
+=head2 undelegate($domain, $dryrun)
+
+Takes the delegation of the zone of C<$domain> out of the zone above: the
+C<NS> record and the glue that the postrun of its guest wrote there.  It runs
+what C<undelegation()> of L<Provisioner::Recipe::registrar> says, through
+C<as_root_on>, on the guest of the domain, which holds the credentials of the
+zone above.  So it warns and goes on when the guest is not up.  It warns and
+goes on, too, when the registrar dies on the configuration of C<$domain>.
+
+Returns 1 when it removed the delegation, and 0 otherwise, also where there is
+none: under a reserved TLD, and where no pdns of this installation holds the
+zone.
+
+=cut
+
+sub undelegate {
+    my ( $domain, $dryrun ) = @_;
+
+    my $undelegation = eval { Provisioner::Cookbook->load('registrar')->undelegation($domain) };
+    warn "Could not say how the zone above delegates $domain, so the delegation stays: $@" if $@;
+    return 0 unless $undelegation;
+
+    return as_root_on( @{$undelegation}{qw(guest command)}, dryrun => $dryrun, map { $_ => $undelegation->{$_} } qw{doing done stays} );
 }
 
 =head2 as_root_on($guest, $command, %how)
