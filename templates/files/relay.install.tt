@@ -12,3 +12,10 @@ install -d -o root -g root -m 0700 [% ban_dir %]
 install -d -o root -g root -m 0750 /etc/ufw/after.init.d
 install -o root -g root -m 0750 [% relay_name %].bans [% ban_hook %]
 install -D -o root -g root -m 0755 relay.reboot-check /etc/provisioner/reboot-checks.d/[% relay_name %]-[% domain %]
+install -o root -g root -m 0644 relay-issue.conf /etc/tmpfiles.d/relay-issue.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/relay-issue.conf
+install -o root -g root -m 0644 relay-issue-clean.service /etc/systemd/system/relay-issue-clean.service
+install -o root -g root -m 0644 relay-issue-clean.timer /etc/systemd/system/relay-issue-clean.timer
+systemctl daemon-reload
+systemctl enable relay-issue-clean.timer
+[% script_dir %]/queue_postrun_task systemctl start relay-issue-clean.timer

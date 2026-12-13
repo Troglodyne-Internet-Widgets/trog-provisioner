@@ -18,6 +18,12 @@ use Test::NoWarnings;
 use Test::Fatal      qw{exception};
 use Test::MockModule qw{strict};
 
+use File::Temp();
+use File::Slurper::Temp();
+use File::Which();
+use IPC::Run3();
+use Time::HiRes();
+
 use FindBin::libs;
 
 use Provisioner::Cookbook();
@@ -100,6 +106,80 @@ subtest 'a guest behind a relay bans through it with what the relay issued' => s
         },
         'an action named for the relay, and the key and the host key beside the files that the relay issued'
     );
+};
+
+subtest 'a secret that the relay issues is written into a directory of its own' => sub {
+    is( $Provisioner::RelayRecipe::ISSUE_DIR, '/run/relay-issue', 'which is on the tmpfs of /run' );
+    is_deeply(
+        Bare::Relay->issue_by_file( { guest => 'relay.test.test', client => 'web.test.test' }, '/bogus/relay_client register web.test.test', 'key.b64' ),
+        {
+            guest   => 'relay.test.test',
+            command => '/bogus/relay_client register web.test.test --key-file /run/relay-issue/barerelay-web.test.test.key.b64',
+            file    => '/run/relay-issue/barerelay-web.test.test.key.b64',
+        },
+        'and the file is named for the relay, the client and the secret'
+    );
+
+    my $nginxrelay = Provisioner::Cookbook->load('nginxrelay');
+    my %opts       = $nginxrelay->enrich( modules => [qw{ubuntu nginx nginxrelay}] );
+    is( $opts{issue_dir}, '/run/relay-issue', 'the templates get the directory' );
+    is( $opts{issue_age}, '1m',               'and how old a file there grows before the sweep removes it' );
+
+    my %files = Bare::Relay->template_files;
+    is( $files{'relay.issue.tmpfiles.tt'},      'relay-issue.conf',          'the relay installs a configuration of systemd-tmpfiles for the directory' );
+    is( $files{'relay.issue-clean.service.tt'}, 'relay-issue-clean.service', 'a service that sweeps it' );
+    is( $files{'relay.issue-clean.timer.tt'},   'relay-issue-clean.timer',   'and a timer that runs the sweep' );
+    foreach my $name (qw{nginxrelay mailrelay}) {
+        is_deeply( [ Provisioner::Cookbook->load($name)->tests ], [ 'relay.tt', "$name.tt" ], "$name runs the guest test of what every relay shares, and its own" );
+    }
+};
+
+# systemd-tmpfiles reads the configuration as the relay does, here on a
+# directory of the test, and with an age of a second, so as not to wait a
+# minute.  systemd-tmpfiles takes the newest of the atime, the mtime and the
+# ctime of a file as its age, and the ctime cannot be set back.
+subtest 'the sweep removes a file older than the age, and keeps a newer one' => sub {
+    my $tmpfiles = File::Which::which('systemd-tmpfiles');
+    plan skip_all => 'no systemd-tmpfiles here to read the configuration' unless $tmpfiles;
+
+    my $tmp    = File::Temp::tempdir( CLEANUP => 1 );
+    my $dir    = "$tmp/relay-issue";
+    my $recipe = Provisioner::Cookbook->load( 'nginxrelay', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => '/bogus', distro => 'ubuntu', target_packager => 'deb' );
+    File::Slurper::Temp::write_text( "$tmp/relay-issue.conf", $recipe->render_raw( 'files/relay.issue.tmpfiles.tt', issue_dir => $dir, issue_age => '1s' ) );
+
+    my ( $out, $err );
+  SKIP: {
+        # The directory is root's, and only root can give it to root.
+        skip 'only root can make the directory as the relay does; the guest test of relay asserts it there', 2 if $>;
+        IPC::Run3::run3( [ $tmpfiles, '--create', "--prefix=$dir", "$tmp/relay-issue.conf" ], \undef, \$out, \$err );
+        is( $? >> 8, 0, 'systemd-tmpfiles creates the directory' ) or diag $out, $err;
+        is( ( stat $dir )[2] & oct 7777, oct 700, 'which only its owner can enter' );
+    }
+    mkdir( $dir, oct 700 ) or die "Cannot make $dir: $!" unless -d $dir;
+
+    File::Slurper::Temp::write_text( "$dir/left.key.b64", 'not-a-secret' );
+    Time::HiRes::sleep(2);
+    File::Slurper::Temp::write_text( "$dir/issuing.key.b64", 'not-a-secret' );
+    IPC::Run3::run3( [ $tmpfiles, '--clean', "--prefix=$dir", "$tmp/relay-issue.conf" ], \undef, \$out, \$err );
+    is( $? >> 8, 0, 'systemd-tmpfiles sweeps the directory' ) or diag $out, $err;
+    ok( !-e "$dir/left.key.b64",   'a file that a run left there is removed' );
+    ok( -e "$dir/issuing.key.b64", 'and one that is younger than the age is kept, so a secret being issued is not swept' );
+};
+
+# systemd reads the units, because a unit that systemd ignores sweeps nothing.
+subtest 'systemd takes the service and the timer of the sweep' => sub {
+    my $analyze = File::Which::which('systemd-analyze');
+    plan skip_all => 'no systemd-analyze here to read the units' unless $analyze;
+
+    my $tmp    = File::Temp::tempdir( CLEANUP => 1 );
+    my $recipe = Provisioner::Cookbook->load( 'nginxrelay', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => '/bogus', distro => 'ubuntu', target_packager => 'deb' );
+    my %vars   = ( issue_dir => '/run/relay-issue', issue_age => '1m' );
+    foreach my $unit (qw{service timer}) {
+        File::Slurper::Temp::write_text( "$tmp/relay-issue-clean.$unit", $recipe->render_raw( "files/relay.issue-clean.$unit.tt", %vars ) );
+    }
+    IPC::Run3::run3( [ $analyze, 'verify', '--man=no', "$tmp/relay-issue-clean.timer", "$tmp/relay-issue-clean.service" ], \undef, \my $out, \my $err );
+    is( $? >> 8, 0, 'systemd-analyze verify takes both' ) or diag $out, $err;
+    like( $err // q{}, qr/\A\s*\z/, 'and says nothing about either' );
 };
 
 Test::NoWarnings::had_no_warnings();

@@ -44,9 +44,10 @@ L<Provisioner::RelayRecipe>.
 =head2 Mail out
 
 When the guest is built, C<relay_client mail register> makes a login for its
-domain, with a new password that it prints and does not keep.  The guest
-places the password as a grant.  F</etc/postfix/mailrelay.d> keeps the hash,
-for dovecot, which checks the logins for postfix and does nothing else.  It
+domain, with a new password that it does not keep.  It writes the password to
+a file, which C<bin/provision> reads and removes, and prints nothing, so the
+password is in no log of a run.  The guest places the password as a grant.
+F</etc/postfix/mailrelay.d> keeps the hash, for dovecot, which checks the logins for postfix and does nothing else.  It
 also keeps the senders that each login owns, which is every address in its
 domain.  So a guest cannot send as another domain through this relay.
 
@@ -435,6 +436,10 @@ a port of its own, mapped to the port of the guest.  See L</Mail clients>.
 
 =back
 
+Each command writes its secret to a file in F</run> of the relay, which
+C<file> of the issue names, and prints nothing, as C<issue_by_file> of
+L<Provisioner::RelayRecipe> says.
+
 Returns a map from each path to how to issue it, as a list of paths and hash
 references.
 
@@ -449,7 +454,7 @@ sub registration_files {
 
     my %password = (
         $self->password_path($client) => {
-            issue => { guest => $grant->{guest}, command => join( q{ }, "$script register $client", $terms{address} // () ) },
+            issue => $self->issue_by_file( $grant, join( q{ }, "$script register $client", $terms{address} // () ), 'password' ),
             owner => 'root:root',
             mode  => '0600',
         }
@@ -471,10 +476,7 @@ sub registration_files {
     return (
         %password,
         $self->key_path($client) => {
-            issue => {
-                guest   => $grant->{guest},
-                command => join( q{ }, "$script register-clients", $client, $address, @{ $terms{names} }, @ports ),
-            },
+            issue => $self->issue_by_file( $grant, join( q{ }, "$script register-clients", $client, $address, @{ $terms{names} }, @ports ), 'key.b64' ),
             owner => 'root:root',
             mode  => '0600',
         },
@@ -577,7 +579,8 @@ sub guest_secrets {
 }
 
 sub tests {
-    return qw{mailrelay.tt};
+    my ($self) = @_;
+    return ( $self->SUPER::tests(), qw{mailrelay.tt} );
 }
 
 1;

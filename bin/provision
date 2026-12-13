@@ -419,9 +419,12 @@ it, and C<command> is a shell command that root runs there.  The command prints
 the secret, and prints nothing when it fails.  What it writes to standard
 error is discarded.  With C<file>, an absolute path on that guest, the command
 writes the secret to that file instead, and what it prints is discarded too.
-This reads the file when the command succeeds, and removes it in any case.  So
-the command prints no secret when an operator runs it by hand.  Returns the
-secret.
+This removes what an earlier run left in the file, reads the file when the
+command succeeds, and removes it in any case: the shell on that guest removes
+it whenever it ends, also when it is hung up, interrupted or terminated, or
+when the connection drops.  So the command prints no secret when an operator runs
+it by hand, and the secret is on that guest only while this asks for it.
+Returns the secret.
 
 Dies when no hypervisor runs that guest, or the command prints nothing, or
 more than one line.  The guest that issues it must be up first.
@@ -444,7 +447,18 @@ sub issue_secret {
     if ( defined( my $file = $issue->{file} ) ) {
         die "$domain needs a secret at $path from $issuer in the file $file, which is not an absolute path of plain characters\n"
           unless $file =~ m{\A/[[:alnum:]_.@/-]+\z};
-        $command = "( $command ) >/dev/null && cat -- '$file'; rm -f -- '$file'";
+
+        # The EXIT trap removes the file however the shell ends, and the
+        # other traps make a hangup, an interrupt, a broken pipe or a
+        # termination end it through EXIT; only SIGKILL escapes, which the
+        # sweep of the relay is for.  A dropped connection without a tty
+        # signals nothing: the shell runs on until the command ends, and
+        # then EXIT removes the file.  The path has no quote in it, so the
+        # single quotes inside the double ones of the trap hold all of it.
+        # The first rm takes what an earlier run left, so cat reads only
+        # what this command wrote.
+        my $remove = "rm -f -- '$file'";
+        $command = qq{trap "$remove" EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 141' PIPE; trap 'exit 143' TERM; $remove; ( $command ) >/dev/null && cat -- '$file'};
     }
     my $secret = $guest->capture_sudo( qw{sh -c}, "exec 2>/dev/null; $command" ) // q{};
     chomp $secret;

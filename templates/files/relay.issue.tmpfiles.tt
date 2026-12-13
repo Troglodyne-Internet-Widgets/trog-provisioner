@@ -1,0 +1,4 @@
+# Written by Provisioner::RelayRecipe.  The secrets that the relay issues pass
+# through this directory.  systemd-tmpfiles makes it at each boot, and
+# relay-issue-clean.timer removes from it what is older than the age.
+d [% issue_dir %] 0700 root root [% issue_age %]

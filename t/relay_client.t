@@ -17,6 +17,7 @@ use Test::More;
 use Test::Fatal      qw{exception};
 use Capture::Tiny    qw{capture};
 use Test::MockModule qw{strict};
+use File::Find();
 use File::Temp();
 use File::Slurper();
 use File::Slurper::Temp();
@@ -125,9 +126,59 @@ subtest 'main: a relay that is neither, or no command, is refused' => sub {
     is_deeply( \@ran, [], 'and none of them ran anything' );
 };
 
+# A signal that ends the client after ssh-keygen made a key, and before the
+# client handed it over, must not leave the private half in the temporary
+# directory where ssh-keygen wrote it.  The client runs in a child, which the
+# fake ssh-keygen signals.  The child ends as the script does, through exit
+# and END, where File::Temp removes what it made.
+subtest 'run_main: a hangup or a termination while a key is made leaves no key behind' => sub {
+    foreach my $signal (qw{HUP TERM}) {
+        fresh_relay('nginx');
+        my $tmp  = File::Temp::tempdir( CLEANUP => 1 );
+        my $file = key_file();
+        my $pid  = fork // die "Cannot fork: $!";
+        if ( !$pid ) {
+            local $ENV{TMPDIR} = $tmp;
+            $files->redefine(
+                run => sub {
+                    my (@command) = @_;
+                    my ($key)     = map { $command[ $_ + 1 ] } grep { $command[$_] eq '-f' } 0 .. $#command;
+                    if ( $command[0] eq 'ssh-keygen' ) {
+                        File::Slurper::Temp::write_text( $key,       "PRIVATE KEY\n" );
+                        File::Slurper::Temp::write_text( "$key.pub", "ssh-ed25519 AAAAbogus bans of $DOMAIN\n" );
+                        kill( $signal, $$ );
+                    }
+                    return ( q{}, 1 );
+                }
+            );
+            my $ended = eval { Trog::RelayClient::run_main( 'nginx', 'register', $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', $file ); 1 };
+            exit( !$ended && $@ =~ m/SIG$signal/ ? 3 : 4 );
+        }
+        waitpid( $pid, 0 );
+        is( $? >> 8, 3, "SIG$signal ends the client through die, as a signal that it catches" ) or diag "it ended with $?";
+        my @left;
+        File::Find::find( { wanted => sub { push( @left, $File::Find::name ) unless $File::Find::name eq $tmp }, no_chdir => 1 }, $tmp );
+        is_deeply( \@left, [], 'and the temporary directory of the key is gone' );
+    }
+};
+
 # Where register writes the key that it issues, in a directory of its own.
 sub key_file {
     return File::Temp::tempdir( CLEANUP => 1 ) . '/issued.key.b64';
+}
+
+# The secret in $file, after asserting that the command which wrote it, and
+# printed $out and $err, kept it to that file: one line, that root alone
+# reads, and on neither stream.
+sub issued {
+    my ( $file, $out, $err ) = @_;
+    my $secret = -e $file ? File::Slurper::read_text($file) : q{};
+    isnt( $secret, q{}, 'it writes the secret to the key file' );
+    unlike( $secret, qr/\n/, 'on one line, which is what bin/provision takes from it' );
+    is( ( ( stat $file )[2] // 0 ) & oct 7777, oct 600, 'which root alone reads' );
+    is( $out,                                  q{},     'and it prints nothing, so the secret stays out of logs and transcripts' );
+    ok( length $secret && index( $out . $err, $secret ) < 0, 'on either stream' );
+    return $secret;
 }
 
 subtest 'nginx register: a domain registers each name, for TLS and for plain HTTP, and gets a key' => sub {
@@ -135,15 +186,10 @@ subtest 'nginx register: a domain registers each name, for TLS and for plain HTT
     my $file  = key_file();
     my ( $out, $err, $rc ) = register( $DOMAIN, '192.0.2.10:8443', '192.0.2.10:8080', @NAMES, '--key-file', $file );
 
-    is( $rc,                                                 0,                                                                             'it exits 0' ) or diag $err;
-    is( File::Slurper::read_text("$relay/$DOMAIN.tls.map"),  "public.web.test.test 192.0.2.10:8443;\nwww.customer.test 192.0.2.10:8443;\n", 'each name goes to the TLS port of the guest by its SNI name' );
-    is( File::Slurper::read_text("$relay/$DOMAIN.http.map"), "public.web.test.test 192.0.2.10:8080;\nwww.customer.test 192.0.2.10:8080;\n", 'and to its HTTP port by its Host header' );
-    my $key = -e $file ? File::Slurper::read_text($file) : q{};
-    is( MIME::Base64::decode_base64($key), "PRIVATE KEY\n", 'it writes the private half of the key to the key file, in base64' );
-    unlike( $key, qr/\n/, 'on one line, which is what bin/provision takes from it' );
-    is( ( ( stat $file )[2] // 0 ) & oct 7777, oct 600, 'which root alone reads' );
-    is( $out,                                  q{},     'and it prints nothing, so the key stays out of logs and transcripts' );
-    ok( index( $out . $err, MIME::Base64::encode_base64( "PRIVATE KEY\n", q{} ) ) < 0, 'on either stream' );
+    is( $rc,                                                        0,                                                                             'it exits 0' ) or diag $err;
+    is( File::Slurper::read_text("$relay/$DOMAIN.tls.map"),         "public.web.test.test 192.0.2.10:8443;\nwww.customer.test 192.0.2.10:8443;\n", 'each name goes to the TLS port of the guest by its SNI name' );
+    is( File::Slurper::read_text("$relay/$DOMAIN.http.map"),        "public.web.test.test 192.0.2.10:8080;\nwww.customer.test 192.0.2.10:8080;\n", 'and to its HTTP port by its Host header' );
+    is( MIME::Base64::decode_base64( issued( $file, $out, $err ) ), "PRIVATE KEY\n",                                                               'and the key file holds the private half of the key, in base64' );
     my $authorized = File::Slurper::read_text("$relay/authorized_keys.root");
     my $command    = qr/command="\S+\/relay_ban[ ]nginxrelay-bans[ ]\Q$DOMAIN\E"/;
     my $options    = qr/restrict,from="192[.]0[.]2[.]10",$command/;
@@ -336,11 +382,23 @@ subtest 'nginx register: a media name goes to the media server of the relay, whi
 
 subtest 'nginx media-key: the media key runs cert for its domain, from its guest alone' => sub {
     my $relay = fresh_relay('nginx');
-    my ($out) = client( 'nginx', 'media-key', $DOMAIN, '192.0.2.10' );
-    is( MIME::Base64::decode_base64($out), "PRIVATE KEY\n", 'it prints the private half of the key, in base64' );
-    my $command = qr/command="\S+\/relay_client[ ]nginx[ ]cert[ ]\Q$DOMAIN\E"/;
-    like( File::Slurper::read_text("$relay/authorized_keys.root"),                       qr/^restrict,from="192[.]0[.]2[.]10",$command[ ]/m, 'and root takes the public half for cert alone' );
-    like( exception { Trog::RelayClient::main( 'nginx', 'media-key', $DOMAIN, 'web' ) }, qr/\Ausage:/,                                       'the address must be an IPv4 address' );
+    my $file  = key_file();
+    my ( $out, $err, $rc ) = client( 'nginx', 'media-key', $DOMAIN, '192.0.2.10', '--key-file', $file );
+    is( $rc,                                                        0,               'it exits 0' ) or diag $err;
+    is( MIME::Base64::decode_base64( issued( $file, $out, $err ) ), "PRIVATE KEY\n", 'and the key file holds the private half of the key, in base64' );
+    my $command    = qr/command="\S+\/relay_client[ ]nginx[ ]cert[ ]\Q$DOMAIN\E"/;
+    my $authorized = -e "$relay/authorized_keys.root" ? File::Slurper::read_text("$relay/authorized_keys.root") : q{};
+    like( $authorized,                                                                                             qr/^restrict,from="192[.]0[.]2[.]10",$command[ ]/m, 'and root takes the public half for cert alone' );
+    like( exception { Trog::RelayClient::main( 'nginx', 'media-key', $DOMAIN, 'web', '--key-file', key_file() ) }, qr/\Ausage:/,                                       'the address must be an IPv4 address' );
+
+    # media-key does nothing but issue the key, so a run that cannot hand it
+    # over must not make one either: that would replace the key of the guest.
+    @ran = ();
+    ( $out, $err, $rc ) = client( 'nginx', 'media-key', $DOMAIN, '192.0.2.10' );
+    like( $err, qr/\Ausage:/, 'without a key file, it is refused' );
+    is( $out, q{}, 'and prints nothing' );
+    ok( !( grep { m/\Assh-keygen/ } @ran ), 'and makes no key' );
+    like( ( client( qw{nginx media-key}, $DOMAIN, qw{192.0.2.10 --key-file relative.key} ) )[1], qr/\Ausage:/, 'and so is a key file that is not an absolute path' );
 };
 
 subtest 'nginx cert: a guest installs the certificate of its media name' => sub {
@@ -392,8 +450,9 @@ subtest 'nginx cert: a guest installs the certificate of its media name' => sub 
 subtest 'nginx release: a release takes the media names, their certificates and the media key' => sub {
     my $relay = fresh_relay('nginx');
     register( $DOMAIN, qw{192.0.2.10:8443 192.0.2.10:8080 --media}, $MEDIA );
-    client( 'nginx', 'media-key', $DOMAIN, '192.0.2.10' );
+    client( 'nginx', 'media-key', $DOMAIN, '192.0.2.10', '--key-file', key_file() );
     cert( "install $MEDIA", $PEM );
+    ok( -e "$relay/$DOMAIN.media.pub", 'the domain has a media key to lose' );
 
     my ( undef, undef, $rc ) = client( 'nginx', 'release', $DOMAIN );
     is( $rc, 0, 'it exits 0' );
@@ -465,10 +524,11 @@ subtest 'the servers listen where the client sends their names' => sub {
 subtest 'mail register: a domain registers a login for the relay, and releases it' => sub {
     my $relay = fresh_relay('mail');
 
-    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN, '192.0.2.10' );
+    my $file = key_file();
+    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN, '192.0.2.10', '--key-file', $file );
     is( $rc, 0, 'it exits 0' ) or diag $err;
-    chomp( my $password = $out );
-    like( $password, qr/\A[[:xdigit:]]{48}\z/, 'and prints a password on one line' );
+    my $password = issued( $file, $out, $err );
+    like( $password, qr/\A[[:xdigit:]]{48}\z/, 'and the key file holds a password' );
 
     is( File::Slurper::read_text("$relay/mail.passwd"), "$DOMAIN:{ARGON2ID}hash-of-$password\n", 'dovecot gets a login named for the domain, with the hash that doveadm made of the password, which is not kept' );
     ok( ( grep { $_ eq 'setsid --wait doveadm pw -s ARGON2ID' } @ran ), 'doveadm reads the password on its input, away from the terminal, and not on its command line' );
@@ -479,11 +539,11 @@ subtest 'mail register: a domain registers a login for the relay, and releases i
     is( File::Slurper::read_text("$relay/mail.recipients"),    "\@$DOMAIN OK\n",                 'for any recipient there, which the catchall of the guest delivers' );
     is_deeply( [ grep { m/\A(?:systemctl)/ } @ran ], ['systemctl reload postfix'], 'and postfix reads the tables again' );
 
-    client(qw{mail register other.test.test 192.0.2.11});
-    my ($second) = client( 'mail', 'register', $DOMAIN, '192.0.2.12' );
-    my @logins   = map { ( split m/:/, $_, 2 )[0] } split m/\n/, File::Slurper::read_text("$relay/mail.passwd");
+    client( qw{mail register other.test.test 192.0.2.11 --key-file}, key_file() );
+    client( 'mail', 'register', $DOMAIN, '192.0.2.12', '--key-file', $file );
+    my @logins = map { ( split m/:/, $_, 2 )[0] } split m/\n/, File::Slurper::read_text("$relay/mail.passwd");
     is_deeply( \@logins, [ 'other.test.test', $DOMAIN ], 'a second registration replaces the login of the domain, beside the others' );
-    isnt( $second, $out, 'with a new password' );
+    isnt( File::Slurper::read_text($file), $password, 'with a new password' );
 
     ( undef, undef, $rc ) = client( 'mail', 'release', $DOMAIN );
     is( $rc,                                             0,                                     'a release exits 0' );
@@ -494,12 +554,13 @@ subtest 'mail register: a domain registers a login for the relay, and releases i
 
 subtest 'mail register: a domain that only sends gets a login and no route in' => sub {
     my $relay = fresh_relay('mail');
-    client(qw{mail register other.test.test 192.0.2.11});
-    client( 'mail', 'register', $DOMAIN, '192.0.2.10' );
+    client( qw{mail register other.test.test 192.0.2.11 --key-file}, key_file() );
+    client( 'mail', 'register', $DOMAIN, '192.0.2.10', '--key-file', key_file() );
 
-    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN );
+    my $file = key_file();
+    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN, '--key-file', $file );
     is( $rc, 0, 'it exits 0 without an address' ) or diag $err;
-    chomp( my $password = $out );
+    my $password = issued( $file, $out, $err );
     like( File::Slurper::read_text("$relay/mail.passwd"),  qr/^\Q$DOMAIN\E:\{ARGON2ID\}hash-of-\Q$password\E$/m, 'the domain gets a login' );
     like( File::Slurper::read_text("$relay/mail.senders"), qr/^\@\Q$DOMAIN\E[ ]\Q$DOMAIN\E$/m,                   'which owns every sender in the domain' );
     foreach my $table (qw{relay_domains transport recipients}) {
@@ -507,21 +568,42 @@ subtest 'mail register: a domain that only sends gets a login and no route in' =
         like( File::Slurper::read_text("$relay/mail.$table"), qr/other[.]test[.]test/, 'and keep those of the others' );
     }
 
-    my ( undef, undef, $bad ) = client( 'mail', 'register', $DOMAIN, 'not-an-address' );
+    my ( undef, undef, $bad ) = client( 'mail', 'register', $DOMAIN, 'not-an-address', '--key-file', key_file() );
     isnt( $bad, 0, 'an address that is not one is still refused' );
+};
+
+subtest 'mail register: without a key file, it makes no password, and the domain keeps the one that it has' => sub {
+    my $relay = fresh_relay('mail');
+    client( 'mail', 'register', $DOMAIN, '192.0.2.10', '--key-file', key_file() );
+    my $passwd = File::Slurper::read_text("$relay/mail.passwd");
+
+    @ran = ();
+    my ( $out, $err, $rc ) = client( 'mail', 'register', $DOMAIN, '192.0.2.12' );
+    is( $rc,  0,   'it exits 0' ) or diag $err;
+    is( $out, q{}, 'and prints nothing' );
+    ok( !( grep { index( $_, 'doveadm' ) >= 0 } @ran ), 'and hashes no password' );
+    is( File::Slurper::read_text("$relay/mail.passwd"),    $passwd,                          'so the password that the guest holds still logs in' );
+    is( File::Slurper::read_text("$relay/mail.transport"), "$DOMAIN smtp:[192.0.2.12]:25\n", 'and the route in still follows the address' );
+
+    ( undef, $err, $rc ) = client(qw{mail register new.test.test 192.0.2.13});
+    is( $rc, 0, 'a domain with no login registers without one' ) or diag $err;
+    unlike( File::Slurper::read_text("$relay/mail.passwd"), qr/new[.]test[.]test/, 'and gets none' );
+
+    like( ( client( 'mail', 'register', $DOMAIN, '--key-file', 'relative.key' ) )[1], qr/\Ausage:/, 'a key file that is not an absolute path is refused' );
 };
 
 subtest 'mail register-clients: a domain registers the names of its mail clients, and gets a key for its bans' => sub {
     my $dir   = fresh_relay('mail');
     my @names = ( $DOMAIN, "mail.$DOMAIN" );
 
-    my ( $key, $said, $exit ) = client( 'mail', 'register-clients', $DOMAIN, $ADDRESS, @names, @PORTS );
+    my $file = key_file();
+    my ( $out, $said, $exit ) = client( 'mail', 'register-clients', $DOMAIN, $ADDRESS, @names, @PORTS, '--key-file', $file );
     is( $exit,                                                 0,                                                             'it exits 0' ) or diag $said;
     is( File::Slurper::read_text("$dir/$DOMAIN.port-993.map"), "mail.$DOMAIN 192.0.2.10:10993;\n$DOMAIN 192.0.2.10:10993;\n", 'each name goes to IMAP over TLS on the guest' );
     is( File::Slurper::read_text("$dir/$DOMAIN.port-465.map"), "mail.$DOMAIN 192.0.2.10:10465;\n$DOMAIN 192.0.2.10:10465;\n", 'and to submission over TLS' );
     is( File::Slurper::read_text("$dir/$DOMAIN.port-995.map"), "mail.$DOMAIN 192.0.2.10:10995;\n$DOMAIN 192.0.2.10:10995;\n", 'and to POP3 over TLS' );
     like( File::Slurper::read_text("$dir/ports/993.conf"), qr/^\s*listen[ ]993;$/m, 'and nginx listens on each port' );
-    is( MIME::Base64::decode_base64($key), "PRIVATE KEY\n", 'it prints the private half of the ban key, in base64' );
+    is( MIME::Base64::decode_base64( issued( $file, $out, $said ) ), "PRIVATE KEY\n", 'and the key file holds the private half of the ban key, in base64' );
     my $ban_command = qr/command="\S+[ ]mailrelay-bans[ ]\Q$DOMAIN\E"/;
     like( File::Slurper::read_text("$dir/authorized_keys.root"), qr/\Arestrict,from="192[.]0[.]2[.]10",$ban_command/, 'which runs relay_ban for the set of this relay, from the guest alone' );
     is_deeply(
@@ -546,6 +628,22 @@ subtest 'mail register-clients: a domain registers the names of its mail clients
     for my $item (qw{993 465 995}) { ok( !-e "$dir/$DOMAIN.port-$item.map", "and takes away the map of $item" ); }
     for my $item (qw{993 465 995}) { ok( !-e "$dir/ports/$item.conf",       "and nginx stops listening on $item, which no domain uses" ); }
     is( File::Slurper::read_text("$dir/authorized_keys.root"), q{}, 'and the ban key' );
+};
+
+subtest 'mail register-clients: without a key file, it issues no key, and the domain keeps the one that it has' => sub {
+    my $dir   = fresh_relay('mail');
+    my @names = ( $DOMAIN, "mail.$DOMAIN" );
+    client( 'mail', 'register-clients', $DOMAIN, $ADDRESS, @names, @PORTS, '--key-file', key_file() );
+    my $authorized = File::Slurper::read_text("$dir/authorized_keys.root");
+
+    @ran = ();
+    my ( $out, $err, $rc ) = client( 'mail', 'register-clients', $DOMAIN, $ADDRESS, @names, @PORTS );
+    is( $rc,  0,   'it exits 0' ) or diag $err;
+    is( $out, q{}, 'and prints nothing' );
+    ok( !( grep { m/\Assh-keygen/ } @ran ), 'and makes no key' );
+    is( File::Slurper::read_text("$dir/authorized_keys.root"), $authorized, 'so the key that the guest holds still sends its bans' );
+
+    like( ( client( 'mail', 'register-clients', $DOMAIN, $ADDRESS, @names, @PORTS, '--key-file', 'relative.key' ) )[1], qr/\Ausage:/, 'a key file that is not an absolute path is refused' );
 };
 
 subtest 'upgrade: the mail relay moves the routes that an older relay kept by service' => sub {

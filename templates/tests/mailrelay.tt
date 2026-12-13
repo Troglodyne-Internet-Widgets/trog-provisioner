@@ -119,11 +119,11 @@ is( system('systemctl is-active --quiet postfix@-'), 0, 'the postfix instance ru
 my $postfix_check = `postfix check 2>&1`;
 unlike( $postfix_check, qr/^(?:postfix: )?(?:fatal|error):/mi, 'postfix accepts its configuration' ) or diag $postfix_check;
 
+[% INCLUDE "files/relay_issued.t.tt" %]
+
 subtest 'a guest sends its mail through the relay, as its own domain only' => sub {
-    my $password = `$client register $domain 192.0.2.10 2>&1`;
-    is( $?, 0, 'a guest registers for mail' ) or diag $password;
-    chomp $password;
-    like( $password, qr/\A[0-9a-f]{48}\z/, 'and gets its password on one line' );
+    my $password = issued( 'a guest registers for mail', "register $domain 192.0.2.10" );
+    like( $password, qr/\A[0-9a-f]{48}\z/, 'and gets its password on one line in the key file' );
 
     my $auth = `doveadm auth test '$domain' '$password' 2>&1`;
     like( $auth, qr/auth succeeded/, 'dovecot takes the login' ) or diag $auth;
@@ -182,9 +182,8 @@ subtest 'a mail client goes by its SNI name to its guest, with the PROXY protoco
 
     my $name = "mail.$domain";
     my %port = ( [% FOR service IN client_ports.keys().sort() %][% service %] => [% client_ports.$service %], [% END %] );
-    my $key  = `$client register-clients $domain 127.0.0.1 $name @{[ map { "--port $port{$_}=" . $listener{$_}->sockport . ":$name" } qw{imaps submissions pop3s} ]} 2>&1`;
-    is( $?, 0, 'a guest registers the names of its mail clients' ) or diag $key;
-    like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and gets its ban key in base64 on one line' );
+    my $key  = issued( 'a guest registers the names of its mail clients', "register-clients $domain 127.0.0.1 $name", map { "--port $port{$_}=" . $listener{$_}->sockport . ":$name" } qw{imaps submissions pop3s} );
+    like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and gets its ban key in base64 on one line in the key file' );
     my $check = `nginx -t 2>&1`;
     like( $check, qr/test is successful/, 'which nginx accepts' ) or diag $check;
     sleep 2;

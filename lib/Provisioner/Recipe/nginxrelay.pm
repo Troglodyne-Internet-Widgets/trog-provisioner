@@ -51,11 +51,12 @@ for what the guest does on those ports.
 
 Nothing in the configuration of this guest names the guests behind it.  Each
 guest registers its own names when it is built, through C<relay_client nginx
-register>, which C<bin/provision> runs here as root.  The command writes the
-key that it issues to a file, which C<bin/provision> reads and removes, and
-prints nothing, so the key is in no log of a run.  C<bin/destroy> runs
-C<relay_client nginx release> when the guest goes away.  See
-F<scripts/relay_client>.
+register>, which C<bin/provision> runs here as root, and a guest with media
+names or page names also through C<relay_client nginx media-key>.  Each
+command writes the key that it issues to a file, which C<bin/provision> reads
+and removes, and prints nothing, so the key is in no log of a run.
+C<bin/destroy> runs C<relay_client nginx release> when the guest goes away.
+See F<scripts/relay_client>.
 
 So this guest is built first, and a guest that names it fails to build while it
 is down.  A rebuild of this guest does not need the guests behind it, because
@@ -396,14 +397,15 @@ of C<$client> with C<%terms>, as C<registration_files> describes them.  The
 nginx of a guest that runs this recipe queues it for its own names.  See
 L</The names of this guest>.
 
-With C<key_file>, the relay issues a new ban key, and writes it to that file
-on the relay.  Without it, the relay issues no key.
+The command issues no ban key, because it names no C<--key-file>.
+C<registration_files> adds one, with C<issue_by_file> of
+L<Provisioner::RelayRecipe>.
 
 =over 4
 
 =item client - Str - the domain that registers
 
-=item terms - HASH - C<upstreams>, C<names>, and C<media>, C<pages>, C<ports> and C<key_file> if it has them
+=item terms - HASH - C<upstreams>, C<names>, and C<media>, C<pages> and C<ports> if it has them
 
 =back
 
@@ -428,7 +430,6 @@ sub register_command {
         ( map { ( '--media', $_ ) } @{ $terms{media} // [] } ),
         ( map { ( '--page',  $_ ) } @{ $terms{pages} // [] } ),
         Provisioner::RelayRecipe::port_args( $terms{ports} // {} ),
-        ( defined $terms{key_file} ? ( '--key-file', $terms{key_file} ) : () ),
     );
 }
 
@@ -445,15 +446,17 @@ goes to C<relay_client> as C<--port PORT=GUEST_PORT:NAME,...>.  See L</Ports>.
 
 The command is F<scripts/relay_client> C<nginx register>, which root runs on the
 relay.  C<$tls> and C<$http> are each an IPv4 address and a port, where the
-relay sends TLS and plain HTTP for C<@names>.  The command writes the key to a
-file in F</run> of the relay, which C<file> of the issue names, and prints
-nothing.  See L</Registration>.
+relay sends TLS and plain HTTP for C<@names>.  See L</Registration>.
 
 With C<@media>, the relay also registers each of them as a media name, which
 it fetches from C<$http>, and with C<@pages>, each of them as a page name.  If
 there is either, it issues the media key as well, at C<media_key_path> of the
-client, with which the client sends the certificates of both.  See
-L</Media names> and L</Page names>.
+client, with which the client sends the certificates of both, by
+C<relay_client nginx media-key>.  See L</Media names> and L</Page names>.
+
+Each command writes its key to a file in F</run> of the relay, which C<file>
+of the issue names, and prints nothing, as C<issue_by_file> of
+L<Provisioner::RelayRecipe> says.
 
 =over 4
 
@@ -479,12 +482,9 @@ sub registration_files {
     my $client = $grant->{client};
     my $script = "$Provisioner::Vars::SCRIPT_DIR/relay_client nginx";
 
-    # Where the relay writes the ban key for bin/provision, which reads it and
-    # removes it.  /run is a tmpfs, so the key never reaches a disk there.
-    my $issued = "/run/nginxrelay-$client.key.b64";
-    my %files  = (
+    my %files = (
         $self->key_path($client) => {
-            issue => { guest => $grant->{guest}, command => $self->register_command( $client, %terms, key_file => $issued ), file => $issued },
+            issue => $self->issue_by_file( $grant, $self->register_command( $client, %terms ), 'key.b64' ),
             owner => 'root:root',
             mode  => '0600',
         },
@@ -495,7 +495,7 @@ sub registration_files {
     return (
         %files,
         $self->media_key_path($client) => {
-            issue => { guest => $grant->{guest}, command => "$script media-key $client $address" },
+            issue => $self->issue_by_file( $grant, "$script media-key $client $address", 'media.key.b64' ),
             owner => 'root:root',
             mode  => '0600',
         },
@@ -569,7 +569,8 @@ sub template_files {
 }
 
 sub tests {
-    return qw{nginxrelay.tt};
+    my ($self) = @_;
+    return ( $self->SUPER::tests(), qw{nginxrelay.tt} );
 }
 
 1;

@@ -276,8 +276,8 @@ subtest 'a domain with a relay registers there the names that the proxy routes, 
             '/etc/fail2ban/nginxrelay/shop.test.test.key.b64' => {
                 issue => {
                     guest   => 'relay.test.test',
-                    command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test --key-file /run/nginxrelay-shop.test.test.key.b64',
-                    file    => '/run/nginxrelay-shop.test.test.key.b64',
+                    command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test --key-file /run/relay-issue/nginxrelay-shop.test.test.key.b64',
+                    file    => '/run/relay-issue/nginxrelay-shop.test.test.key.b64',
                 },
                 owner => 'root:root',
                 mode  => '0600',

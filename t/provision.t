@@ -17,6 +17,8 @@ use Test::More;
 use Capture::Tiny qw{capture capture_stdout};
 use Test::Fatal   qw{exception};
 use IPC::Run3();
+use POSIX();
+use Time::HiRes();
 use File::Temp qw{tempdir};
 use File::Slurper();
 use File::Slurper::Temp();
@@ -1352,7 +1354,68 @@ subtest 'a secret that the command writes to a file is read from the file, which
     );
     ok( !-e $file, 'and its file is removed too' );
 
+    File::Slurper::Temp::write_text( $file, 'a-stale-key' );
+    $issue->{command} = 'true';
+    like(
+        exception {
+            quietly( sub { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', $issue ) } )
+        },
+        qr/did[ ]not[ ]issue/,
+        'a command that succeeds and writes nothing has issued nothing, whatever an earlier run left in the file'
+    );
+    ok( !-e $file, 'and what that run left is removed' );
+
     like( exception { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', { %$issue, file => "$dir/it's.key" } ) }, qr/not[ ]an[ ]absolute[ ]path/, 'a file that the shell would read as more than a path is refused' );
+};
+
+# The shell on the issuing guest is hung up or terminated after the command
+# wrote the secret and before anything read it.  The shell runs here under
+# sh, in a process group of its own, which is what a terminal signals; a fake
+# relay_client writes the secret and then waits for the signal.
+subtest 'the file of a secret is removed when the shell that issues it is hung up or terminated' => sub {
+    my $dir  = tempdir( CLEANUP => 1 );
+    my $file = "$dir/issued.key.b64";
+    my $fake = "$dir/relay_client";
+    File::Slurper::Temp::write_text( $fake, qq{#!/bin/sh\nprintf a-key > "\$2"\nexec sleep 30\n} );
+    chmod( oct 700, $fake ) or die "Cannot chmod $fake: $!";
+
+    my ( $signal, $written, $ended );
+    no warnings 'once';
+    local *IssuerProbe::capture_sudo = sub {
+        my ( undef, @argv ) = @_;
+        my $pid = fork // die "Cannot fork: $!";
+        if ( !$pid ) {
+            setpgrp( 0, 0 );
+            open( STDOUT, '>', '/dev/null' ) or POSIX::_exit(127);
+            exec { $argv[0] } @argv          or POSIX::_exit(127);    ## no critic (logicLAB::ProhibitShellDispatch) -- a shell in a process group of its own, to signal while it runs, which run3 cannot do
+        }
+        my $tries = 0;
+        Time::HiRes::sleep(0.1) while !-s $file && $tries++ < 100;
+        $written = -s $file;
+        kill( $signal, -$pid );
+        waitpid( $pid, 0 );
+        $ended = $?;
+        return q{};
+    };
+    use warnings;
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( guest_of => sub { return bless {}, 'IssuerProbe' } );
+
+    my $issue = { guest => 'relay.test.test', command => "$fake --key-file $file", file => $file };
+    foreach my $sig (qw{HUP TERM}) {
+        $signal = $sig;
+        like(
+            exception {
+                quietly( sub { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', $issue ) } )
+            },
+            qr/did[ ]not[ ]issue/,
+            "a shell that gets SIG$sig has issued nothing"
+        );
+        ok( $written, 'after the command wrote the secret' );
+        is( $ended & 127, 0, 'and the shell exited from its trap, rather than dying of the signal' ) or diag "it ended with $ended";
+        ok( !-e $file, 'and the file does not stay on the issuing guest' );
+        unlink $file;
+    }
 };
 
 # The generator places the guest, so it has to place it in the fleet that

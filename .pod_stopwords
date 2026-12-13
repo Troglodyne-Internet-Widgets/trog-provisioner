@@ -188,6 +188,7 @@ arg
 args
 argv
 arrayref
+atime
 atd
 auditd
 auth
@@ -249,6 +250,7 @@ crons
 crontabs
 crt
 csplit
+ctime
 darkpan
 datadir
 datadirs

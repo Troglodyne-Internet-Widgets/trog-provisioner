@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove the secrets that a relay issued and nothing took, each minute
+[%# systemd-tmpfiles-clean.timer runs once a day, so a file that a killed run
+    left would live a day.  See Issued secrets in Provisioner::RelayRecipe. -%]
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

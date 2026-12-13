@@ -49,15 +49,10 @@ sub status {
 # A reload starts new workers, which take a moment to answer.
 sub settle { sleep 2; return }
 
+[% INCLUDE "files/relay_issued.t.tt" %]
+
 my ( $tls, $http ) = ( listener(), listener() );
-my $issued = '/run/nginxrelay-selftest.key.b64';
-unlink $issued;
-my $registered = `$client register $domain 127.0.0.1:@{[ $tls->sockport ]} 127.0.0.1:@{[ $http->sockport ]} $name --key-file $issued 2>&1`;
-is( $?, 0, 'a guest registers a name' ) or diag $registered;
-# Its length alone, because a failure here would put a key into this log.
-is( length $registered, 0, 'and the relay prints nothing, so the key that it issues is in no log' );
-my $key = do { local ( @ARGV, $/ ) = ($issued); <> } // q{};
-unlink $issued;
+my $key = issued( 'a guest registers a name', "register $domain 127.0.0.1:@{[ $tls->sockport ]} 127.0.0.1:@{[ $http->sockport ]} $name" );
 like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and writes the key to the key file, in base64 on one line' );
 settle();
 
@@ -254,8 +249,8 @@ sub page_get  { return get_from( $page,  @_ ) }
 my $cert_keyfile = '/root/.nginxrelay-media.key';
 my $ssh     = "ssh -i $cert_keyfile -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root\@127.0.0.1";
 sub take_cert_key {
-    my $media_key = `$client media-key $domain 127.0.0.1 2>&1`;
-    is( $?, 0, 'the guest gets a key for its certificates' ) or diag $media_key;
+    my $media_key = issued( 'the guest gets a key for its certificates', "media-key $domain 127.0.0.1" );
+    like( $media_key, qr/\A[A-Za-z0-9+\/=]+\z/, 'in base64 on one line, in the key file' );
     open( my $fh, '>', $cert_keyfile ) or die "Cannot write $cert_keyfile: $!\n";
     chmod 0600, $cert_keyfile;
     print {$fh} MIME::Base64::decode_base64($media_key);

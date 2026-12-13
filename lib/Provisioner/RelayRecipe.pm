@@ -105,6 +105,43 @@ and the port of each guest that registered one.
 The salvage of C<relay_dir> keeps the registrations, so a rebuilt relay
 listens on the same ports.
 
+=head2 Issued secrets
+
+A secret that the relay issues to a guest, through C<issue_by_file>, exists on
+the relay only while C<bin/provision> asks for it.  The client script writes it
+to a file in C<$ISSUE_DIR>, F</run/relay-issue>, and the shell that
+C<bin/provision> runs there reads the file and removes it.  That shell removes
+the file on each exit that it can catch, a lost connection included.
+
+Nothing can catch a C<SIGKILL>, or a power cut that leaves the tmpfs to the
+next boot.  So F<templates/files/relay.install.tt> also sweeps the directory.
+F</etc/tmpfiles.d/relay-issue.conf> makes it, owned by root and mode 0700, at
+each boot, and gives it the age C<$ISSUE_AGE>, a minute.  The timer
+C<relay-issue-clean.timer> runs C<systemd-tmpfiles --clean> on the directory
+each minute, so a file that a run left there is gone within two minutes.
+C<systemd-tmpfiles-clean.timer> alone runs only once a day.
+
+systemd-tmpfiles takes the newest of the atime, the mtime and the ctime of a
+file as its age.  Nothing can set the ctime back, so a file is swept only when
+it was written more than the age ago, and a secret that is being issued, which
+lives for less than a second, is never swept from under its reader.
+
+=head1 PACKAGE VARIABLES
+
+=over 4
+
+=item C<$ISSUE_DIR> - Str - the directory of the issued secrets on a relay
+
+=item C<$ISSUE_AGE> - Str - how old a file there grows before the sweep
+removes it, as F<tmpfiles.d(5)> writes an age
+
+=back
+
+=cut
+
+our $ISSUE_DIR = '/run/relay-issue';
+our $ISSUE_AGE = '1m';
+
 =head1 METHODS
 
 =head2 $recipe->relay_dir()
@@ -419,6 +456,39 @@ sub ban_client {
     };
 }
 
+=head2 $recipe->issue_by_file($grant, $command, $name)
+
+The C<issue> of a secret that F<scripts/relay_client> issues to the client of
+C<$grant>, as C<issue_grant> in L<Provisioner::Recipe> describes it.  It
+gives C<$command> the option C<--key-file> with a file in C<$ISSUE_DIR> of the
+relay, named for the recipe, the client and C<$name>, and names that file in
+C<file>.  So the command writes the secret there, readable by root alone, and
+prints nothing.  C<bin/provision> reads the file, and removes it.  F</run> is a
+tmpfs, so the secret never reaches a disk of the relay, and the secret is in no
+log of a run.  See L</Issued secrets> for what removes a file that a run left.
+
+=over 4
+
+=item grant - HashRef - the grant, with C<client> and C<guest>
+
+=item command - Str - the command of C<relay_client>, which takes C<--key-file>
+
+=item name - Str - the end of the name of the file, such as C<key.b64>
+
+=back
+
+Returns HashRef, with C<guest>, C<command> and C<file>.
+
+    my $issue = $recipe->issue_by_file( $grant, '/root/bin/relay_client mail register client.test.test', 'password' );
+
+=cut
+
+sub issue_by_file {
+    my ( $self, $grant, $command, $name ) = @_;
+    my $file = "$ISSUE_DIR/" . $self->recipe_name . "-$grant->{client}.$name";
+    return { guest => $grant->{guest}, command => "$command --key-file $file", file => $file };
+}
+
 =head2 $recipe->registration_files($grant, %terms)
 
 The files that the relay issues when it registers the client of C<$grant>, as
@@ -482,8 +552,8 @@ sub issue_grant {
 =head2 $recipe->enrich(%opts)
 
 Adds what F<templates/files/relay.install.tt> renders: C<relay_name>, C<ban_set>,
-C<ban_dir>, C<ban_hook>, C<banned_ports>, C<relay_dir>, C<port_rate_limit>, and
-C<relay_dirs>, the
+C<ban_dir>, C<ban_hook>, C<banned_ports>, C<relay_dir>, C<port_rate_limit>,
+C<issue_dir> and C<issue_age>, from L</PACKAGE VARIABLES>, and C<relay_dirs>, the
 C<relay_dir> of each relay in C<modules>.  sshd reads the keys of all of them
 from one directive, and the C<stream> block includes the ports of the guests
 from each.  A subclass that has an C<enrich> of its own calls this one.
@@ -510,6 +580,8 @@ sub enrich {
     $opts{banned_ports}    = [ $self->banned_ports(%opts) ];
     $opts{relay_dir}       = $self->relay_dir;
     $opts{port_rate_limit} = $self->port_rate_limit;
+    $opts{issue_dir}       = $ISSUE_DIR;
+    $opts{issue_age}       = $ISSUE_AGE;
 
     my @relays = grep { $_->isa(__PACKAGE__) } map { local ($_) = $_; Provisioner::Cookbook->load($_) } grep { local ($_) = $_; $_ ne $self->recipe_name } @{ $opts{modules} // [] };
     $opts{relay_dirs} = [ sort map { local ($_) = $_; $_->relay_dir } $self, @relays ];
@@ -537,7 +609,30 @@ sub template_files {
         'relay.stream.conf.tt'  => 'relay.stream.conf',
         'relay.bans.tt'         => $self->recipe_name . '.bans',
         'relay.reboot-check.tt' => 'relay.reboot-check',
+
+        'relay.issue.tmpfiles.tt'      => 'relay-issue.conf',
+        'relay.issue-clean.service.tt' => 'relay-issue-clean.service',
+        'relay.issue-clean.timer.tt'   => 'relay-issue-clean.timer',
     );
+}
+
+=head2 $recipe->tests()
+
+F<templates/tests/relay.tt>, which tests what F<templates/files/relay.install.tt>
+installs for every relay.  A subclass adds its own.  Two relays on one guest
+name the same test, which the guest runs once.
+
+Takes no arguments.
+
+Returns a list of Str, the names of the templates, relative to
+C<templates/tests/>.
+
+    my @tests = $recipe->tests;
+
+=cut
+
+sub tests {
+    return qw{relay.tt};
 }
 
 1;
