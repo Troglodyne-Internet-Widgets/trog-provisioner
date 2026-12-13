@@ -422,6 +422,90 @@ subtest 'a delegation goes to the zone above, through the shortcut it is given' 
     like( exception { Trog::PublishDNSRecords::main( '--delegate', '--shortcut', $shortcut, $zone, $ns, 1, 2 ) }, qr/usage/, 'and one address at most' );
 };
 
+subtest 'an undelegation takes back the NS and the glue that the delegation wrote, and nothing else' => sub {
+    my $zone = "lab.$DOMAIN";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $ns   = "ns.$zone";       ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my @rows = (
+        { name => "$zone.", type => 'NS', content => "\U$ns.",         id => 'ours' },
+        { name => $zone,    type => 'NS', content => 'ns.other.test.', id => 'theirs' },
+        { name => $ns,      type => 'A',  content => $ADDRESS,         id => 'glue' },
+        { name => $ns,      type => 'A',  content => '192.0.2.99',     id => 'another' },
+        { name => $DOMAIN,  type => 'A',  content => $ADDRESS,         id => 'unrelated' },
+    );
+
+    against(
+        holding(@rows),
+        sub {
+            my ($ran) = @_;
+
+            my $rc;
+            capture { $rc = Trog::PublishDNSRecords::main( '--undelegate', '--shortcut', $shortcut, $zone, $ns, $ADDRESS ) };
+            is( $rc, 0, 'the run succeeds' );
+
+            my @gone = sent( $ran, 'delete' );
+            is( scalar @gone, 2, 'two records are deleted' ) or diag explain $ran;
+            my $through = qr/\A'\Q$shortcut\E'[ ]delete[ ]/;
+            like( $gone[0], qr/$through NS[ ]--name='\Q$zone\E'.*--identifier='ours'/, 'first the NS that names the nameserver, through the shortcut, however the provider spells it' );
+            my $glue = qr/--name='\Q$ns\E'[ ]--content='\Q$ADDRESS\E'/;
+            like( $gone[1], qr/$through A[ ]$glue [ ]--identifier='glue'/, 'then the glue at its address' );
+            is( scalar sent( $ran, 'create' ) + scalar sent( $ran, 'update' ), 0, 'and nothing is written' );
+        }
+    );
+
+    against(
+        holding(@rows),
+        sub {
+            my ($ran) = @_;
+            capture { Trog::PublishDNSRecords::main( '--undelegate', '--shortcut', $shortcut, $zone, $ns ) };
+            my @gone = sent( $ran, 'delete' );
+            is( scalar @gone, 1, 'without an address only the NS goes, because no glue was written' );
+            like( $gone[0], qr/[ ]delete[ ]NS[ ]/, 'which is the NS' );
+        }
+    );
+
+    against(
+        holding(@rows),
+        sub {
+            my ($ran) = @_;
+            my ($out) = capture { Trog::PublishDNSRecords::main( qw{--dryrun --undelegate --shortcut}, $shortcut, $zone, $ns, $ADDRESS ) };
+            is( scalar sent( $ran, 'delete' ), 0, 'a dry run deletes nothing' );
+            like( $out, qr/\[DRY[ ]RUN\][ ]'\Q$shortcut\E'[ ]delete[ ]NS/, 'and says what it would send' );
+        }
+    );
+
+    against(
+        holding(),
+        sub {
+            my ($ran) = @_;
+            my ( $rc, $out );
+            ($out) = capture { $rc = Trog::PublishDNSRecords::main( '--undelegate', '--shortcut', $shortcut, $zone, $ns, $ADDRESS ) };
+            is( $rc,                           0, 'a delegation that is gone already is no failure' );
+            is( scalar sent( $ran, 'delete' ), 0, 'and nothing is sent' );
+            like( $out, qr/NS[ ]\Q$zone\E[ ]does[ ]not[ ]name[ ]\Q$ns\E/, 'saying so' );
+        }
+    );
+
+    against(
+        sub {
+            my ($command) = @_;
+            return ( 'refused', 0 ) if index( $command, ' delete ' ) >= 0;
+            return holding(@rows)->($command);
+        },
+        sub {
+            my ($ran) = @_;
+            my ( $rc, $warned );
+            ( undef, $warned ) = capture { $rc = Trog::PublishDNSRecords::main( '--undelegate', '--shortcut', $shortcut, $zone, $ns, $ADDRESS ) };
+            is( $rc,                           1, 'a delete that the provider refuses fails the run' );
+            is( scalar sent( $ran, 'delete' ), 2, 'and the other is still sent' );
+            like( $warned, qr/Could[ ]not[ ]delete[ ]NS[ ]\Q$zone\E/, 'saying which' );
+        }
+    );
+
+    like( exception { Trog::PublishDNSRecords::main( '--undelegate', $zone, $ns ) }, qr/usage/, 'an undelegation names its shortcut' );
+    like( exception { Trog::PublishDNSRecords::main( qw{--undelegate --delegate --shortcut}, $shortcut,    $zone,     $ns ) },   qr/usage/, 'and is not a delegation too' );
+    like( exception { Trog::PublishDNSRecords::main( '--undelegate',                         '--shortcut', $shortcut, $zone ) }, qr/usage/, 'and names its nameserver' );
+};
+
 subtest 'a name that holds a CNAME gets no other record, and one that holds an A record gets no CNAME' => sub {
     against(
         holding( { name => $DOMAIN, type => 'CNAME', content => 'elsewhere.test', id => 'c' }, { name => "www.$DOMAIN", type => 'A', content => '10.0.0.9', id => 'a' } ),

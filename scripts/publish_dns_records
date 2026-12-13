@@ -11,7 +11,7 @@ use JSON::PP     ();
 use List::Util   ();
 use Getopt::Long qw{GetOptionsFromArray};
 
-my $USAGE = "usage: publish_dns_records [--dryrun] [--shortcut PATH] [--addressed NAME ...] [--records FILE] DOMAIN ADDRESS [ALIAS ...]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --delegate ZONE NAMESERVER [ADDRESS]\n";
+my $USAGE = "usage: publish_dns_records [--dryrun] [--shortcut PATH] [--addressed NAME ...] [--records FILE] DOMAIN ADDRESS [ALIAS ...]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --delegate ZONE NAMESERVER [ADDRESS]\n" . "       publish_dns_records [--dryrun] --shortcut PATH --undelegate ZONE NAMESERVER [ADDRESS]\n";
 
 # The shortcut Provisioner::Recipe::lexicon installs for this domain, which
 # already carries the provider holding the zone and the credential for it.
@@ -221,22 +221,55 @@ sub delete_command {
     return join ' ', @command;
 }
 
-# Takes that alias away.  Answers whether it is gone.
-sub unalias {
+# Deletes $opts{row}, a record of $opts{type} at $opts{name} that the provider
+# listed, and says $opts{why}.  Answers whether it is gone, which a dry run
+# counts it as.
+sub remove {
     my (%opts) = @_;
 
-    my ( $clash, $name ) = @opts{qw{clash name}};
-    my $command = delete_command( $opts{shortcut}, 'CNAME', $name, $clash );
+    my ( $type, $name, $row ) = @opts{qw{type name row}};
+    my $command = delete_command( $opts{shortcut}, $type, $name, $row );
 
     if ( $opts{dryrun} ) {
         print "[DRY RUN] $command\n";
         return 1;
     }
 
-    print "Deleting CNAME $name -> $clash->{content}, because $name holds the address now\n";
+    print "Deleting $type $name -> $row->{content}, $opts{why}\n";
     my ( $output, $ok ) = run($command);
-    warn "Could not delete CNAME $name:\n$output" unless $ok;
+    warn "Could not delete $type $name:\n$output" unless $ok;
     return $ok;
+}
+
+# Takes that alias away.  Answers whether it is gone.
+sub unalias {
+    my (%opts) = @_;
+
+    my $name = $opts{name};
+    return remove( shortcut => $opts{shortcut}, dryrun => $opts{dryrun}, type => 'CNAME', name => $name, row => $opts{clash}, why => "because $name holds the address now" );
+}
+
+# Takes back what --delegate wrote for the same arguments: each record of the
+# delegation that the provider holds with the same content.  A row with other
+# content stays, an NS of another nameserver or another address of the name,
+# because somebody else wrote it.  The NS first, so that no resolver is sent
+# to a nameserver whose address is gone.  A record that is not there is no
+# failure, because the delegation is gone either way.  Answers the number of
+# records that the provider would not delete.
+sub undelegate {
+    my (%opts) = @_;
+
+    my ( $held, $wanted ) = @opts{qw{held wanted}};
+    my $failures = 0;
+    foreach my $type ( grep { %{ $wanted->{$_} } } qw{NS A} ) {
+        foreach my $name ( sort keys %{ $wanted->{$type} } ) {
+            my $content = $wanted->{$type}{$name};
+            my @ours    = grep { same_content( $type, $_->{content}, $content ) } rows_at( $held->($type), $name );
+            print "$type $name does not name $content, so there is nothing of it to delete\n" unless @ours;
+            $failures += !remove( shortcut => $opts{shortcut}, dryrun => $opts{dryrun}, type => $type, name => $name, row => $_, why => 'because the zone is not delegated from here any more' ) foreach @ours;
+        }
+    }
+    return $failures;
 }
 
 # The records of a recipe other than names, out of the file that
@@ -305,12 +338,24 @@ sub report_other {
 sub main {
     my @args = @_;
 
-    my ( $dryrun, $shortcut, $delegate, @addressed, $records );
-    GetOptionsFromArray( \@args, 'dryrun' => \$dryrun, 'shortcut=s' => \$shortcut, 'delegate' => \$delegate, 'addressed=s' => \@addressed, 'records=s' => \$records ) or die $USAGE;
-    die $USAGE if $delegate && ( !$shortcut || @addressed || defined $records );
+    my ( $dryrun, $shortcut, $delegate, $undelegate, @addressed, $records );
+    GetOptionsFromArray(
+        \@args,
+        'dryrun'      => \$dryrun,
+        'shortcut=s'  => \$shortcut,
+        'delegate'    => \$delegate,
+        'undelegate'  => \$undelegate,
+        'addressed=s' => \@addressed,
+        'records=s'   => \$records,
+    ) or die $USAGE;
+    die $USAGE if $undelegate && $delegate;
 
-    my %wanted = $delegate ? delegation(@args) : records( \@addressed, @args );
-    my $owner  = $delegate ? undef             : $args[0];
+    # An undelegation takes the arguments of the delegation that it takes back.
+    my $delegation = $delegate || $undelegate;
+    die $USAGE if $delegation && ( !$shortcut || @addressed || defined $records );
+
+    my %wanted = $delegation ? delegation(@args) : records( \@addressed, @args );
+    my $owner  = $delegation ? undef             : $args[0];
     $shortcut //= shortcut_for( $args[0] );
 
     ## no critic (ValuesAndExpressions::ProhibitFiletest_rwxRWX) -- whether the shortcut is there to run is the thing being decided, and saying so beats a shell error
@@ -325,6 +370,7 @@ sub main {
         my ($type) = @_;
         return $held{$type} //= [ existing( $shortcut, $type ) ];
     };
+    return undelegate( shortcut => $shortcut, held => $held, wanted => \%wanted, dryrun => $dryrun ) ? 1 : 0 if $undelegate;
 
     my $failures = 0;
     foreach my $type ( sort keys %wanted ) {
