@@ -50,9 +50,15 @@ sub status {
 sub settle { sleep 2; return }
 
 my ( $tls, $http ) = ( listener(), listener() );
-my $key = `$client register $domain 127.0.0.1:@{[ $tls->sockport ]} 127.0.0.1:@{[ $http->sockport ]} $name 2>&1`;
-is( $?, 0, 'a guest registers a name' ) or diag $key;
-like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and gets its key in base64 on one line' );
+my $issued = '/run/nginxrelay-selftest.key.b64';
+unlink $issued;
+my $registered = `$client register $domain 127.0.0.1:@{[ $tls->sockport ]} 127.0.0.1:@{[ $http->sockport ]} $name --key-file $issued 2>&1`;
+is( $?, 0, 'a guest registers a name' ) or diag $registered;
+# Its length alone, because a failure here would put a key into this log.
+is( length $registered, 0, 'and the relay prints nothing, so the key that it issues is in no log' );
+my $key = do { local ( @ARGV, $/ ) = ($issued); <> } // q{};
+unlink $issued;
+like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and writes the key to the key file, in base64 on one line' );
 settle();
 
 subtest 'a TLS connection goes by its SNI name, with the PROXY protocol' => sub {

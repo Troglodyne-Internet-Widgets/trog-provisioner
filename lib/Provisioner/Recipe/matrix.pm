@@ -161,7 +161,10 @@ L<Provisioner::Recipe::Ubuntu::matrix>.
 # The port of federation, and of the client API at public_baseurl.
 our $FEDERATION_PORT = 8448;
 
-# Whether the nginx of $domain sends its public names through a relay.
+# Whether the nginx of $domain sends its public names through a relay.  Not
+# relay_of() of Provisioner::Recipe::nginx, which also counts a guest that is
+# its own relay: there the stream proxy of the relay would listen on 8448,
+# where synapse listens.
 my sub relayed ($domain) {
     return defined( ( Provisioner::Cookbook->domain_config($domain)->{nginx} // {} )->{relay} );
 }

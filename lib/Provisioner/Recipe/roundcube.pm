@@ -10,7 +10,7 @@ use re '/aasx';
 
 use UUID ();
 
-use Provisioner::Cookbook();
+use Provisioner::Recipe::nginx();
 
 use parent qw{Provisioner::Recipe};
 
@@ -69,7 +69,9 @@ Requires the nginx and mail recipes.
 
 When the nginx of the domain names a C<relay>, roundcube adds C<webmail.$domain>
 to C<nginx.public_names>, so the relay sends it to this guest.  The operator
-writes nothing for it.
+writes nothing for it.  A guest that runs L<Provisioner::Recipe::nginxrelay> is
+its own relay, and does the same.  See C<relay_of()> of
+L<Provisioner::Recipe::nginx>.
 
     internal.somedomain:
         nginx:
@@ -95,7 +97,7 @@ sub required_recipes {
     return (
         nginx => sub {
             my @sites = map { "$_.$opts{domain}" } $self->subdomains;
-            return ( sites => \@sites ) unless defined( ( Provisioner::Cookbook->domain_config( $opts{domain} )->{nginx} // {} )->{relay} );
+            return ( sites => \@sites ) unless defined Provisioner::Recipe::nginx::relay_of( $opts{domain} );
             return (
                 sites         => \@sites,
                 public_names  => { map { $_ => { vhost => $_ } } @sites },

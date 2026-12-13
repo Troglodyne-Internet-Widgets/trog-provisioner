@@ -274,7 +274,11 @@ subtest 'a domain with a relay registers there the names that the proxy routes, 
         \%files,
         {
             '/etc/fail2ban/nginxrelay/shop.test.test.key.b64' => {
-                issue => { guest => 'relay.test.test', command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test' },
+                issue => {
+                    guest   => 'relay.test.test',
+                    command => '/root/bin/relay_client nginx register shop.test.test 192.0.2.10:8443 192.0.2.10:8080 public.shop.test.test www.customer.test --key-file /run/nginxrelay-shop.test.test.key.b64',
+                    file    => '/run/nginxrelay-shop.test.test.key.b64',
+                },
                 owner => 'root:root',
                 mode  => '0600',
             },
@@ -296,7 +300,7 @@ subtest 'a domain with a relay registers there the names that the proxy routes, 
             'shop.customer.test' => { vhost => 'shop.test.test' },
         }
     );
-    my ($port_args) = $ported{'/etc/fail2ban/nginxrelay/shop.test.test.key.b64'}{issue}{command} =~ m/[ ](--port[ ].*)\z/;
+    my ($port_args) = $ported{'/etc/fail2ban/nginxrelay/shop.test.test.key.b64'}{issue}{command} =~ m/[ ](--port[ ].*?)[ ]--key-file[ ]/;
     is(
         $port_args,
         '--port 5349=5349:chat.customer.test --port 8448=8449:www.customer.test --port 8448=9449:chat.customer.test',
@@ -425,6 +429,36 @@ subtest 'a cached name is fetched by the relay on 8080, on a certificate that na
         delete $opts{relay} unless defined $opts{relay};
         like( exception { enriched(%opts) }, $why, "$case stops the build" );
     }
+};
+
+subtest 'a guest that runs nginxrelay registers its public names with itself, in its build' => sub {
+    my %public = ( sites => [qw{web.test.test dnsapi.web.test.test}], public_names => publics( 'dnsapi.web.test.test' => 'dnsapi.web.test.test' ), own_relay_port => 4443 );
+    my $opts   = enriched(%public);
+    is_deeply(
+        $opts->{own_relay},
+        { port => 4443, names => ['dnsapi.web.test.test'], command => '/root/bin/relay_client nginx register web.test.test 127.0.0.1:8443 127.0.0.1:8080 dnsapi.web.test.test' },
+        'the relay of the guest sends each public name to the ports of the proxy on loopback, by the command that every guest registers with'
+    );
+    is_deeply( $opts->{proxy_from},                     ['127.0.0.1/32'],                 'and nginx believes the PROXY header from loopback, where that relay connects from' );
+    is_deeply( enriched( %public, %VPN )->{proxy_from}, [qw{127.0.0.1/32 10.8.0.192/26}], 'as well as from the bins that route through the VPN' );
+    ok( !exists $opts->{relay_address}, 'and bans through no relay, because a client of these names reaches the guest itself' );
+    is_deeply( [ 'Provisioner::Recipe::nginx'->grants( 'web.test.test', %public ) ], [], 'and bin/provision asks no relay for a grant before the build, when that relay is not up' );
+
+    ok( !exists enriched( sites => ['web.test.test'], own_relay_port => 4443 )->{own_relay}, 'a relay guest with no public name registers nothing' );
+    like( exception { enriched( %public, relay => 'relay.test.test' ) }, qr/runs[ ]nginxrelay,[ ]so[ ]it[ ]is[ ]its[ ]own[ ]relay/, 'and a relay guest that names another relay stops the build' );
+};
+
+subtest 'relay_of: the relay that the public names of a domain go through' => sub {
+    my %config;
+    my $mock = Test::MockModule->new('Provisioner::Cookbook');
+    $mock->redefine( domain_config => sub { return {%config} } );
+
+    %config = ( nginx => { relay => 'relay.test.test' } );
+    is( Provisioner::Recipe::nginx::relay_of('web.test.test'), 'relay.test.test', 'the relay that its nginx names' );
+    %config = ( nginxrelay => undef );
+    is( Provisioner::Recipe::nginx::relay_of('web.test.test'), 'web.test.test', 'or the domain itself, when it runs nginxrelay with nothing configured' );
+    %config = ( nginx => undef );
+    is( Provisioner::Recipe::nginx::relay_of('web.test.test'), undef, 'and none for a domain with neither' );
 };
 
 subtest 'the teardown releases the names on the relay whenever the domain names one' => sub {

@@ -41,7 +41,8 @@ guest keeps its own certificate, and this guest holds no key of it.  A request
 on 80 goes to the guest that registered its C<Host> header, on its port 8080,
 with the address of the client in C<X-Forwarded-For>.  From outside, a name
 that no guest registered gets no reply, except a name of a vhost of this guest
-on 80.  See L</Ports>.
+on 80.  This guest registers its own public names with itself.  See L</Ports>
+and L</The names of this guest>.
 
 See L<Provisioner::Recipe::nginx/Names that reach the guest through a proxy>
 for what the guest does on those ports.
@@ -50,7 +51,9 @@ for what the guest does on those ports.
 
 Nothing in the configuration of this guest names the guests behind it.  Each
 guest registers its own names when it is built, through C<relay_client nginx
-register>, which C<bin/provision> runs here as root.  C<bin/destroy> runs
+register>, which C<bin/provision> runs here as root.  The command writes the
+key that it issues to a file, which C<bin/provision> reads and removes, and
+prints nothing, so the key is in no log of a run.  C<bin/destroy> runs
 C<relay_client nginx release> when the guest goes away.  See
 F<scripts/relay_client>.
 
@@ -60,6 +63,21 @@ the registrations in F</etc/nginx/nginxrelay.d> are salvaged.
 
 Two guests cannot register one name.  The second one fails to build, and the
 error names the domain that holds it.
+
+=head2 The names of this guest
+
+The ufw forward sends the names of this guest to the stream proxy as well, so
+this guest registers its own public names, as a guest behind it does.  The
+recipes that serve a name, such as the C<dnsapi.$domain> of
+L<Provisioner::Recipe::pdns>, make it public on this guest, because this guest
+is its own relay.  This recipe hands nginx C<tls_port> as C<own_relay_port>,
+and the postrun of the build runs C<relay_client nginx register> for those
+names, with the upstreams C<127.0.0.1:8443> and C<127.0.0.1:8080>.  nginx
+believes the PROXY header from 127.0.0.1.  So a vhost of this guest sees the
+address of the client, and pdns lets in from outside the addresses that it lets
+in on the guest.  The registration names no C<--key-file>, so it issues no
+key, because a ban by ufw here already drops a client of these names.  See
+L<Provisioner::Recipe::nginx/The names of a relay guest>.
 
 =head2 Media names
 
@@ -96,7 +114,7 @@ C<cache_min_free> free.
 so every reader gets the same file.
 
 =item * asks the guest for each file uncompressed, and compresses text with
-gzip for a reader that asks, with C<Vary: Accept-Encoding>.  The cache key has
+C<gzip> for a reader that asks, with C<Vary: Accept-Encoding>.  The cache key has
 no C<Accept-Encoding>, so the cache holds one copy that every reader can read.
 
 =item * takes only C<GET> and C<HEAD>.
@@ -172,7 +190,8 @@ connection that reaches the guest from outside.  A connection that the guest
 makes to itself is not forwarded.  So nginx can still serve the vhosts of this
 guest on 443 locally, such as the vhost that the letsencrypt guest test asks
 for its certificate.  From outside, a name that no guest registered gets no TLS
-handshake, the names of this guest included.
+handshake.  That includes a name of this guest that is not one of its public
+names, which it registers itself.  See L</The names of this guest>.
 
 On 80, the server of this recipe is the default server of nginx.  A vhost of
 this guest on 80 still answers for its own names, because nginx chooses among
@@ -279,10 +298,32 @@ my sub tls_port (%opts) {
     return $opts{tls_port} // 4443;
 }
 
+=head2 $recipe->required_recipes(%opts)
+
+C<nginx>, with C<own_relay_port>, which is C<tls_port>.  So nginx registers
+the public names of this guest with this relay.  See L</The names of this
+guest>.  And C<ufw>, which forwards 443 to C<tls_port>.
+
+=over 4
+
+=item opts - HASH - the options of the recipe, which may give C<tls_port>
+
+=back
+
+Returns each required recipe mapped to a sub that returns the options for it,
+as a list of pairs.
+
+    my %required = $recipe->required_recipes( tls_port => 4443 );
+
+=cut
+
 sub required_recipes {
     return (
-        nginx => sub { return () },
-        ufw   => sub {
+        nginx => sub {
+            my (%opts) = @_;
+            return ( own_relay_port => tls_port(%opts) );
+        },
+        ufw => sub {
             my (%opts) = @_;
             return ( port_forwards => [ { from => 443, to => tls_port(%opts) } ] );
         },
@@ -348,6 +389,49 @@ sub banned_ports {
     return ( 80, tls_port(%opts) );
 }
 
+=head2 $recipe->register_command($client, %terms)
+
+The command F<scripts/relay_client> C<nginx register> that registers the names
+of C<$client> with C<%terms>, as C<registration_files> describes them.  The
+nginx of a guest that runs this recipe queues it for its own names.  See
+L</The names of this guest>.
+
+With C<key_file>, the relay issues a new ban key, and writes it to that file
+on the relay.  Without it, the relay issues no key.
+
+=over 4
+
+=item client - Str - the domain that registers
+
+=item terms - HASH - C<upstreams>, C<names>, and C<media>, C<pages>, C<ports> and C<key_file> if it has them
+
+=back
+
+Returns Str, the command.
+
+    my $command = $recipe->register_command(
+        'www.test.test',
+        upstreams => { tls => '127.0.0.1:8443', http => '127.0.0.1:8080' },
+        names     => ['dnsapi.www.test.test'],
+    );
+
+=cut
+
+sub register_command {
+    my ( $self, $client, %terms ) = @_;
+    return join(
+        q{ },
+        "$Provisioner::Vars::SCRIPT_DIR/relay_client nginx register",
+        $client,
+        @{ $terms{upstreams} }{qw{tls http}},
+        @{ $terms{names} },
+        ( map { ( '--media', $_ ) } @{ $terms{media} // [] } ),
+        ( map { ( '--page',  $_ ) } @{ $terms{pages} // [] } ),
+        Provisioner::RelayRecipe::port_args( $terms{ports} // {} ),
+        ( defined $terms{key_file} ? ( '--key-file', $terms{key_file} ) : () ),
+    );
+}
+
 =head2 $recipe->registration_files($grant, %terms)
 
 The ban key that the relay issues when it registers the names of the client of
@@ -361,7 +445,9 @@ goes to C<relay_client> as C<--port PORT=GUEST_PORT:NAME,...>.  See L</Ports>.
 
 The command is F<scripts/relay_client> C<nginx register>, which root runs on the
 relay.  C<$tls> and C<$http> are each an IPv4 address and a port, where the
-relay sends TLS and plain HTTP for C<@names>.  See L</Registration>.
+relay sends TLS and plain HTTP for C<@names>.  The command writes the key to a
+file in F</run> of the relay, which C<file> of the issue names, and prints
+nothing.  See L</Registration>.
 
 With C<@media>, the relay also registers each of them as a media name, which
 it fetches from C<$http>, and with C<@pages>, each of them as a page name.  If
@@ -392,21 +478,18 @@ sub registration_files {
     my ( $self, $grant, %terms ) = @_;
     my $client = $grant->{client};
     my $script = "$Provisioner::Vars::SCRIPT_DIR/relay_client nginx";
-    my @media  = @{ $terms{media}                                   // [] };
-    my @pages  = @{ $terms{pages}                                   // [] };
-    my @ports  = Provisioner::RelayRecipe::port_args( $terms{ports} // {} );
 
-    my %files = (
+    # Where the relay writes the ban key for bin/provision, which reads it and
+    # removes it.  /run is a tmpfs, so the key never reaches a disk there.
+    my $issued = "/run/nginxrelay-$client.key.b64";
+    my %files  = (
         $self->key_path($client) => {
-            issue => {
-                guest   => $grant->{guest},
-                command => join( q{ }, "$script register", $client, @{ $terms{upstreams} }{qw{tls http}}, @{ $terms{names} }, ( map { ( '--media', $_ ) } @media ), ( map { ( '--page', $_ ) } @pages ), @ports ),
-            },
+            issue => { guest => $grant->{guest}, command => $self->register_command( $client, %terms, key_file => $issued ), file => $issued },
             owner => 'root:root',
             mode  => '0600',
         },
     );
-    return %files unless @media || @pages;
+    return %files unless @{ $terms{media} // [] } || @{ $terms{pages} // [] };
 
     my ($address) = split( m/:/, $terms{upstreams}{http} );
     return (

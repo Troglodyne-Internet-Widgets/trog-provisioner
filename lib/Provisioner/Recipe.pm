@@ -2047,7 +2047,10 @@ C<$grant>, with C<issue> in place of C<ref> and C<generate>, as
 C<guest_secrets> describes the rest of each entry.  C<issue> is
 C<< { guest => $domain, command => $shell } >>.  C<bin/provision> runs the
 command as root on that guest, and places what it prints on the guest of the
-client.  The store never holds it, and the guest must be up first.  This
+client.  With C<< file => $path >> in C<issue>, the command writes the secret
+to that file on that guest, and prints nothing that matters.  C<bin/provision> reads
+the file, and removes it.  Then the command prints no secret when an operator
+runs it by hand.  The store never holds it, and the guest must be up first.  This
 returns nothing when C<%terms> leave nothing to issue.  Nothing here, because
 most recipes issue nothing.
 

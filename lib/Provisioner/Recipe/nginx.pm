@@ -150,6 +150,35 @@ C<bin/destroy> releases the names on the relay.  If the relay is not up then, it
 warns and says what to run there.  Until then, the relay sends those names to an
 address that the pool can give to the next guest.
 
+=head2 The names of a relay guest
+
+    relay.somedomain:
+        nginxrelay:
+        pdns: {}
+
+A guest that runs L<Provisioner::Recipe::nginxrelay> is its own relay.  ufw
+sends every connection on 443 from outside to the stream proxy of the relay,
+and that proxy passes only the names that are registered there.  So this guest
+registers its own public names with itself, as a guest behind it does, and
+takes no C<relay>.
+
+nginxrelay hands this recipe C<own_relay_port>, the port of its stream proxy.
+With it, the build queues C<relay_client nginx register> for the public names
+of the domain in the postrun, when the relay is in place, with
+C<127.0.0.1:8443> and C<127.0.0.1:8080> as the upstreams.  C<bin/provision>
+cannot register them before the makefile, because the relay is not up then.
+A client of these names connects to this guest itself, so a ban here by ufw
+drops it, and the jails need no ban through a relay.  127.0.0.1 joins C<proxy_from>,
+because the stream proxy connects from there.
+
+A recipe that serves a name of its own, such as L<Provisioner::Recipe::pdns>,
+L<Provisioner::Recipe::roundcube> or L<Provisioner::Recipe::mail>, makes the
+name public when C<relay_of()> names a relay, and that is this guest itself on
+a relay.  So C<dnsapi.$domain> reaches pdns from outside.  A name that is not
+public still gets no TLS handshake from outside.  Nor does a media name or a
+cached name, which needs a relay on another guest.  C<relay> on a guest that
+runs nginxrelay stops the build.
+
 =head2 Ports of its own
 
     internal.somedomain:
@@ -357,6 +386,11 @@ sub proxy_ports {
     return ( 443 => 8443, 80 => 8080 );
 }
 
+# Where the relay on this guest reaches the vhosts, and where it connects from.
+# See "The names of a relay guest".
+our $OWN_RELAY_ADDRESS = '127.0.0.1';
+our $OWN_RELAY_FROM    = "$OWN_RELAY_ADDRESS/32";
+
 =head2 $recipe->jails()
 
 The jails that fail2ban ships for nginx: failed basic authentication, and
@@ -521,6 +555,13 @@ sub args {
                 type        => 'string',
                 format      => 'hostname',
                 description => 'The guest that runs the nginxrelay recipe, where the public names and the media names of this domain are registered when it is built.  Read only when public_names or media_names has a name.  See "Registration with a relay guest".',
+            },
+
+            own_relay_port => {
+                type        => 'integer',
+                minimum     => 1024,
+                maximum     => 65535,
+                description => 'The port of the stream proxy of nginxrelay on this guest, which nginxrelay hands over.  With it, the guest registers its public names with itself.  Not for an operator to write.  See "The names of a relay guest".',
             },
 
             proxied_jails => {
@@ -729,6 +770,33 @@ sub grants {
     return relay_grant( $domain, $opts{relay} );
 }
 
+=head2 relay_of(domain)
+
+The relay that the public names of C<$domain> go through, from the
+configuration that the operator wrote: the C<relay> of its nginx, or
+C<$domain> itself when it runs L<Provisioner::Recipe::nginxrelay>.  A recipe
+that serves a name of its own makes the name public when this names a relay,
+because that relay gives a name that is not registered no TLS handshake.  See
+L</Registration with a relay guest> and L</The names of a relay guest>.  It is
+a function, not a method.
+
+=over 4
+
+=item domain - Str - the domain
+
+=back
+
+Returns Str, the domain of the relay, or undef when the domain has none.
+
+    my $relay = Provisioner::Recipe::nginx::relay_of('test.test');
+
+=cut
+
+sub relay_of ($domain) {
+    my $config = Provisioner::Cookbook->domain_config($domain);
+    return ( $config->{nginx} // {} )->{relay} // ( exists $config->{nginxrelay} ? $domain : undef );
+}
+
 =head2 $recipe->revocations($domain)
 
 The release of the names of C<$domain> on the relay whenever the configuration
@@ -759,6 +827,25 @@ sub revocations {
     return () unless defined $relay;
 
     return { guest => $relay, Provisioner::Cookbook->load('nginxrelay')->revoke_grant( relay_grant( $domain, $relay ) ) };
+}
+
+# What a relay needs to pass the public names of the domain of %opts to the
+# guest at $address: the upstreams, the names, and the ports of their own, each
+# mapped to each name that lists it, mapped to the port of the guest.
+my sub registration_terms ( $self, $address, %opts ) {
+    my %port  = $self->proxy_ports();
+    my $names = $opts{public_names} // {};
+    my %routes;
+    foreach my $name ( keys %$names ) {
+        my $ports = $names->{$name}{ports} // {};
+        $routes{$_}{$name} = $ports->{$_} foreach keys %$ports;
+    }
+
+    return (
+        upstreams => { tls => "$address:$port{443}", http => "$address:$port{80}" },
+        names     => [ $self->proxied_names(%opts) ],
+        ports     => \%routes,
+    );
 }
 
 =head2 $recipe->grant_terms($grant, %opts)
@@ -795,22 +882,10 @@ sub grant_terms {
     die "nginx: $domain registers its public names on $grant->{guest}, which reaches them at the address of $guest.  $guest has no address in " . Provisioner::IPPool::db_path() . ".\n"
       unless defined $address;
 
-    my %port = $self->proxy_ports();
-
-    # Each port of its own, mapped to each name that lists it, mapped to the port of the guest.
-    my $names = $opts{public_names} // {};
-    my %routes;
-    foreach my $name ( keys %$names ) {
-        my $ports = $names->{$name}{ports} // {};
-        $routes{$_}{$name} = $ports->{$_} foreach keys %$ports;
-    }
-
     return (
-        upstreams => { tls => "$address:$port{443}", http => "$address:$port{80}" },
-        names     => [ $self->proxied_names( %opts, domain => $domain, aliases => Provisioner::Cookbook->alias_map() ) ],
-        media     => [ sort keys %{ $opts{media_names}  // {} } ],
-        pages     => [ sort keys %{ $opts{cached_names} // {} } ],
-        ports     => \%routes,
+        registration_terms( $self, $address, %opts, domain => $domain, aliases => Provisioner::Cookbook->alias_map() ),
+        media => [ sort keys %{ $opts{media_names}  // {} } ],
+        pages => [ sort keys %{ $opts{cached_names} // {} } ],
     );
 }
 
@@ -831,6 +906,11 @@ With C<relay> and a public name, it also adds C<relay_address>, where this
 guest reaches the relay, and C<relay_jails>, the jails that ban through it: its
 own and those of C<proxied_jails>.  See
 L</Bans through the relay>.
+
+With C<own_relay_port> and a public name, it adds 127.0.0.1 to C<proxy_from>,
+and C<own_relay>: the port of the stream proxy, the names, and the command that
+registers them with the relay of this guest.  It dies when C<relay> is also
+set.  See L</The names of a relay guest>.
 
 =over 4
 
@@ -855,6 +935,9 @@ sub enrich {
     foreach my $name ( sort keys %listed ) {
         die "nginx: invalid configuration: multiple recipes configured to serve $name\n" if $listed{$name} > 1;
     }
+
+    die "nginx: $opts{domain} runs nginxrelay, so it is its own relay, and relay must not name $opts{relay}.\n"
+      if defined $opts{own_relay_port} && defined $opts{relay};
 
     my %proxied = proxied_by_vhost(%opts);
     if (%proxied) {
@@ -927,6 +1010,17 @@ sub enrich {
 
         my %bins = Provisioner::IPPool::bins( $opts{ip_pool} // {} );
         $opts{proxy_from} //= [ map { Provisioner::IPPool::blocks( $bins{$_} ) } grep { defined $bins{$_}{via} } sort keys %bins ];
+
+        # The relay of this guest connects from loopback.
+        if ( defined $opts{own_relay_port} ) {
+            $opts{proxy_from} = [ List::Util::uniq( $OWN_RELAY_FROM, @{ $opts{proxy_from} } ) ];
+            my %terms = registration_terms( $self, $OWN_RELAY_ADDRESS, %opts );
+            $opts{own_relay} = {
+                port    => $opts{own_relay_port},
+                names   => $terms{names},
+                command => Provisioner::Cookbook->load('nginxrelay')->register_command( $opts{domain}, %terms ),
+            };
+        }
         die "nginx: $opts{domain} has public_names, media_names or cached_names, but nothing says where the proxy connects from.  Give a bin of ip_pool a via, or set proxy_from.\n"
           unless @{ $opts{proxy_from} };
 

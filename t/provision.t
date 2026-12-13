@@ -1321,6 +1321,40 @@ subtest 'a secret that another guest issues is asked of that guest, and not of t
     like( exception { Trog::Bin::Provisioner::issue_secret( $domain, '/bogus/web.token', $issue ) }, qr/ns[.]test[.]test[ ]is[ ]not[ ]up/, 'and a guest that is not up is named' );
 };
 
+# A command that writes the secret to a file prints nothing that a log or a
+# transcript of a run by hand could keep.  The issuing guest is this machine
+# here: sh runs what bin/provision would run there.
+subtest 'a secret that the command writes to a file is read from the file, which is then removed' => sub {
+    my $dir  = tempdir( CLEANUP => 1 );
+    my $file = "$dir/issued.key.b64";
+    no warnings 'once';
+    local *IssuerProbe::capture_sudo = sub {
+        my ( undef, @argv ) = @_;
+        IPC::Run3::run3( \@argv, \undef, \my $out, \undef );
+        return $out;
+    };
+    use warnings;
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( guest_of => sub { return bless {}, 'IssuerProbe' } );
+
+    my $issue  = { guest => 'relay.test.test', command => "echo registered; printf a-key > $file", file => $file };
+    my $secret = quietly( sub { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', $issue ) } );
+    is( $secret, 'a-key', 'the guest gets what the command wrote, and not what it printed' );
+    ok( !-e $file, 'and the file does not stay on the issuing guest' );
+
+    $issue->{command} = "printf a-key > $file; false";
+    like(
+        exception {
+            quietly( sub { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', $issue ) } )
+        },
+        qr/did[ ]not[ ]issue/,
+        'a command that fails has issued nothing, whatever it wrote'
+    );
+    ok( !-e $file, 'and its file is removed too' );
+
+    like( exception { Trog::Bin::Provisioner::issue_secret( 'web.test.test', '/bogus/web.key', { %$issue, file => "$dir/it's.key" } ) }, qr/not[ ]an[ ]absolute[ ]path/, 'a file that the shell would read as more than a path is refused' );
+};
+
 # The generator places the guest, so it has to place it in the fleet that
 # --hvconf names, which is the one choose_hypervisor reads afterwards.
 # The flags that generate_config handed the generator, less the domain at the

@@ -382,6 +382,7 @@ netplan
 nginx
 nginxdirindex
 nginxproxy
+nginxrelay
 nic
 nics
 nodejs
@@ -527,6 +528,7 @@ untuned
 upgrader
 uploader
 uploaders
+upstreams
 uri
 useradd
 uuid
