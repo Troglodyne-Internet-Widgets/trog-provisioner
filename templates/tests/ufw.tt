@@ -121,6 +121,20 @@ like($chain, qr/^ACCEPT\s+\S+\s+--\s+0\.0\.0\.0\/0\s+0\.0\.0\.0\/0\s*$/m,
 my $loopback = system('timeout 5 bash -c "echo > /dev/tcp/127.0.0.1/22" 2>/dev/null');
 is($loopback, 0, 'a loopback connection to an open port is not dropped');
 
+[% IF port_forwards.size() -%]
+# Each port forward, once, after the reloads of the build and the one above.
+# ufw loads before.rules with iptables-restore --noflush, which never flushes
+# PREROUTING, so a redirect straight in it gained a copy on every reload.
+# scripts/setup-port-forwards has the whole account.
+my $prerouting = `iptables -t nat -S 2>&1`;
+my $jumps = () = $prerouting =~ m{^-A PREROUTING -j trog-forward$}mg;
+is($jumps, 1, 'PREROUTING jumps into trog-forward once') or diag $prerouting;
+[% FOR f IN port_forwards -%]
+my $copies_[% loop.index %] = () = $prerouting =~ m{^-A \S+ -p tcp -m tcp --dport [% f.from %] -j REDIRECT --to-ports [% f.to %]$}mg;
+is($copies_[% loop.index %], 1, 'port [% f.from %] is redirected to [% f.to %] exactly once') or diag $prerouting;
+[% END -%]
+
+[% END -%]
 # Only root may connect to the metadata service of a cloud.
 # setup-ufw-metadata says why.
 my @metadata_addresses = ([% FOR address IN metadata_addresses %]'[% address %]', [% END %]);
