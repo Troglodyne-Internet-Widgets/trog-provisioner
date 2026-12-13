@@ -1,0 +1,17 @@
+[%# A secret that relay_client issues, as bin/provision asks for it.  Included
+    by the guest tests of nginxrelay and mailrelay, which each set $client. -%]
+# issued($doing, @args) runs "$client @args --key-file FILE", as bin/provision
+# does, and asserts that it exits 0, and prints nothing.  It says only the
+# length of what was printed, because a failure here would put a secret into
+# this log.  Answers what the command wrote to FILE, and removes FILE.
+sub issued {
+    my ( $doing, @args ) = @_;
+    my $file = '/run/relay-selftest.issued';
+    unlink $file;
+    my $said = `$client @args --key-file $file 2>&1`;
+    is( $?, 0, $doing ) or diag 'it printed ' . length($said) . ' characters';
+    is( length $said, 0, 'and the relay prints nothing, so what it issues is in no log' );
+    my $secret = do { local ( @ARGV, $/ ) = ($file); <> } // q{};
+    unlink $file;
+    return $secret;
+}

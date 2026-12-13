@@ -419,6 +419,39 @@ sub ban_client {
     };
 }
 
+=head2 $recipe->issue_by_file($grant, $command, $name)
+
+The C<issue> of a secret that F<scripts/relay_client> issues to the client of
+C<$grant>, as C<issue_grant> in L<Provisioner::Recipe> describes it.  It
+gives C<$command> the option C<--key-file> with a file in F</run> of the relay,
+named for the recipe, the client and C<$name>, and names that file in C<file>.
+So the command writes the secret there, readable by root alone, and prints
+nothing.  C<bin/provision> reads the file, and removes it.  F</run> is a tmpfs,
+so the secret never reaches a disk of the relay, and the secret is in no log of
+a run.
+
+=over 4
+
+=item grant - HashRef - the grant, with C<client> and C<guest>
+
+=item command - Str - the command of C<relay_client>, which takes C<--key-file>
+
+=item name - Str - the end of the name of the file, such as C<key.b64>
+
+=back
+
+Returns HashRef, with C<guest>, C<command> and C<file>.
+
+    my $issue = $recipe->issue_by_file( $grant, '/root/bin/relay_client mail register client.test.test', 'password' );
+
+=cut
+
+sub issue_by_file {
+    my ( $self, $grant, $command, $name ) = @_;
+    my $file = '/run/' . $self->recipe_name . "-$grant->{client}.$name";
+    return { guest => $grant->{guest}, command => "$command --key-file $file", file => $file };
+}
+
 =head2 $recipe->registration_files($grant, %terms)
 
 The files that the relay issues when it registers the client of C<$grant>, as

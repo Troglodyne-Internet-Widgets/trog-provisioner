@@ -20,10 +20,10 @@ BEGIN { require( File::Basename::dirname( Cwd::abs_path(__FILE__) ) . '/relay_fi
 =head2 SYNOPSIS
 
     relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...] [--key-file PATH]
-    relay_client nginx media-key DOMAIN ADDRESS
+    relay_client nginx media-key DOMAIN ADDRESS --key-file PATH
     relay_client nginx cert DOMAIN    # "install NAME" from ssh, and the PEM on stdin
-    relay_client mail register DOMAIN ADDRESS
-    relay_client mail register-clients DOMAIN ADDRESS NAME [NAME ...] --port PORT=GUEST_PORT:NAME,... [--port ...]
+    relay_client mail register DOMAIN [ADDRESS] [--key-file PATH]
+    relay_client mail register-clients DOMAIN ADDRESS NAME [NAME ...] --port PORT=GUEST_PORT:NAME,... [--port ...] [--key-file PATH]
     relay_client RELAY release DOMAIN
     relay_client RELAY upgrade
 
@@ -36,18 +36,23 @@ each keeps its registrations in a directory of its own.
 
 =head3 What both relays do
 
+No command prints a secret.  Each command that issues one, a key or a
+password, writes it on one line to the absolute path that C<--key-file> names,
+readable by root alone, and prints nothing, so the secret stays out of logs and
+transcripts.  A relay recipe names a file in F</run> for each, with
+C<issue_by_file> of L<Provisioner::RelayRecipe>, and C<bin/provision> reads the
+file, and removes it.
+
 A registration replaces what DOMAIN registered before.  It refuses a name that
 another domain registered, because nginx would send that name to only one of
 them.  If C<nginx -t> refuses the result, it puts the old files of DOMAIN back.
-Then it makes a new key for DOMAIN.  The web relay writes the private half in
-base64 on one line to the absolute path that C<--key-file> names, readable by
-root alone, and prints nothing, so the key stays out of logs and transcripts.
-Without C<--key-file>, it makes no key, and DOMAIN keeps the key that it has,
-which works from the address that it had.  C<register-clients> of the mail relay
-prints the private half.  The guest of DOMAIN pushes its bans to the relay with that key.  The
-public half goes into F<authorized_keys.root>, which sshd reads beside the keys
-of root.  It can run only F<relay_ban> for DOMAIN and the set of bans of RELAY,
-and only from the address of the guest.  See F<scripts/relay_ban>.
+Then, with C<--key-file>, it makes a new key for DOMAIN, and writes the private
+half there in base64.  Without C<--key-file>, it makes no key, and DOMAIN keeps
+the key that it has, which works from the address that it had.  The guest of
+DOMAIN pushes its bans to the relay with that key.  The public half goes into
+F<authorized_keys.root>, which sshd reads beside the keys of root.  It can run
+only F<relay_ban> for DOMAIN and the set of bans of RELAY, and only from the
+address of the guest.  See F<scripts/relay_ban>.
 
 Each C<--port> PORT=GUEST_PORT:NAME,... is a port of its own, for the names
 after the colon, each of which the command also registers.  The relay passes a
@@ -99,9 +104,11 @@ L<Provisioner::Recipe::nginxrelay/Page names>.
 A name can be only one of the three: passed through, a media name, or a page
 name.
 
-C<media-key> makes a key for DOMAIN, and prints the private half in base64 on
-one line.  Like the ban key, it works only from ADDRESS.  It can run only
-C<relay_client nginx cert DOMAIN>, and the guest of DOMAIN sends its
+C<media-key> makes a key for DOMAIN, and writes the private half in base64 to
+the file that C<--key-file> names.  It requires C<--key-file>, because making
+the key is all that it does, and a key that nobody receives would only replace
+the key of the guest.  Like the ban key, it works only from ADDRESS.  It can
+run only C<relay_client nginx cert DOMAIN>, and the guest of DOMAIN sends its
 certificates with it.
 
 C<cert> is the forced command of that key.  sshd puts what the guest asked
@@ -119,11 +126,12 @@ of DOMAIN, and its media key.
 
 =head3 The mail relay
 
-C<register> lets the guest of DOMAIN send its mail out through this guest.  It
-makes a new password for the login DOMAIN, keeps only its hash, and prints the
-password on one line.  The relay takes mail from that login only with a sender
-in DOMAIN.  dovecot makes the hash, with its C<ARGON2ID> scheme.  With
-ADDRESS, the IPv4 address of the guest, it also makes this guest relay the
+C<register> lets the guest of DOMAIN send its mail out through this guest.
+With C<--key-file>, it makes a new password for the login DOMAIN, keeps only
+its hash, and writes the password to that file.  Without C<--key-file>, it
+makes no password, and the login keeps the one that it has, if any.  The relay
+takes mail from that login only with a sender in DOMAIN.  dovecot makes the
+hash, with its C<ARGON2ID> scheme.  With ADDRESS, the IPv4 address of the guest, it also makes this guest relay the
 mail for DOMAIN that comes in from the internet to ADDRESS, on port 25.
 Without ADDRESS, the guest only sends, and this guest takes no mail for DOMAIN
 from the internet.  See
@@ -131,7 +139,8 @@ L<Provisioner::Recipe::mailrelay/Mail out> and
 L<Provisioner::Recipe::mailrelay/Mail in>.
 
 C<register-clients> sends the mail clients of DOMAIN to its guest, at ADDRESS,
-on the ports of its own, which it must name.  It prints the ban key.  See
+on the ports of its own, which it must name.  It issues the ban key, as a
+registration does.  See
 L<Provisioner::Recipe::mailrelay/Mail clients>.
 
 C<release> also removes the login and the route in.
@@ -139,10 +148,10 @@ C<release> also removes the login and the route in.
 =cut
 
 my $USAGE = "usage: relay_client nginx register DOMAIN TLS_UPSTREAM HTTP_UPSTREAM [NAME ...] [--media NAME ...] [--page NAME ...] [--port PORT=GUEST_PORT:NAME,... ...] [--key-file PATH]
-" . "       relay_client nginx media-key DOMAIN ADDRESS
+" . "       relay_client nginx media-key DOMAIN ADDRESS --key-file PATH
 " . "       relay_client nginx cert DOMAIN
-" . "       relay_client mail register DOMAIN [ADDRESS]
-" . "       relay_client mail register-clients DOMAIN ADDRESS NAME [NAME ...] --port PORT=GUEST_PORT:NAME,... [--port ...]
+" . "       relay_client mail register DOMAIN [ADDRESS] [--key-file PATH]
+" . "       relay_client mail register-clients DOMAIN ADDRESS NAME [NAME ...] --port PORT=GUEST_PORT:NAME,... [--port ...] [--key-file PATH]
 " . "       relay_client RELAY release DOMAIN
 " . "       relay_client RELAY upgrade
 ";
@@ -287,6 +296,16 @@ sub register_names {
     return 0;
 }
 
+# The sub that hands a secret over by writing it to $key_file, readable by root
+# alone, so that no secret is printed, or undef when there is no $key_file.
+# Dies on a $key_file that is not an absolute path.
+sub deliver_to {
+    my ($key_file) = @_;
+    return     unless defined $key_file;
+    die $USAGE unless File::Spec->file_name_is_absolute($key_file);
+    return sub { Trog::RelayFiles::write_file( $key_file, $_[0], oct 600 ) };
+}
+
 sub release {
     my ( $relay, $domain ) = @_;
     my %spec = %{ $RELAYS{$relay} };
@@ -385,7 +404,7 @@ sub nginx_register {
     Getopt::Long::GetOptionsFromArray( \@args, 'media=s@' => \my @media, 'page=s@' => \my @pages, 'port=s@' => \my @port_specs, 'key-file=s' => \my $key_file ) or die $USAGE;
     my ( $tls, $http, @names ) = @args;
     die $USAGE unless Trog::RelayFiles::upstream($tls) && Trog::RelayFiles::upstream($http) && ( @names || @media || @pages );
-    die $USAGE if defined $key_file && !File::Spec->file_name_is_absolute($key_file);
+    my $deliver = deliver_to($key_file);
     die $USAGE if any { !Trog::RelayFiles::dns_name($_) } @names, @media, @pages;
     my %routes = routes_of( 'nginx', \@port_specs, @names );
     my %count;
@@ -410,17 +429,21 @@ sub nginx_register {
         } keys %served,
     );
     my ($address) = split( m/:/, $tls );
-    my $deliver = defined $key_file ? sub { Trog::RelayFiles::write_file( $key_file, $_[0], oct 600 ) } : undef;
     return register_names( $dir, 'nginx', $domain, { address => $address, routes => \%routes, deliver => $deliver }, \%files );
 }
 
 sub media_key {
     my ( $domain, @args ) = @_;
+    Getopt::Long::GetOptionsFromArray( \@args, 'key-file=s' => \my $key_file ) or die $USAGE;
     my ($address) = @args;
     die $USAGE unless @args == 1 && Trog::RelayFiles::upstream("$address:1");
 
+    # Issuing the key is all that this does, so a run that has nowhere to put
+    # it is refused, rather than replace the key of the guest for nothing.
+    my $deliver = deliver_to($key_file) or die $USAGE;
+
     my $dir = lock_relay('nginx');
-    print Trog::RelayFiles::issue_key( $dir, $domain, $address, 'media', "$SELF nginx cert $domain" );
+    $deliver->( Trog::RelayFiles::issue_key( $dir, $domain, $address, 'media', "$SELF nginx cert $domain" ) );
     return 0;
 }
 
@@ -523,17 +546,24 @@ sub hash_password {
 }
 
 sub mail_register {
-    my ( $domain,  @args ) = @_;
+    my ( $domain, @args ) = @_;
+    Getopt::Long::GetOptionsFromArray( \@args, 'key-file=s' => \my $key_file ) or die $USAGE;
     my ( $address, @rest ) = @args;
     die $USAGE if @rest || ( defined $address && !Trog::RelayFiles::upstream("$address:25") );
+    my $deliver = deliver_to($key_file);
 
-    # Only the mail relay installs CryptX, so the web relay must not load it.
-    require Crypt::PRNG;
     lock_relay('mail');
-    my %file     = mail_files_of($domain);
-    my $password = Crypt::PRNG::random_bytes_hex(24);
+    my %file = mail_files_of($domain);
 
-    Trog::RelayFiles::write_file( $file{passwd}, "$domain:" . hash_password($password) . "\n", oct 600 );
+    # Without a key file, the login keeps the password that the guest holds.
+    my $password;
+    if ($deliver) {
+
+        # Only the mail relay installs CryptX, so the web relay must not load it.
+        require Crypt::PRNG;
+        $password = Crypt::PRNG::random_bytes_hex(24);
+        Trog::RelayFiles::write_file( $file{passwd}, "$domain:" . hash_password($password) . "\n", oct 600 );
+    }
     Trog::RelayFiles::write_file( $file{senders}, "\@$domain $domain\n" );
 
     # The guest takes mail for any address in its domain, which its catchall
@@ -545,22 +575,23 @@ sub mail_register {
     write_tables();
     reload('postfix');
 
-    print "$password\n";
+    $deliver->($password) if $deliver;
     return 0;
 }
 
 sub register_clients {
     my ( $domain, @args ) = @_;
-    Getopt::Long::GetOptionsFromArray( \@args, 'port=s@' => \my @port_specs ) or die $USAGE;
+    Getopt::Long::GetOptionsFromArray( \@args, 'port=s@' => \my @port_specs, 'key-file=s' => \my $key_file ) or die $USAGE;
     my ( $address, @names ) = @args;
     die $USAGE if !@names || !Trog::RelayFiles::upstream( ( $address // q{} ) . ':1' );
+    my $deliver = deliver_to($key_file);
     die $USAGE if any { !Trog::RelayFiles::dns_name($_) } @names;
     my %routes = routes_of( 'mail', \@port_specs, @names );
     die $USAGE unless %routes;
 
     my $dir = lock_relay('mail');
     refuse_taken( $dir, $domain, @names );
-    return register_names( $dir, 'mail', $domain, { address => $address, routes => \%routes, deliver => sub { print $_[0] } }, {} );
+    return register_names( $dir, 'mail', $domain, { address => $address, routes => \%routes, deliver => $deliver }, {} );
 }
 
 # Moves the routes of each service that an older build kept in $dir into the
