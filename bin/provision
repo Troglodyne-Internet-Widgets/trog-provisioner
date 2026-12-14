@@ -126,6 +126,24 @@ say so on purpose, and to be sure of it where a terminal can exist.
 
 You can pass only one of the three C<--*-on-nonreusable> options.
 
+=item B<--address-change-ok>
+
+Gives the guest a new address even though other guests rely on the address that
+it has now.  Passed to F<bin/new_config>, which says more in
+L<new_config/A NEW ADDRESS FOR A GUEST THAT OTHER GUESTS USE>.
+
+The address changes when the guest moves to another hypervisor, when a cloud
+does not have the guest any more and makes a new one, and when a guest that
+runs on a pool has no address in the address databases.  The other guests
+reach the guest at its old address until each one is built again, and that is
+an outage of whatever they use it for.  Without this option, provision names
+those guests and asks first.  If there is no terminal to ask at, it refuses
+before it changes anything.  With it, you take on the work to provision each of
+those guests again after this one, and provision prints the list.
+
+A rebuild in place keeps the address, and never asks.  Like B<--salvage-from>,
+it applies only to DOMAIN, and not to the guests that DOMAIN needs.
+
 =item B<--recipes> FILE
 
 Passed to F<bin/new_config>.  The default is
@@ -517,7 +535,7 @@ sub main {
 
     my ( $reuse,                $hv_name,                $domain_dir, $hvconf, $recipes, $credentials, $salvage_gaps_ok, $salvage_from, $dryrun );
     my ( $clone_on_nonreusable, $destroy_on_nonreusable, $die_on_nonreusable );
-    my ( $rebuild_upstream,     $on_failure,             $help );
+    my ( $rebuild_upstream,     $on_failure,             $address_change_ok, $help );
     GetOptionsFromArray(
         \@args,
         'existing=s'              => \$reuse,
@@ -534,6 +552,7 @@ sub main {
         'die-on-nonreusable'      => \$die_on_nonreusable,
         'rebuild-upstream-guests' => \$rebuild_upstream,
         'on-failure=s'            => \$on_failure,
+        'address-change-ok'       => \$address_change_ok,
         'help'                    => \$help,
     ) or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $help;
@@ -613,9 +632,9 @@ sub main {
           or die "The build of $upstream, which $domain needs up first, failed, so $domain was not built.\n$@";
     }
 
-    # Only the guest asked for takes --existing, --salvage-gaps-ok and
-    # --salvage-from.
-    return build_guest( %build, domain => $domain, reuse => $reuse, salvage_gaps_ok => $salvage_gaps_ok, salvage_from => $salvage_from );
+    # Only the guest asked for takes --existing, --salvage-gaps-ok,
+    # --salvage-from and --address-change-ok.
+    return build_guest( %build, domain => $domain, reuse => $reuse, salvage_gaps_ok => $salvage_gaps_ok, salvage_from => $salvage_from, address_change_ok => $address_change_ok );
 }
 
 =head2 cycles_left_up($domain, $conf, %args)
@@ -694,7 +713,7 @@ Builds the guest of C<domain> in C<%args> and waits for its makefile, and
 returns 0.  The other keys are the options of the command line that apply to
 every guest a run builds: C<hypervisor>, C<hvconf>, C<recipes>, C<domain_dir>,
 C<dryrun>, C<nonreusable> and C<on_failure>, and for the guest asked for,
-C<reuse>, C<salvage_gaps_ok> and C<salvage_from>.  Dies when the build fails, after
+C<reuse>, C<salvage_gaps_ok>, C<salvage_from> and C<address_change_ok>.  Dies when the build fails, after
 C<with_rollback> has made its offer.
 
 Each call chooses its own hypervisor, because a run builds several guests, and
@@ -735,6 +754,8 @@ sub build_guest {
             # Only from the command line: see --salvage-gaps-ok in the POD.
             salvage_gaps_ok => $salvage_gaps_ok,
             salvage_from    => $salvage_from,
+
+            address_change_ok => $args{address_change_ok},
         }
     );
 
@@ -960,7 +981,7 @@ sub ask_rollback {
 Runs F<bin/new_config> for $domain, in this process, when there are recipes
 for it to read.  $opts is a hash reference.  This sub reads its keys
 C<domain_dir>, C<domain_dir_given>, C<recipes>, C<hvconf>, C<uri>,
-C<dryrun>, C<salvage_gaps_ok> and C<salvage_from>.  C<recipes> defaults to the file that
+C<dryrun>, C<salvage_gaps_ok>, C<salvage_from> and C<address_change_ok>.  C<recipes> defaults to the file that
 L<Trog::Config> names.
 
 It returns 0 and does nothing when there is no F<recipes.yaml> and no
@@ -1005,6 +1026,7 @@ sub generate_config {
     push( @flags, '--hypervisor',   $opts->{hypervisor} )       if defined $opts->{hypervisor};
     push( @flags, '--domaindir',    $opts->{domain_dir_given} ) if defined $opts->{domain_dir_given};
     push( @flags, '--salvage-from', $opts->{salvage_from} )     if defined $opts->{salvage_from};
+    push( @flags, '--address-change-ok' ) if $opts->{address_change_ok};
 
     # For the generator, this only keeps the key of a guest that is up.  See
     # DRY RUNS in bin/new_config.  A build reserves a guest on a hypervisor

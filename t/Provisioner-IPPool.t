@@ -1321,6 +1321,37 @@ subtest 'release_elsewhere: the addresses of the other bins stay, and without a 
     is( Provisioner::IPPool::held_by('alone.test.test'), '10.9.9.10', 'and keeps its address' );
 };
 
+subtest 'address_change: a move, and a guest that its hypervisor gives a new address, change it' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    my $hv1   = $fleet->hypervisor('hv1');
+    my $hv2   = $fleet->hypervisor('hv2');
+    my $cloud = $fleet->hypervisor('cloud1');
+    my %pool  = ( hv1 => Provisioner::IPPool::pool_of( $hv1, {} ), hv2 => Provisioner::IPPool::pool_of( $hv2, {} ) );
+    Provisioner::IPPool::assign( 'moved.test.test', $pool{hv1} );
+
+    my $change = Provisioner::IPPool::address_change( 'moved.test.test', $hv2, $pool{hv2} );
+    is( $change->{from}, '192.0.2.10', 'a move from hv1 to hv2 changes the address that the guest has' );
+    like( $change->{why}, qr/moves[ ]to[ ].*hv2.*address[ ]database[ ]of[ ]hv1/, 'and says why' );
+    is( Provisioner::IPPool::held_by('moved.test.test'), '192.0.2.10', 'and it gives back nothing' );
+    ok( Provisioner::IPPool::address_change( 'moved.test.test', $cloud, {} ), 'so does a move to a cloud' );
+
+    $hv1->{runs} = ['moved.test.test'];
+    is( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} ), undef, 'a rebuild in place keeps the row, and so the address' );
+
+    Provisioner::IPPool::on_hypervisor( 'hv1', 'release', { domain => 'moved.test.test' } );
+    like( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} )->{why}, qr/no[ ]address.*first[ ]free/, 'a guest that runs on a pool with no row gets the first free address' );
+    $hv1->{runs} = [];
+    is( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} ), undef, 'and a new guest has no address to change' );
+
+    Provisioner::IPPool::record_given_address( 'cloudy.test.test', '203.0.113.5' );
+    $change = Provisioner::IPPool::address_change( 'cloudy.test.test', $cloud, {} );
+    is( $change->{from}, '203.0.113.5', 'a cloud that does not have the guest any more makes it again with a new address' );
+    $cloud->{runs} = ['cloudy.test.test'];
+    is( Provisioner::IPPool::address_change( 'cloudy.test.test', $cloud, {} ), undef, 'and a cloud that has it rebuilds the server that it has' );
+    is( Provisioner::IPPool::address_change( 'new.test.test',    $cloud, {} ), undef, 'and a new guest of a cloud has no address to change' );
+};
+
 {
 
     package NoFleet;

@@ -708,6 +708,63 @@ sub release_elsewhere ( $domain, $hv, $pool, %opts ) {
     return [ map { +{ %$_, database => $_->{database}{name} } } @plan ];
 }
 
+=head2 address_change($domain, $hv, $pool)
+
+Whether the guest of C<$domain> gets another address than the one in
+C<assignments> when C<bin/new_config> places it on C<$hv>, whose pool is
+C<$pool>, as C<pool_of> returns it.  It writes nothing, so the caller can ask
+before anything changes.  The address changes in these cases:
+
+=over 4
+
+=item * The guest moves: an address of it stays behind in a database that does
+not belong to C<$hv>, as C<release_elsewhere> says.
+
+=item * C<$hv> gives its guests their addresses, the guest has an address, and
+C<$hv> has no guest of C<$domain>, so the guest that it makes gets a new one.
+
+=item * C<$hv> takes its addresses from C<$pool>, it runs the guest, and the
+guest has no address in the databases, so C<assign> gives it the first free
+one.
+
+=back
+
+A rebuild in place keeps the address: a libvirt guest keeps its row, and a
+cloud rebuilds the server that it has, see C<rebuild_guest> in
+L<Trog::HV::Cloud>.  A guest that is new, with no address, changes none.
+
+=over 4
+
+=item domain - Str - the domain
+
+=item hv - Trog::HV - the hypervisor where the guest goes
+
+=item pool - HashRef - the pool of that hypervisor
+
+=back
+
+Returns HashRef or undef: undef when the address stays, and otherwise C<from>,
+the address that the guest has now or undef when the databases have none, and
+C<why>, a sentence that says why it changes.  Dies as C<release_elsewhere>
+does, and when a hypervisor cannot be asked.
+
+    my $change = Provisioner::IPPool::address_change( 'web.test.test', $hv, $pool );
+
+=cut
+
+sub address_change ( $domain, $hv, $pool ) {
+    my $was   = assignments()->{$domain};
+    my @going = grep { defined $was && $_->{address} eq $was } @{ release_elsewhere( $domain, $hv, $pool, dryrun => 1 ) };
+    return { from => $was, why => "it moves to " . $hv->describe . ", away from the address database of $going[0]{database}" } if @going;
+
+    # Only these two cases ask the hypervisor whether it runs the guest.
+    return undef if defined $was ? !$hv->manages_addresses : $hv->manages_addresses || !offers($pool);
+    my $exists = $hv->domain_exists($domain);
+    return undef if defined $was ? $exists : !$exists;
+    return { from => $was, why => $hv->describe . " has no guest of $domain, and gives the guest that it makes a new address" } if defined $was;
+    return { from => undef, why => $hv->describe . " runs $domain, which has no address in the address databases, so it gets the first free address of the pool" };
+}
+
 =head2 guest_address($domain)
 
 The guest that runs C<$domain>, which is C<host_of> it in

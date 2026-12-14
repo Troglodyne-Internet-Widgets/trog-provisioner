@@ -69,8 +69,11 @@ my $RECIPES = "$ENV{TROG_PROVISIONER_CONFIG}/recipes.yaml";
 # Runs the generator for vm.test.test with @flags, on $hv, as far as the
 # address of the guest.  The address database answers with one guest of the
 # pool, unless $hv has real_pool, and then it is the database of the
-# configuration directory, of the fleet that $hv names in fleet, or of none.  Returns what it printed, the main_ip of the
-# configuration, what it died with past that point, and the ipmap.
+# configuration directory, of the fleet that $hv names in fleet, or of none.
+# The domains in recipes of $hv join vm.test.test, and the operator answers
+# the answer of $hv at a terminal, or is not there without one.  Returns what
+# it printed, the main_ip of the configuration, what it died with past that
+# point, and the ipmap.
 sub generate ( $hv, @flags ) {
     File::Slurper::Temp::write_text(
         $RECIPES,
@@ -88,6 +91,7 @@ sub generate ( $hv, @flags ) {
                     },
                 },
                 'vm.test.test' => { ntp => undef },
+                %{ $hv->{recipes} // {} },
             }
         )
     );
@@ -99,6 +103,9 @@ sub generate ( $hv, @flags ) {
     my $fleet = Test::MockModule->new('Trog::Hypervisors');
     $fleet->redefine( choose => sub { return $hv } );
     $fleet->redefine( load   => sub { return $hv->{fleet} } ) if $hv->{fleet};
+    my $terminal = Test::MockModule->new('Trog::Utils');
+    $terminal->redefine( interactive => sub { return defined $hv->{answer} ? 1 : 0 } );
+    $terminal->redefine( prompt      => sub { return $hv->{answer} } );
     my $generator = Test::MockModule->new( 'Trog::Provisioner::Config::Generator', no_auto => 1 );
     $generator->redefine( transfer_to           => sub { return ( ['198.51.100.1'], 22, 'someadmin' ) } );
     $generator->redefine( apply_global_defaults => sub ( $distro, $global ) { $main_ip = $global->{main_ip}; $ipmap = $global->{ipmap}; die "far enough\n" } );
@@ -201,6 +208,62 @@ subtest 'a guest that moved from a libvirt hypervisor to a cloud gives back its 
     like( $said, qr/address[ ]database[ ]of[ ]hv1,[ ]because/,    'naming the database that held it' );
     is_deeply( $ipmap,                       { 'vm.test.test' => '203.0.113.5' },  'and names the address of the cloud in ipmap' );
     is_deeply( Provisioner::IPPool::taken(), { '203.0.113.5'  => 'vm.test.test' }, 'and the address of the pool is free' );
+};
+
+# A guest of the pool of hv1 that moves to a cloud, while web.test.test names
+# it, before anything changed.
+sub moving_with_dependent (%hv) {
+    Provisioner::IPPool::release('vm.test.test');
+    Provisioner::IPPool::DB::run( Provisioner::IPPool::db_path(), 'record', { ip => '192.0.2.20', domain => 'vm.test.test', nic => 'br0' }, create => 1 );
+    my $hv = CloudProbe::HV->new( exists => 0, real_pool => 1, recipes => { 'web.test.test' => { logshipper => { host => 'vm.test.test' } } }, %hv );
+    $hv->{fleet} = MoveProbe::Fleet->new( hv1 => LanProbe::HV->new( exists => 0 ), cloud1 => $hv );
+    return $hv;
+}
+
+subtest 'a move that changes an address that another guest uses is refused, unless the operator takes it on' => sub {
+    my $hv = moving_with_dependent();
+    my ( $said, undef, $died ) = generate( $hv, '--reserve' );
+    my $names = qr/web[.]test[.]test[ ]names[ ]vm[.]test[.]test/;
+    like( $said, qr/^[ ]+$names[ ]in[ ]logshipper[.]host$/m, 'it names each guest that relies on the address, and why' );
+    like( $died, qr/no[ ]terminal[ ]to[ ]ask/,               'and refuses without a terminal to ask on' );
+    like( $died, qr{bin/provision[ ]web[.]test[.]test},      'saying what to do' );
+    is_deeply( $hv->{reserved},                    [],                                 'so no guest was made' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'vm.test.test' => '192.0.2.20' }, 'and no address was given back' );
+
+    $hv = moving_with_dependent( answer => 'n' );
+    ( undef, undef, $died ) = generate( $hv, '--reserve' );
+    like( $died, qr/did[ ]not[ ]change/, 'an operator who says no stops it too' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'vm.test.test' => '192.0.2.20' }, 'with the address as it was' );
+
+    $hv = moving_with_dependent( answer => 'y' );
+    ( $said, undef, $died ) = generate( $hv, '--reserve' );
+    like( $died, qr/\Afar[ ]enough$/m,                                    'an operator who says yes moves it' );
+    like( $said, qr{Provision[ ]each.*bin/provision[ ]web[.]test[.]test}, 'and is told what to build next' );
+
+    $hv = moving_with_dependent();
+    ( $said, undef, $died ) = generate( $hv, '--reserve', '--address-change-ok' );
+    like( $died, qr/\Afar[ ]enough$/m,                                    '--address-change-ok moves it without a question' );
+    like( $said, qr/--address-change-ok[ ]was[ ]given/,                   'and says that the operator takes it on' );
+    like( $said, qr{Provision[ ]each.*bin/provision[ ]web[.]test[.]test}, 'and lists the guests to build again' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'vm.test.test' => '203.0.113.5' }, 'and the guest has the address of the cloud' );
+
+    $hv = moving_with_dependent();
+    ( $said, undef, $died ) = generate( $hv, '--reserve', '--dryrun' );
+    like( $said, qr/web[.]test[.]test[ ]names[ ]vm[.]test[.]test/, 'a dry run lists them' );
+    like( $died, qr/a[ ]dry[ ]run[ ]does[ ]not[ ]give[ ]back/,     'and goes on, to the stop of a dry run of a move' );
+};
+
+subtest 'a rebuild in place keeps the address, so guests that use it do not stop it' => sub {
+    Provisioner::IPPool::release('vm.test.test');
+    Provisioner::IPPool::record_given_address( 'vm.test.test', '203.0.113.5' );
+    my $hv = CloudProbe::HV->new( exists => 1, real_pool => 1, recipes => { 'web.test.test' => { logshipper => { host => 'vm.test.test' } } } );
+    $hv->{fleet} = MoveProbe::Fleet->new( hv1 => LanProbe::HV->new( exists => 0 ), cloud1 => $hv );
+    my ( undef, undef, $died ) = generate( $hv, '--reserve' );
+    like( $died, qr/\Afar[ ]enough$/m, 'the rebuild goes on without a terminal' );
+
+    $hv->{exists} = 0;
+    ( undef, undef, $died ) = generate( $hv, '--reserve' );
+    like( $died, qr/no[ ]terminal[ ]to[ ]ask/, 'but a cloud that does not have the guest any more gives it a new address, and that is refused' );
 };
 
 done_testing;

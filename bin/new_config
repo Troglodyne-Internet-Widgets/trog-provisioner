@@ -63,7 +63,7 @@ require( Cwd::abs_path( File::Basename::dirname(__FILE__) . '/../scripts/cpan_in
 
 =head1 USAGE
 
-    new_config [--secrets=file] [--recipes=file] [--hvconf=file] [--hypervisor=name] [--domaindir=dir] [--skip_ssh] [--credentials] [--dryrun] [--reserve] [--salvage-from=dir] $domain $domain2 ...
+    new_config [--secrets=file] [--recipes=file] [--hvconf=file] [--hypervisor=name] [--domaindir=dir] [--skip_ssh] [--credentials] [--dryrun] [--reserve] [--salvage-from=dir] [--address-change-ok] $domain $domain2 ...
 
 new_config makes a configuration package for each domain that you name.
 F<bin/provision> uses the package to build the virtual machine (the guest) and
@@ -232,6 +232,24 @@ the old hypervisor still runs the guest.  A dry run gives back nothing.  It
 prints what it would give back, and then stops, because the new address beside
 the old one would make each later read of the address databases fail.
 
+=head2 A NEW ADDRESS FOR A GUEST THAT OTHER GUESTS USE
+
+Other guests can be built with the address of a guest, and they keep it until
+each one is built again.  C<relying_on()> of L<Provisioner::Cookbook> says
+which guests do, and why.  So before new_config gives a guest a new address,
+it asks C<address_change()> of L<Provisioner::IPPool> whether the address
+changes.  That is the case when the guest moves to another hypervisor, when a
+cloud does not have the guest any more and makes a new one, and when a guest
+that runs on a pool has no address in the databases.  A rebuild in place keeps
+the address.
+
+If the address changes and other guests rely on it, new_config names each one
+and asks whether to go on.  If there is no terminal to ask on, it refuses, and
+changes nothing.  The --address-change-ok option goes on without a question.
+With it, the operator takes on the work to build each guest of the list again
+after this one, and new_config prints the list again.  A dry run prints the
+list and goes on, because it changes no address.
+
 To see which addresses are assigned and which are free, run
 C<bin/list_ip_pool>:
 
@@ -271,7 +289,7 @@ field in the KDBX database.
 
 =cut
 
-our ( $sfile, $pfile, $hvconf, $hv_name, $domaindir, $skip_ssh, $dryrun, $reserve, $salvage_from );
+our ( $sfile, $pfile, $hvconf, $hv_name, $domaindir, $skip_ssh, $dryrun, $reserve, $salvage_from, $address_change_ok );
 
 sub get_recipe_config {
     return Provisioner::Cookbook->configuration($pfile);
@@ -371,22 +389,23 @@ sub main {
     # Clear the gaps and the options of the last run, because a process can call
     # main() more than once: bin/provision does, once for each guest it builds.
     %SALVAGE_GAPS = ();
-    undef $_ for $hvconf, $hv_name, $domaindir, $dryrun, $skip_ssh, $reserve, $salvage_from;
+    undef $_ for $hvconf, $hv_name, $domaindir, $dryrun, $skip_ssh, $reserve, $salvage_from, $address_change_ok;
 
     my ( $credentials, $help );
     GetOptionsFromArray(
         \@args,
-        'secrets=s'      => \$sfile,
-        'recipes=s'      => \$pfile,
-        'hvconf=s'       => \$hvconf,
-        'hypervisor=s'   => \$hv_name,
-        'domaindir=s'    => \$domaindir,
-        'skip_ssh'       => \$skip_ssh,
-        'credentials'    => \$credentials,
-        'dryrun'         => \$dryrun,
-        'reserve'        => \$reserve,
-        'salvage-from=s' => \$salvage_from,
-        'help'           => \$help,
+        'secrets=s'         => \$sfile,
+        'recipes=s'         => \$pfile,
+        'hvconf=s'          => \$hvconf,
+        'hypervisor=s'      => \$hv_name,
+        'domaindir=s'       => \$domaindir,
+        'skip_ssh'          => \$skip_ssh,
+        'credentials'       => \$credentials,
+        'dryrun'            => \$dryrun,
+        'reserve'           => \$reserve,
+        'salvage-from=s'    => \$salvage_from,
+        'address-change-ok' => \$address_change_ok,
+        'help'              => \$help,
     ) or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $help;
     pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => 'No domain passed' )
@@ -840,6 +859,38 @@ my sub salvage_guest ( $address, $admin_user, $cfg_dir ) {
 
 ## no critic(CognitiveComplexity::ProhibitExcessCognitiveComplexity)
 
+=head2 confirm_address_change($fqdn, $change, @relying)
+
+Stops the run before the address of C<$fqdn> changes, while other guests rely
+on that address, see L</A NEW ADDRESS FOR A GUEST THAT OTHER GUESTS USE>.
+C<$change> is what C<address_change()> of L<Provisioner::IPPool> returned, and
+C<@relying> is what C<relying_on()> of L<Provisioner::Cookbook> returned.  It
+prints each guest that relies on the address, and why.  It returns on a dry run,
+with C<--address-change-ok>, and when the operator answers yes.  It dies
+otherwise, and when there is no terminal to ask on.
+
+    confirm_address_change( 'web.test.test', $change, @relying );
+
+=cut
+
+sub confirm_address_change ( $fqdn, $change, @relying ) {
+    my $from = defined $change->{from} ? "address $change->{from}" : 'address';
+    my $then = "Provision each of them again after $fqdn: bin/provision " . join( ', bin/provision ', map { $_->{domain} } @relying ) . "\n";
+    print "The $from of $fqdn changes, because $change->{why}.  These guests were built with that address, and reach $fqdn at it until each one is built again:\n" . join( q{}, map { "    $_->{domain} $_->{why}\n" } @relying );
+    return if $dryrun;
+    if ($address_change_ok) {
+        print "--address-change-ok was given, so $fqdn gets its new address, and the operator builds these guests again.  $then";
+        return;
+    }
+
+    die "There is no terminal to ask whether to go on, so the address of $fqdn did not change.  $then" . "--address-change-ok goes on without a question.\n"
+      unless Trog::Utils::interactive();
+    my $answer = Trog::Utils::prompt("Give $fqdn a new address anyway? [y/N]:") // q{};
+    die "The address of $fqdn did not change.\n" unless "$answer" =~ m/\A\s*y/i;
+    print $then;
+    return;
+}
+
 =head2 guest_resolvers($hv)
 
 The resolvers of a guest of C<$hv>: those that its block of F<hypervisors.conf>
@@ -964,6 +1015,14 @@ sub handle_domain {
     my $first_nic = $pool_conf->{first_nic};
     my $gateway   = defined $first_nic ? $hv->nic_gateway($first_nic) : undef;
     $global_config->{ip_pool} = $pool_conf;
+
+    # Before anything changes, because the guests that were built with the
+    # address keep it until each one is built again.  Only then is the
+    # hypervisor asked whether it runs the guest.
+    if ( my @relying = Provisioner::Cookbook->relying_on( $fqdn, $rconf ) ) {
+        my $change = Provisioner::IPPool::address_change( $domain, $hv, $pool_conf );
+        confirm_address_change( $fqdn, $change, @relying ) if $change;
+    }
 
     # The addresses that the guest has where it was before, so that it has one
     # address in the fleet once it gets the address of its new place.
