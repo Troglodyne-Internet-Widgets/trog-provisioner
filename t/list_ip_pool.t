@@ -28,6 +28,7 @@ use Capture::Tiny    qw{capture};
 use Test::Fatal      qw{exception};
 use File::Slurper::Temp();
 use YAML::XS();
+use Cpanel::JSON::XS();
 
 use Provisioner::Cookbook();
 
@@ -70,6 +71,22 @@ subtest 'the server of a bin with via is asked what it gave out, and nothing els
     is( $rc, 0, 'it exits 0' ) or diag $err;
     is_deeply( \@asked, ['vpn.test.test'], 'the server of the bin is asked, and nobody for the guests' );
     like( $out, qr/^[ ]+10[.]8[.]0[.]129[ ]+laptop[.]test$/m, 'and the address it gave out shows as taken by its client' ) or diag $out;
+};
+
+subtest 'an address that a cloud gave is in no bin, and shows by itself' => sub {
+    $pool->redefine( via_clients => sub { return () } );
+    $pool->redefine( taken       => sub { return { '192.0.2.10' => 'lan.test.test', '203.0.113.5' => 'cloudy.test.test' } } );
+
+    my ( $out, $err, $rc ) = capture { Provisioner::Bin::list_ip_pool::main() };
+    is( $rc, 0, 'it exits 0' ) or diag $err;
+    like( $out, qr/^Outside[ ]every[ ]pool:[ ]+1[ ]assigned$/m,               'under a heading of its own' )                   or diag $out;
+    like( $out, qr/^[ ]+203[.]0[.]113[.]5[ ]+cloudy[.]test[.]test$/m,         'with its guest' )                               or diag $out;
+    like( $out, qr/^Bin[ ]guests:br0:hv1,hv2:[ ]+1[ ]total,[ ]1[ ]assigned/m, 'while the address of a pool stays in its bin' ) or diag $out;
+
+    ( $out, $err, $rc ) = capture { Provisioner::Bin::list_ip_pool::main('--json') };
+    my $said = Cpanel::JSON::XS::decode_json($out);
+    is_deeply( $said->{'outside every pool'}, { assigned => { '203.0.113.5' => 'cloudy.test.test' } }, 'and in the JSON, with nothing available' );
+    $pool->unmock('taken');
 };
 
 subtest 'a server that cannot be asked stops the list, because nothing else knows its addresses' => sub {

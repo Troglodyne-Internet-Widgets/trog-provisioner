@@ -75,6 +75,19 @@ IP in the pool that neither holds is available.
 
 =cut
 
+=head2 Outside every pool
+
+A hypervisor that gives its guests their addresses, such as a cloud, gives
+addresses that are in no bin.  L<Provisioner::IPPool/ADDRESSES THAT A
+HYPERVISOR GAVE> says how F<bin/new_config> records them.  Each address of the
+databases that is in no bin shows after the bins, as C<outside every pool>,
+with its guest, and in the JSON as the key C<outside every pool>, with only
+C<assigned>.  None of them is ever available.
+
+=cut
+
+our $OUTSIDE = 'outside every pool';
+
 sub main {
     my @args = @_;
 
@@ -167,6 +180,21 @@ GUIDANCE
         }
         else {
             print "Bin exhausted:  no IPs available.\n\n";
+        }
+    }
+
+    # An address that a hypervisor gave its guest is in no bin, so it shows by
+    # itself, and is never available.
+    my %in_bin;
+    @in_bin{ map { @$_ } values %ips } = ();
+    my %outside = map { $_ => $taken{$_} } grep { !exists $in_bin{$_} } keys %taken;
+    if ( %outside && $assigned ) {
+        if ($json) {
+            $out{$OUTSIDE}{assigned} = \%outside;
+        }
+        else {
+            my @sorted = sort { Provisioner::IPPool::address_to_int($a) <=> Provisioner::IPPool::address_to_int($b) } keys %outside;
+            print sprintf( "%s:  %d assigned\n\n", ucfirst($OUTSIDE), scalar @sorted ) . "Assigned:\n" . join( q{}, map { sprintf "  %-20s %s\n", $_, $outside{$_} } @sorted ) . "\n";
         }
     }
 

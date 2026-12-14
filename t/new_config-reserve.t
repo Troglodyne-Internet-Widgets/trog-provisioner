@@ -34,6 +34,7 @@ use File::Slurper::Temp();
 use YAML::XS();
 
 use Provisioner::Cookbook();
+use Provisioner::IPPool();
 
 File::Slurper::Temp::write_text( "$ENV{TROG_PROVISIONER_CONFIG}/admin_authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAadminskey someadmin\n" );
 
@@ -55,7 +56,7 @@ my $RECIPES = "$ENV{TROG_PROVISIONER_CONFIG}/recipes.yaml";
     sub name                 { return 'cloud1' }
     sub domain_exists        { my ($self) = @_; return $self->{exists} }
     sub is_reservation       { my ($self) = @_; return $self->{reservation} }
-    sub guest_ssh_ip         { return '203.0.113.5' }
+    sub guest_ssh_ip         { my ($self) = @_; return $self->{ip} // '203.0.113.5' }
 
     sub reserve_guest {
         my ( $self, %spec ) = @_;
@@ -66,7 +67,9 @@ my $RECIPES = "$ENV{TROG_PROVISIONER_CONFIG}/recipes.yaml";
 }
 
 # Runs the generator for vm.test.test with @flags, on $hv, as far as the
-# address of the guest.  Returns what it printed, the main_ip of the
+# address of the guest.  The address database answers with one guest of the
+# pool, unless $hv has real_pool, and then it is the database of the
+# configuration directory, with no fleet.  Returns what it printed, the main_ip of the
 # configuration, what it died with past that point, and the ipmap.
 sub generate ( $hv, @flags ) {
     File::Slurper::Temp::write_text(
@@ -92,7 +95,7 @@ sub generate ( $hv, @flags ) {
     my $main_ip;
     my $ipmap;
     my $pool = Test::MockModule->new('Provisioner::IPPool');
-    $pool->redefine( assignments => sub { return { 'cache.test.test' => '192.0.2.10' } } );
+    $pool->redefine( assignments => sub { return { 'cache.test.test' => '192.0.2.10' } } ) unless $hv->{real_pool};
     my $fleet = Test::MockModule->new('Trog::Hypervisors');
     $fleet->redefine( choose => sub { return $hv } );
     my $generator = Test::MockModule->new( 'Trog::Provisioner::Config::Generator', no_auto => 1 );
@@ -132,6 +135,30 @@ subtest 'a guest that exists is not reserved again, and its address is the main_
     is_deeply( $hv->{reserved}, [], 'no second reservation' );
     is( $main_ip, '203.0.113.5', 'the address that the hypervisor gave it' );
     is_deeply( $ipmap, { 'cache.test.test' => '192.0.2.10' }, 'and the guests of the pool are in its ipmap, which a VPN client reaches' );
+};
+
+subtest 'the address that the hypervisor gave is recorded, so that ipmap names it for every guest' => sub {
+    Provisioner::IPPool::DB::run( Provisioner::IPPool::db_path(), 'record', { ip => '192.0.2.10', domain => 'cache.test.test', nic => 'br0' }, create => 1 );
+
+    my $hv = CloudProbe::HV->new( exists => 1, real_pool => 1 );
+    my ( undef, $main_ip, $died, $ipmap ) = generate( $hv, '--reserve' );
+    like( $died, qr/\Afar[ ]enough$/m, 'got as far as the address' );
+    is( $main_ip, '203.0.113.5', 'the address that the hypervisor gave it is the main_ip' );
+    is_deeply( $ipmap,                             { 'cache.test.test' => '192.0.2.10', 'vm.test.test' => '203.0.113.5' }, 'and it is in the ipmap of the render that learned it' );
+    is_deeply( Provisioner::IPPool::assignments(), $ipmap,                                                                 'and in the database, for the guests that are rendered after it' );
+
+    $hv->{ip} = '203.0.113.9';
+    ( undef, undef, undef, $ipmap ) = generate( $hv, '--reserve' );
+    is( $ipmap->{'vm.test.test'}, '203.0.113.9', 'a rebuild that gets a new address replaces the old one' );
+    is_deeply( [ sort keys %{ Provisioner::IPPool::taken() } ], [qw{192.0.2.10 203.0.113.9}], 'which is not held any more' );
+
+    Provisioner::IPPool::release('vm.test.test');
+    ( undef, undef, undef, $ipmap ) = generate( CloudProbe::HV->new( exists => 1, real_pool => 1 ), '--dryrun' );
+    is( $ipmap->{'vm.test.test'}, '203.0.113.5', 'a dry run records it too, as it assigns an address of the pool' );
+
+    Provisioner::IPPool::release('vm.test.test');
+    ( undef, undef, undef, $ipmap ) = generate( CloudProbe::HV->new( exists => 0, real_pool => 1 ), '--reserve', '--dryrun' );
+    is_deeply( $ipmap, { 'cache.test.test' => '192.0.2.10' }, 'and a dry run of a guest that does not exist yet has no address to record' );
 };
 
 done_testing;

@@ -216,7 +216,14 @@ C<ipmap>.  The network configuration of the guest gives each address the
 length of the prefix of the network of its bridge: see
 L<Trog::HV/address_prefix($nic, $address)>.  A domain keeps its addresses when you provision it again.  If the
 hypervisor gives its guests their addresses, new_config does not use the
-pool.
+pool.  Instead, once the guest exists there, it asks the hypervisor for the
+address of the guest, and records that address in the database of this machine
+as the address of the guest.  So that address is in C<ipmap> too, for this
+guest and for each guest that is rendered after it, and a guest that names it,
+such as the authority of a registrar, can reach it.  When the hypervisor gives
+the guest a new address, the new one replaces the old one.  A dry run records
+it too, as it assigns an address of the pool, because neither one changes
+anything on a guest.  See L<Provisioner::IPPool/ADDRESSES THAT A HYPERVISOR GAVE>.
 
 To see which addresses are assigned and which are free, run
 C<bin/list_ip_pool>:
@@ -980,6 +987,23 @@ sub handle_domain {
         }
     }
 
+    # A hypervisor that gives its guests their addresses gives one only to a
+    # guest that exists.  So bin/provision has the guest reserved first, empty,
+    # and then its address is the main_ip of the configuration.  A reservation
+    # holds nothing to salvage.
+    my ( $cloud_ip, $reserved );
+    if ( $hv->manages_addresses ) {
+        $reserved = $reserve && !$dryrun && !$hv->domain_exists($fqdn) && $hv->reserve_guest( name => $fqdn, size => $global_config->{ $hv->size_key // q{} } );
+        print "Reserved $fqdn on " . $hv->describe . ", so that its address is known now\n" if $reserved;
+        $cloud_ip = $hv->guest_ssh_ip($fqdn)                                                if $hv->domain_exists($fqdn);
+
+        # Before the ipmap is read, so that this guest is in it, and in the
+        # ipmap of each guest rendered after it, as a guest of the pool is.
+        # Also on a dry run, as an address of the pool is assigned on one.  A
+        # guest that does not exist yet has no address, and nothing is written.
+        Provisioner::IPPool::record_given_address( $domain, $cloud_ip ) if defined $cloud_ip;
+    }
+
     # Now and not when it is built, because its recipes render the address.
     Provisioner::IPPool::reserve_client_address($domain);
 
@@ -991,17 +1015,6 @@ sub handle_domain {
     my @unqualified = grep { index( $_, q{.} ) < 0 } sort keys %$ip_conf;
     die "These domains in " . Provisioner::IPPool::db_path() . " are not fully qualified:\n" . join( '', map { "  $_\n" } @unqualified ) . "There is no tld to append any more.  Spell them out, as recipes.d already does.\n"
       if @unqualified;
-
-    # A hypervisor that gives its guests their addresses gives one only to a
-    # guest that exists.  So bin/provision has the guest reserved first, empty,
-    # and then its address is the main_ip of the configuration.  A reservation
-    # holds nothing to salvage.
-    my ( $cloud_ip, $reserved );
-    if ( $hv->manages_addresses ) {
-        $reserved = $reserve && !$dryrun && !$hv->domain_exists($fqdn) && $hv->reserve_guest( name => $fqdn, size => $global_config->{ $hv->size_key // q{} } );
-        print "Reserved $fqdn on " . $hv->describe . ", so that its address is known now\n" if $reserved;
-        $cloud_ip = $hv->guest_ssh_ip($fqdn)                                                if $hv->domain_exists($fqdn);
-    }
 
     # The guest fetches its payload from this machine, not from the hypervisor.
     my $this_machine = Trog::Local->new();

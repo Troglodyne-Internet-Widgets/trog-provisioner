@@ -1080,7 +1080,7 @@ sub enrich {
 
     my $address = ( $opts{ipmap} // {} )->{$holder};
     if ( $holder ne $server ) {
-        die "$domain names $holder as the authority of its registrar, and the installation gave $holder no address to ask it at.  Give it an address of the pool.\n"
+        die "$domain names $holder as the authority of its registrar, and the installation gave $holder no address to ask it at.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
           unless $address;
 
         $opts{authority}         = $holder;
@@ -1092,7 +1092,7 @@ sub enrich {
     return ( %opts, %publication ) unless $delegated;
 
     my %delegation = $self->delegation( $domain, holder => $holder, address => $publication{address}, ipmap => $opts{ipmap} );
-    die "$domain is delegated to $delegation{nameserver}, which is inside its zone, and the installation gave $holder no address to publish for it.  Give it an address of the pool.\n"
+    die "$domain is delegated to $delegation{nameserver}, which is inside its zone, and the installation gave $holder no address to publish for it.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
       if Provisioner::Utils::in_zone( $delegation{nameserver}, $domain ) && !$delegation{glue};
 
     $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };

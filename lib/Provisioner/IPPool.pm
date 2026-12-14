@@ -137,9 +137,17 @@ naming the hypervisor, when one does not answer, or when two disagree about
 one address.  It never returns part of the fleet.  C<release> and C<reseed>
 also go to each of them.
 
+=item * An address that a hypervisor gave its guest, on a hypervisor that
+C<manages_addresses>, such as a cloud, is kept in the F<ips.db> of the
+configuration directory of this machine.  Such a hypervisor keeps no database,
+and the address is in no pool, so no hypervisor of the fleet owns it.  This
+machine runs F<bin/new_config>, which learns the address, and F<bin/destroy>,
+which gives it back.  See L</ADDRESSES THAT A HYPERVISOR GAVE>.
+
 =item * Without F<hypervisors.conf>, the database is the F<ips.db> of the
 configuration directory of this machine, as it was before.  A fleet with no
-libvirt hypervisor has no database at all.
+libvirt hypervisor and no hypervisor that gives its guests their addresses has
+no database at all.
 
 =back
 
@@ -147,6 +155,32 @@ C<release> and C<reseed> are each one transaction in each database, and not
 one across the fleet.  A hypervisor that fails partway leaves the databases
 before it changed and those after it as they were, and a second run finishes
 the work.
+
+=head1 ADDRESSES THAT A HYPERVISOR GAVE
+
+A hypervisor that C<manages_addresses> gives each guest its address itself,
+and the guest takes none from the pool.  F<bin/new_config> learns that address
+from the hypervisor, and records it with C<record_given_address>, as the
+address of the guest in the C<guests> bin.  So it is in C<assignments>, and in
+the C<ipmap> of each guest that is rendered after that, as an address of the
+pool is.
+
+The row has no bridge, and it is in the database of this machine, see
+L</ONE DATABASE FOR EACH HYPERVISOR>.  The address is outside every pool, so
+C<assign> never offers it, and no seed records it.  A reseed keeps it, because
+it is an assignment, and C<--prune> keeps it while the hypervisor of the guest
+lists the guest in C<guest_names>.  C<release> gives it back, as it gives back
+every address of the domain.
+
+That database does not count as the only database for C<assign> and
+C<migrate>.  So a fleet of one remote libvirt hypervisor and a cloud still has
+one database for the other bins.
+
+Before it writes, C<record_given_address> makes sure that the row agrees with
+every other database, so that a read of the fleet does not find two answers: no
+other database may give the domain an address of the C<guests> bin, or hold the
+address.  Then the operation C<record_given> of L<Provisioner::IPPool::DB>
+replaces the address that the hypervisor gave before, if there was one.
 
 
 =head1 MIGRATION
@@ -189,7 +223,10 @@ missed and makes the reservations again:
     bin/reseed_ips
 
 =item 6. Move the old F<ips.db> and its F<-wal> and F<-shm> out of the
-configuration directory, so that nothing opens it again.
+configuration directory, so that nothing opens it again.  A fleet with a
+hypervisor that gives its guests their addresses makes a new, empty one there,
+for those addresses only: see L</ADDRESSES THAT A HYPERVISOR GAVE>.  Each
+F<bin/new_config> of such a guest records its address again.
 
 =back
 
@@ -348,6 +385,13 @@ gives it.  No two pools overlap, see C<guest_pools>, so each network has one.
 
 =item * C<configured>: whether there is a fleet.
 
+=item * C<given>: the database that keeps the addresses that a hypervisor gave
+its guests, see L</ADDRESSES THAT A HYPERVISOR GAVE>.  It is the one of the
+configuration directory of this machine, and is also in C<list>.  Undef for a
+fleet in which no hypervisor C<manages_addresses>.  When no hypervisor that is
+this machine shares it, its entry in C<list> has C<given_only>, and C<assign>
+and C<migrate> do not count it as the only database.
+
 =back
 
 A libvirt hypervisor keeps a database when its block names C<ip_db>, or when it
@@ -369,13 +413,19 @@ Returns HashRef, as above.
 
 sub databases ( $fleet = undef ) {
     $fleet //= Trog::Hypervisors->load( Trog::Hypervisors->default_path() );
-    return { configured => 0, list => [ { name => 'local', path => db_path(), create => 1 } ], of => {}, network => {}, pools => {} } unless $fleet->configured;
+    unless ( $fleet->configured ) {
+        my $local = { name => 'local', path => db_path(), create => 1 };
+        return { configured => 0, list => [$local], of => {}, network => {}, pools => {}, given => $local };
+    }
 
     my %pools = guest_pools($fleet);
-    my ( @list, %of, %at, %network );
+    my ( @list, %of, %at, %network, $gives );
     foreach my $name ( $fleet->names ) {
         my $hv = $fleet->hypervisor($name);
-        next if $hv->manages_addresses;
+        if ( $hv->manages_addresses ) {
+            $gives = 1;
+            next;
+        }
 
         my $path   = $hv->ip_db;
         my $create = !defined $path;
@@ -393,7 +443,18 @@ sub databases ( $fleet = undef ) {
         for my $key ( keys %{ $pools{$name} // {} } ) { $network{ "$key\t" . network_of( $pools{$name}{$key} ) } = $of{$name}; }
     }
 
-    return { configured => 1, list => \@list, of => \%of, network => \%network, pools => \%pools };
+    # The database of this machine, which a hypervisor that is this machine
+    # and names no ip_db already has.
+    my $given;
+    if ($gives) {
+        my $path = db_path();
+        $given = $at{"here:$path"} //= do {
+            push @list, { name => 'local', path => $path, create => 1, given_only => 1 };
+            $list[-1];
+        };
+    }
+
+    return { configured => 1, list => \@list, of => \%of, network => \%network, pools => \%pools, given => $given };
 }
 
 =head2 call($database, $op, $args)
@@ -449,14 +510,22 @@ more than one hypervisor keeps a database.
 
 =cut
 
+# The databases of $databases that keep the addresses of the pool, which is
+# each but the one that holds only the addresses that a hypervisor gave.
+my sub pool_databases ($databases) {
+    return grep { !$_->{given_only} } @{ $databases->{list} };
+}
+
 # The database of the hypervisor $name in $databases, or the only database
 # when $name is undef.
 my sub database_of ( $databases, $name ) {
     if ( defined $name ) {
         return $databases->{of}{$name} // die "$name keeps no address database: it is not a libvirt hypervisor in hypervisors.conf with an ip_db, or this machine.\n";
     }
-    return $databases->{list}[0] if @{ $databases->{list} } == 1;
-    die 'More than one hypervisor keeps addresses (' . join( ', ', map { $_->{name} } @{ $databases->{list} } ) . "), so name the one that this is for.\n";
+    my @pool = pool_databases($databases);
+    return $pool[0]                                                                                                                      if @pool == 1;
+    die 'More than one hypervisor keeps addresses (' . join( ', ', map { $_->{name} } @pool ) . "), so name the one that this is for.\n" if @pool;
+    die "No hypervisor keeps the addresses of a pool: hypervisors.conf has no libvirt hypervisor with an ip_db, and none that is this machine.\n";
 }
 
 sub on_hypervisor ( $name, $op, $args = {} ) {
@@ -484,10 +553,12 @@ my sub merged ( $op, $args = {} ) {
 =head2 assignments()
 
 Returns a hash reference of each guest domain to the address of the guest: its
-address in the C<guests> bin on the first of its C<static_nics>.  Reservations,
-the other bridges and the other bins are not in it.  C<bin/new_config> gives
-this to the templates as the C<ipmap> variable, which is the address of each
-domain rather than a file, and the pdns zone makes its records from it.
+address in the C<guests> bin on the first of its C<static_nics>, or the address
+that its hypervisor gave it, on a hypervisor that gives its guests their
+addresses, as C<record_given_address> recorded it.  Reservations, the other
+bridges and the other bins are not in it.  C<bin/new_config> gives this to the
+templates as the C<ipmap> variable, which is the address of each domain rather
+than a file, and the pdns zone makes its records from it.
 
 Takes no arguments.  Dies when two databases disagree about a domain.
 
@@ -496,6 +567,51 @@ Takes no arguments.  Dies when two databases disagree about a domain.
 =cut
 
 sub assignments { return merged('assignments') }
+
+=head2 record_given_address($domain, $address)
+
+Records C<$address>, which the hypervisor of C<$domain> gave it, as the address
+of the guest of C<$domain> in the C<guests> bin, in the database of this
+machine.  It replaces the address that the hypervisor gave it before.  See
+L</ADDRESSES THAT A HYPERVISOR GAVE>.
+
+C<bin/new_config> calls this for a guest on a hypervisor that
+C<manages_addresses>, when the guest exists there and so has an address.
+
+=over 4
+
+=item domain - Str - the domain of the guest
+
+=item address - Str - the IPv4 address that its hypervisor gave it
+
+=back
+
+Returns Int: 1 when it wrote the row, and 0 when the row was already there.
+Dies when C<$address> is not an IPv4 address, when no hypervisor of the fleet
+gives its guests their addresses, and when another database gives C<$domain>
+an address of the C<guests> bin or holds C<$address>, because a read of the
+fleet then finds two answers.  Dies also as the operation C<record_given> of
+L<Provisioner::IPPool::DB> does.
+
+    my $wrote = Provisioner::IPPool::record_given_address( 'web.test.test', '203.0.113.5' );
+
+=cut
+
+sub record_given_address ( $domain, $address ) {
+    address_to_int($address);
+    my $databases = databases();
+    my $given     = $databases->{given} // die "No hypervisor in hypervisors.conf gives its guests their addresses, so there is nowhere to record $address for $domain.\n";
+
+    foreach my $database ( grep { $_ != $given } @{ $databases->{list} } ) {
+        my $held = call( $database, 'held_by', { domain => $domain } );
+        die "$database->{name} gives $domain the address $held of its pool, and the hypervisor of $domain gave it $address.\n" . "Give back the address of the pool first: bin/ippool --hypervisor=$database->{name} release '{\"domain\":\"$domain\"}'\n"
+          if defined $held;
+        my $holder = call( $database, 'taken' )->{$address};
+        die "$database->{name} gives $address to $holder, and the hypervisor of $domain gave $domain that address.  One of them is wrong: see bin/reseed_ips.\n"
+          if defined $holder;
+    }
+    return call( $given, 'record_given', { domain => $domain, ip => $address } );
+}
 
 =head2 guest_address($domain)
 
@@ -1498,7 +1614,7 @@ sub migrate ( $name, $from, %opts ) {
     } grep { $databases->{of}{$_} == $database } sort keys %$pools;
     my %named  = map { $_ => 1 } @{ $opts{bins} // [] };
     my %served = bins( Provisioner::Cookbook->base_global()->{ip_pool} // {} );
-    my $every  = @{ $databases->{list} } == 1;
+    my $every  = pool_databases($databases) == 1;
 
     my $rows = eval {
         my $old = DBI->connect( "dbi:SQLite:dbname=$from", q{}, q{}, { RaiseError => 1, PrintError => 0, sqlite_open_flags => SQLITE_OPEN_READONLY } );

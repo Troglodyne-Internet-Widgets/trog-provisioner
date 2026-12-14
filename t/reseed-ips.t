@@ -141,6 +141,22 @@ subtest 'prune releases only what no hypervisor is running' => sub {
     );
 };
 
+subtest 'the address that a cloud gave is an assignment, which a reseed keeps' => sub {
+    fresh_db();
+
+    # Only a cloud, so no libvirt hypervisor reports any guest.
+    my $fleet = with_fleet( cloud1 => ['cloudy.test.test'] );
+    Provisioner::IPPool::record_given_address( 'cloudy.test.test', '203.0.113.5' );
+    Provisioner::IPPool::record_given_address( 'gone.test.test',   '203.0.113.6' );
+
+    capture_stdout { Provisioner::Bin::reseed_ips::main() };
+    is_deeply( Provisioner::IPPool::assignments(), { 'cloudy.test.test' => '203.0.113.5', 'gone.test.test' => '203.0.113.6' }, 'a reseed takes away no assignment' );
+
+    my $said = capture_stdout { Provisioner::Bin::reseed_ips::main('--prune') };
+    is_deeply( Provisioner::IPPool::assignments(), { 'cloudy.test.test' => '203.0.113.5' }, 'and a prune keeps each guest that its cloud lists' );
+    like( $said, qr/203[.]0[.]113[.]6\s+freed[ ][(]was[ ]gone[.]test[.]test[)]/, 'and frees one that its cloud no longer has' );
+};
+
 subtest 'a dry run of prune writes nothing' => sub {
     fresh_db();
     Provisioner::IPPool::assign( 'gone.test', { addresses => '10.0.0.3' } );
