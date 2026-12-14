@@ -115,11 +115,13 @@ sub proxy_status {
 my $token = do { local (@ARGV, $/) = '[% token_file %]'; <> } // '';
 chomp $token;
 my $shortcut = do { local (@ARGV, $/) = '/opt/lexicon/[% domain %]'; <> } // '';
+
+# There is one shortcut per domain, for the provider that holds its zone.  If
+# the registrar holds the zone, neither the shortcut nor the hook uses this
+# server, though the guest still makes a token for its zone here.
+my $through_here = $shortcut =~ m/^export LEXICON_POWERDNS_/m;
 SKIP: {
-    # There is one shortcut per domain, for the provider that holds its zone.
-    # If the registrar holds the zone, the shortcut does not use this server.
-    skip 'this domain writes its records through another provider', 6
-        unless $shortcut =~ m/^export LEXICON_POWERDNS_/m;
+    skip 'this domain writes its records through another provider', 6 unless $through_here;
 
     ok( length $token, 'this guest made a token for the zone of [% domain %]' );
     isnt( $token, $api_key, 'which is not the key of the API' );
@@ -133,7 +135,8 @@ SKIP: {
 # letsencrypt, the guest has no hook to compare.
 my $hook_path = '/etc/dehydrated/hooks/[% domain %].sh';
 SKIP: {
-    skip 'this domain does not run dehydrated', 1 unless length $token && -f $hook_path;
+    skip 'this domain writes its records through another provider', 1 unless $through_here;
+    skip 'this domain does not run dehydrated',                     1 unless length $token && -f $hook_path;
 
     my $hook = do { local (@ARGV, $/) = $hook_path; <> } // '';
     is( token_exported_by($hook), $token, 'and so does the hook dehydrated executes' );
