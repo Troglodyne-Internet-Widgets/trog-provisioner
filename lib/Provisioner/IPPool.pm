@@ -11,7 +11,7 @@ no autovivification;
 
 use DBI();
 use DBD::SQLite::Constants qw{SQLITE_OPEN_READONLY};
-use List::Util             qw{first uniq};
+use List::Util             qw{any first uniq};
 use Net::CIDR();
 use Net::IP();
 use Socket();
@@ -181,6 +181,18 @@ every other database, so that a read of the fleet does not find two answers: no
 other database may give the domain an address of the C<guests> bin, or hold the
 address.  Then the operation C<record_given> of L<Provisioner::IPPool::DB>
 replaces the address that the hypervisor gave before, if there was one.
+
+=head2 A guest that moves
+
+A guest that F<bin/new_config> places on another hypervisor than before still
+has the addresses of its old place: in the database of the old libvirt
+hypervisor, or as the address that a cloud gave.  An address of the new place
+beside them gives the domain two addresses, and each read of the fleet then
+dies.  So F<bin/new_config> calls C<release_elsewhere> for each guest, after
+it chooses the hypervisor and before it assigns or records the address there.
+That gives back the old addresses, for each move: libvirt to libvirt, libvirt
+to a cloud, a cloud to libvirt, and a cloud to a cloud, which keeps the one
+row that C<record_given> replaces.
 
 
 =head1 MIGRATION
@@ -611,6 +623,89 @@ sub record_given_address ( $domain, $address ) {
           if defined $holder;
     }
     return call( $given, 'record_given', { domain => $domain, ip => $address } );
+}
+
+=head2 release_elsewhere($domain, $hv, $pool, %opts)
+
+Gives back each address of the C<guests> bin of C<$domain> that does not
+belong to the hypervisor C<$hv>, where C<bin/new_config> now places it, with
+C<$pool>, the pool of C<$hv> as C<pool_of> returns it.  So a guest that moved
+to another hypervisor has one address in the fleet, and C<assign> or
+C<record_given_address> then gives it the address of its new place.  Without
+it, two databases give the guest two addresses, and each read of the fleet
+dies.  See L</ONE DATABASE FOR EACH HYPERVISOR>.
+
+An address belongs to C<$hv> when C<$hv> gives its guests their addresses and
+it is the address that a hypervisor gave, or when C<$hv> takes its addresses
+from a pool and it is in the database of C<$hv> and not one that a hypervisor
+gave.  An address that a hypervisor gave is one with no bridge, in the
+database of this machine, and outside C<$pool> and every pool of the fleet.
+Every other address of the C<guests> bin of C<$domain> goes, in each database,
+through the C<release> of L<Provisioner::IPPool::DB>, as F<bin/destroy> gives
+it back.  The addresses of the other bins stay, because they belong to no
+hypervisor.
+
+Before it gives back an address of a pool, it asks each other hypervisor that
+keeps that database whether it still runs C<$domain>.  Then the address is in
+use, so it dies, and gives back nothing.  It asks no cloud, because nothing
+of the pool depends on the address that a cloud gave.  With C<dryrun>, it
+gives back nothing, and says what it would give back.
+
+=over 4
+
+=item domain - Str - the domain of the guest
+
+=item hv - Trog::HV - the hypervisor where the guest is now
+
+=item pool - HashRef - the pool of that hypervisor
+
+=item dryrun - Bool - optional: give back nothing
+
+=back
+
+Returns ArrayRef[HashRef]: what it gave back, or would give back, each with
+C<database>, the name of the database, C<nic>, the bridge, empty for none, and
+C<address>.  Empty without a fleet.  Dies when a hypervisor cannot be asked.
+
+    my $released = Provisioner::IPPool::release_elsewhere( 'web.test.test', $hv, $pool );
+
+=cut
+
+sub release_elsewhere ( $domain, $hv, $pool, %opts ) {
+    my $fleet     = Trog::Hypervisors->load( Trog::Hypervisors->default_path() );
+    my $databases = databases($fleet);
+    return [] unless $databases->{configured};
+
+    my $here   = $hv->name // q{};
+    my $gives  = $hv->manages_addresses;
+    my $home   = $gives ? undef : $databases->{of}{$here};
+    my $given  = $databases->{given} // 0;
+    my @blocks = map { blocks($_) } $pool, values %{ $pool->{nics} // {} }, map { values %$_ } values %{ $databases->{pools} };
+
+    # Everything is asked before anything is given back.
+    my @plan;
+    foreach my $database ( @{ $databases->{list} } ) {
+        my %on   = %{ call( $database, 'nic_addresses', { domain => $domain } ) };
+        my $bare = call( $database, 'held_by', { domain => $domain, nic => q{} } );
+        $on{q{}} = $bare if defined $bare;
+
+        my $was_given = defined $bare && $database == $given && !( @blocks && Net::CIDR::cidrlookup( $bare, @blocks ) );
+        my @going     = grep { local ($_) = $_; my $from_cloud = $was_given && $_ eq q{}; $gives ? !$from_cloud : $from_cloud || !$home || $database != $home } sort keys %on;
+        next unless @going;
+
+        if ( any { !( $was_given && $_ eq q{} ) } @going ) {
+            foreach my $name ( grep { $_ ne $here && $databases->{of}{$_} == $database } sort keys %{ $databases->{of} } ) {
+                die "$domain is now on " . ( $here || $hv->describe ) . ", and $name, which gave it " . join( ', ', map { $on{$_} } @going ) . " of its pool, still runs it.\n" . "Destroy it on $name with bin/destroy --hypervisor=$name first, or build it on $name.\n"
+                  if $fleet->hypervisor($name)->domain_exists($domain);
+            }
+        }
+        push @plan, map { +{ database => $database, nic => $_, address => $on{$_} } } @going;
+    }
+
+    unless ( $opts{dryrun} ) {
+        foreach my $item (@plan) { call( $item->{database}, 'release', { domain => $domain, bin => $GUESTS, nic => $item->{nic} } ) }
+    }
+    return [ map { +{ %$_, database => $_->{database}{name} } } @plan ];
 }
 
 =head2 guest_address($domain)

@@ -69,7 +69,7 @@ my $RECIPES = "$ENV{TROG_PROVISIONER_CONFIG}/recipes.yaml";
 # Runs the generator for vm.test.test with @flags, on $hv, as far as the
 # address of the guest.  The address database answers with one guest of the
 # pool, unless $hv has real_pool, and then it is the database of the
-# configuration directory, with no fleet.  Returns what it printed, the main_ip of the
+# configuration directory, of the fleet that $hv names in fleet, or of none.  Returns what it printed, the main_ip of the
 # configuration, what it died with past that point, and the ipmap.
 sub generate ( $hv, @flags ) {
     File::Slurper::Temp::write_text(
@@ -98,6 +98,7 @@ sub generate ( $hv, @flags ) {
     $pool->redefine( assignments => sub { return { 'cache.test.test' => '192.0.2.10' } } ) unless $hv->{real_pool};
     my $fleet = Test::MockModule->new('Trog::Hypervisors');
     $fleet->redefine( choose => sub { return $hv } );
+    $fleet->redefine( load   => sub { return $hv->{fleet} } ) if $hv->{fleet};
     my $generator = Test::MockModule->new( 'Trog::Provisioner::Config::Generator', no_auto => 1 );
     $generator->redefine( transfer_to           => sub { return ( ['198.51.100.1'], 22, 'someadmin' ) } );
     $generator->redefine( apply_global_defaults => sub ( $distro, $global ) { $main_ip = $global->{main_ip}; $ipmap = $global->{ipmap}; die "far enough\n" } );
@@ -159,6 +160,47 @@ subtest 'the address that the hypervisor gave is recorded, so that ipmap names i
     Provisioner::IPPool::release('vm.test.test');
     ( undef, undef, undef, $ipmap ) = generate( CloudProbe::HV->new( exists => 0, real_pool => 1 ), '--reserve', '--dryrun' );
     is_deeply( $ipmap, { 'cache.test.test' => '192.0.2.10' }, 'and a dry run of a guest that does not exist yet has no address to record' );
+};
+
+# A libvirt hypervisor that is this machine, which keeps its addresses in the
+# database of the configuration directory, and a fleet of it and a cloud.
+{
+
+    package LanProbe::HV;
+    sub new               { my ( $class, %o ) = @_; return bless {%o}, $class }
+    sub manages_addresses { return 0 }
+    sub is_local          { return 1 }
+    sub ip_db             { return undef }
+    sub name              { return 'hv1' }
+    sub address_nic       { return 'br0' }
+    sub static_pools      { return { br0 => { addresses => '192.0.2.20' } } }
+    sub domain_exists     { my ($self) = @_; return $self->{exists} }
+
+    package MoveProbe::Fleet;
+    sub new        { my ( $class, %hvs ) = @_; return bless {%hvs}, $class }
+    sub configured { return 1 }
+    sub names      { my ($self) = @_; my @names = sort keys %$self; return @names }
+    sub hypervisor { my ( $self, $name ) = @_; return $self->{$name} }
+}
+
+subtest 'a guest that moved from a libvirt hypervisor to a cloud gives back its address of the pool' => sub {
+    Provisioner::IPPool::release('vm.test.test');
+    Provisioner::IPPool::release('cache.test.test');
+    Provisioner::IPPool::DB::run( Provisioner::IPPool::db_path(), 'record', { ip => '192.0.2.20', domain => 'vm.test.test', nic => 'br0' }, create => 1 );
+
+    my $hv = CloudProbe::HV->new( exists => 1, real_pool => 1 );
+    $hv->{fleet} = MoveProbe::Fleet->new( hv1 => LanProbe::HV->new( exists => 0 ), cloud1 => $hv );
+
+    my ( $said, undef, $died ) = generate( $hv, '--reserve', '--dryrun' );
+    like( $said, qr/^Would[ ]give[ ]back[ ]192[.]0[.]2[.]20[ ]on[ ]br0/m, 'a dry run says what it would give back' );
+    like( $died, qr/a[ ]dry[ ]run[ ]does[ ]not[ ]give[ ]back/,            'and stops before it writes anything' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'vm.test.test' => '192.0.2.20' }, 'so the guest still has its address of the pool' );
+
+    ( $said, undef, $died, my $ipmap ) = generate( $hv, '--reserve' );
+    like( $said, qr/^Gave[ ]back[ ]192[.]0[.]2[.]20[ ]on[ ]br0/m, 'a build gives it back, and says so' );
+    like( $said, qr/address[ ]database[ ]of[ ]hv1,[ ]because/,    'naming the database that held it' );
+    is_deeply( $ipmap,                       { 'vm.test.test' => '203.0.113.5' },  'and names the address of the cloud in ipmap' );
+    is_deeply( Provisioner::IPPool::taken(), { '203.0.113.5'  => 'vm.test.test' }, 'and the address of the pool is free' );
 };
 
 done_testing;

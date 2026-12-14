@@ -225,6 +225,13 @@ the guest a new address, the new one replaces the old one.  A dry run records
 it too, as it assigns an address of the pool, because neither one changes
 anything on a guest.  See L<Provisioner::IPPool/ADDRESSES THAT A HYPERVISOR GAVE>.
 
+When the guest moved to another hypervisor, new_config first gives back the
+addresses that the guest has in the address databases of its old place, and
+prints each one.  So the guest has one address in the fleet.  It refuses when
+the old hypervisor still runs the guest.  A dry run gives back nothing.  It
+prints what it would give back, and then stops, because the new address beside
+the old one would make each later read of the address databases fail.
+
 To see which addresses are assigned and which are free, run
 C<bin/list_ip_pool>:
 
@@ -957,6 +964,19 @@ sub handle_domain {
     my $first_nic = $pool_conf->{first_nic};
     my $gateway   = defined $first_nic ? $hv->nic_gateway($first_nic) : undef;
     $global_config->{ip_pool} = $pool_conf;
+
+    # The addresses that the guest has where it was before, so that it has one
+    # address in the fleet once it gets the address of its new place.
+    my $released = Provisioner::IPPool::release_elsewhere( $domain, $hv, $pool_conf, dryrun => $dryrun );
+    foreach my $item (@$released) {
+        my $on = $item->{nic} eq q{} ? q{} : " on $item->{nic}";
+        print( ( $dryrun ? 'Would give back' : 'Gave back' ) . " $item->{address}$on of $fqdn in the address database of $item->{database}, because $fqdn is now on " . $hv->describe . "\n" );
+    }
+
+    # A dry run gives back nothing, and an address of the new place beside the
+    # old one would make every read of the fleet die.
+    die "$fqdn moved to " . $hv->describe . ", and a dry run does not give back the addresses of its old place, which it needs before it can give it an address there.\n" . "Run this without --dryrun to move it.\n"
+      if $dryrun && @$released;
 
     # No pool when the hypervisor gives its guests their addresses, because an
     # address from the pool stays reserved for a guest that never uses it.

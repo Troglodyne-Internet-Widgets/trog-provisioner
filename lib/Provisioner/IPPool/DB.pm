@@ -447,31 +447,36 @@ sub record_given ( $db, $args ) {
 
 Deletes every address of C<domain>, and returns what it gave back: each bin to
 its main address, and C<guests on NIC> to each other address in C<guests>.
+With C<bin>, it deletes only the addresses of that bin, and with C<nic> too,
+only the address on that bridge, which is the empty string for an address with
+no bridge.
 
 =over 4
 
 =item db - DBI::db - the handle, as C<dbh> returns it
 
-=item args - HashRef - with C<domain>
+=item args - HashRef - with C<domain>, and optionally C<bin> and C<nic>
 
 =back
 
 Returns HashRef[Str], what it gave back.
 
-    my $freed = Provisioner::IPPool::DB::release( $db, { domain => 'web.test.test' } );
+    my $freed = Provisioner::IPPool::DB::release( $db, { domain => 'web.test.test', bin => 'guests' } );
 
 =cut
 
 sub release ( $db, $args ) {
-    my $domain = $args->{domain};
+    my ( $bin, $nic ) = ( $args->{bin}, defined $args->{bin} ? $args->{nic} : undef );
+    my @bind = ( $args->{domain}, $bin, $bin, $nic, $nic );
     my %held;
     Trog::SQLite::transaction(
         $db,
         sub {
-            %held = %{ main_addresses( $db, $args ) };
-            my $rows = $db->selectall_arrayref( "SELECT nic, ip FROM ips WHERE domain = ? AND kind = 'domain' AND bin = ? AND main = 0", { Slice => {} }, $domain, $GUESTS );
-            $held{"$GUESTS on $_->{nic}"} = $_->{ip} foreach @$rows;
-            $db->do( "DELETE FROM ips WHERE domain = ? AND kind = 'domain'", undef, $domain );
+            my $rows = $db->selectall_arrayref( "SELECT bin, nic, ip, main FROM ips WHERE domain = ? AND kind = 'domain' AND (? IS NULL OR bin = ?) AND (? IS NULL OR nic = ?)", { Slice => {} }, @bind );
+            foreach my $row (@$rows) {
+                $held{ $row->{main} ? $row->{bin} : "$GUESTS on $row->{nic}" } = $row->{ip} if $row->{main} || $row->{bin} eq $GUESTS;
+            }
+            $db->do( "DELETE FROM ips WHERE domain = ? AND kind = 'domain' AND (? IS NULL OR bin = ?) AND (? IS NULL OR nic = ?)", undef, @bind );
         }
     );
     return \%held;
