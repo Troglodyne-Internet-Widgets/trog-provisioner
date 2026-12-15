@@ -40,8 +40,8 @@ SKIP: {
     is(scalar getpwuid($st[4] // -1), '[% account %]', 'and owned by it');
 
     my $text = do { local (@ARGV, $/) = $hosts; <> } // '';
-    like($text, qr/^\s*user:\s*\Q[% github_user %]\E\s*$/m, 'and names the GitHub account it logs in as')
-        or diag $text;
+    ok($text =~ m/^\s*user:\s*\Q[% github_user %]\E\s*$/m, 'and names the GitHub account it logs in as')
+        or diag join "\n", grep { !m/token/ } split /\n/, $text;
 }
 
 # git must send the token for HTTPS remotes, which is what setup-git wrote.

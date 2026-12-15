@@ -146,7 +146,7 @@ foreach my $secret ($signing_key, $reg_secret) {
 }
 
 my $keyline = do { local (@ARGV, $/) = $signing_key; <> } // '';
-like($keyline, qr/\Aed25519 \S+ \S+/, 'the key is the one the store handed over, in the format synapse reads');
+ok($keyline =~ m/\Aed25519 \S+ \S+/, 'the key is the one the store handed over, in the format synapse reads');
 
 # What other servers learn about the keys of this one.
 my $published = eval { JSON::PP::decode_json($keys) } // {};
@@ -173,9 +173,9 @@ is( $? >> 8, 0, 'and the key from the store signed the events of this homeserver
 # homeserver.yaml must name these paths, so that synapse uses the secrets from
 # the store.
 my $hs = do { local (@ARGV, $/) = '/etc/matrix-synapse/homeserver.yaml'; <> } // '';
-like($hs, qr{^signing_key_path:\s*\Q$signing_key\E$}m, 'and homeserver.yaml reads it from there');
-like($hs, qr{^registration_shared_secret_path:\s*\Q$reg_secret\E$}m, 'as it does the registration secret');
-unlike($hs, qr/^registration_shared_secret:/m, 'with no copy of the secret written into the config itself');
+ok($hs =~ m{^signing_key_path:\s*\Q$signing_key\E$}m, 'and homeserver.yaml reads it from there');
+ok($hs =~ m{^registration_shared_secret_path:\s*\Q$reg_secret\E$}m, 'as it does the registration secret');
+ok($hs !~ m/^registration_shared_secret:/m, 'with no copy of the secret written into the config itself');
 
 # Neither secret is in the domain directory or the salvage.  So a rebuild gets
 # its identity from the store, not from a backup.

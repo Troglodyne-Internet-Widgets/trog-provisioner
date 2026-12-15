@@ -82,7 +82,7 @@ ok(-d "$home/clod-state" && (stat _)[4] == (getpwnam('[% user %]'))[2], 'the dat
         "the workspace is the worker's, shared with the group of $agent, setgid and sticky");
 
     foreach my $secret ("$home/clod.env", "$home/clod.conf", "$home/clod-state/minion.db", "/proc/$pid/environ") {
-        system('runuser', '-u', $agent, '--', 'cat', $secret);
+        system( 'sh', '-c', 'exec runuser -u "$1" -- cat "$2" >/dev/null 2>&1', 'sh', $agent, $secret );
         isnt($? >> 8, 0, "$agent cannot read $secret");
     }
 
@@ -126,7 +126,7 @@ ok(-d "$home/clod-state" && (stat _)[4] == (getpwnam('[% user %]'))[2], 'the dat
     is(sprintf('%s %04o', scalar getpwuid($st[4] // -1) // '', ($st[2] // 0) & 07777), "$agent 0400", 'the token of the agent is its own, mode 0400');
     system('runuser', '-u', '[% user %]', '--', 'test', '-r', $token);
     isnt($? >> 8, 0, 'and the worker cannot read it');
-    unlike(do { local (@ARGV, $/) = "$home/clod.env"; <> } // '', qr/CLAUDE_CODE_OAUTH_TOKEN/, 'and clod.env holds no Claude token');
+    ok((do { local (@ARGV, $/) = "$home/clod.env"; <> } // '') !~ m/CLAUDE_CODE_OAUTH_TOKEN/, 'and clod.env holds no Claude token');
     ok(!-e "$home/clod-agent.token", 'and the copy that waited for the postrun is gone');
     my @version = $as->('agent', '/usr/bin/env', "PATH=$ENV{PATH}", "$home/clod-claude.sh", '--version');
     like($version[1], qr/Claude[ ]Code/, 'the agent runs claude through clod-claude.sh') or diag $version[1];

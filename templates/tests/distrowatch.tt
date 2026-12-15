@@ -7,8 +7,9 @@ use Test::More;
 require JSON::PP;
 my $config = eval { JSON::PP->new->decode(do { local (@ARGV, $/) = '/etc/deluged-rss.json'; <> }) } // {};
 my ($feed) = grep { ($_->{name} // '') eq '[% feed_name %]' } @{ $config->{feeds} // [] };
-ok($feed, 'deluged-rss reads the feed named [% feed_name %]') or diag explain $config;
-is($feed->{url} // '', '[% feed_url %]', 'from the URL of the configuration');
+ok($feed, 'deluged-rss reads the feed named [% feed_name %]')
+    or diag 'feeds: ' . join ', ', map { $_->{name} // '(no name)' } @{ $config->{feeds} // [] };
+ok(($feed->{url} // '') eq '[% feed_url %]', 'from the URL of the configuration');
 ok(!exists $feed->{match}, 'and takes every item of it');
 
 my $reaper = '/usr/local/bin/distrowatch-reaper';

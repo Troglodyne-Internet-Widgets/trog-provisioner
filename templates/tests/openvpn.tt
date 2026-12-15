@@ -197,15 +197,16 @@ ok(-x '/usr/local/sbin/openvpn-stage-pki', 'the script that stages the pki is in
     unlike($ovpn, qr/No Easy-RSA 'vars' configuration file exists/, 'and easyrsa finds the vars file this recipe wrote') or diag $ovpn;
     $ovpn = slurp("$copy/out");
 
-    like($ovpn, qr{^remote \Q[% domain %] [% port %]\E$}m, 'the client connects to this domain on the port the server listens on') or diag $ovpn;
-    like($ovpn, qr{^proto \Q[% proto %]\E$}m, 'with the protocol the server listens with');
-    like($ovpn, qr{^cipher \Q[% cipher %]\E$}m, 'and the cipher the server uses');
+    ok($ovpn =~ m{^remote \Q[% domain %] [% port %]\E$}m, 'the client connects to this domain on the port the server listens on')
+        or diag $ovpn =~ s{^<([a-z-]+)>\n.*?^</\1>$}{<$1> not shown </$1>}msgr;
+    ok($ovpn =~ m{^proto \Q[% proto %]\E$}m, 'with the protocol the server listens with');
+    ok($ovpn =~ m{^cipher \Q[% cipher %]\E$}m, 'and the cipher the server uses');
 
     my %inline = $ovpn =~ m{^<([a-z-]+)>\n(.*?)^</\1>$}msg;
     foreach my $block (qw{ca cert key tls-auth}) {
         ok(length($inline{$block} // ''), "the configuration carries <$block> inline");
     }
-    is($inline{'tls-auth'}, slurp('/etc/openvpn/easy-rsa/pki/ta.key'), 'and the tls-auth key is the one the server reads');
+    ok(($inline{'tls-auth'} // '') eq slurp('/etc/openvpn/easy-rsa/pki/ta.key'), 'and the tls-auth key is the one the server reads');
 
     open(my $fh, '>', "$copy/client.crt") or die "$copy/client.crt: $!";
     print $fh $inline{cert} // '';

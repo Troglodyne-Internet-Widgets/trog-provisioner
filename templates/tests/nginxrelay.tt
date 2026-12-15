@@ -53,7 +53,7 @@ sub settle { sleep 2; return }
 
 my ( $tls, $http ) = ( listener(), listener() );
 my $key = issued( 'a guest registers a name', "register $domain 127.0.0.1:@{[ $tls->sockport ]} 127.0.0.1:@{[ $http->sockport ]} $name" );
-like( $key, qr/\A[A-Za-z0-9+\/=]+\z/, 'and writes the key to the key file, in base64 on one line' );
+ok( $key =~ m/\A[A-Za-z0-9+\/=]+\z/, 'and writes the key to the key file, in base64 on one line' );
 settle();
 
 subtest 'a TLS connection goes by its SNI name, with the PROXY protocol' => sub {
@@ -250,7 +250,7 @@ my $cert_keyfile = '/root/.nginxrelay-media.key';
 my $ssh     = "ssh -i $cert_keyfile -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root\@127.0.0.1";
 sub take_cert_key {
     my $media_key = issued( 'the guest gets a key for its certificates', "media-key $domain 127.0.0.1" );
-    like( $media_key, qr/\A[A-Za-z0-9+\/=]+\z/, 'in base64 on one line, in the key file' );
+    ok( $media_key =~ m/\A[A-Za-z0-9+\/=]+\z/, 'in base64 on one line, in the key file' );
     open( my $fh, '>', $cert_keyfile ) or die "Cannot write $cert_keyfile: $!\n";
     chmod 0600, $cert_keyfile;
     print {$fh} MIME::Base64::decode_base64($media_key);
