@@ -1123,4 +1123,239 @@ subtest 'migrate: each hypervisor takes the rows of its own networks out of the 
     like( exception { Provisioner::IPPool::migrate( 'hv1', '/bogus/ips.db' ) }, qr{Could[ ]not[ ]read[ ].*/bogus/ips[.]db}, 'and an old database that is not there is named' );
 };
 
+# --- Addresses that a hypervisor gave -------------------------------------------
+
+subtest 'record_given_address: an address that a cloud gave is in assignments until it is released' => sub {
+    my $faked = with_fleet( cloud1 => FakeHV->new( cloud => 1 ) );
+
+    is( Provisioner::IPPool::record_given_address( 'ns.test.test', '203.0.113.5' ), 1, 'a fleet of only a cloud has somewhere to record it' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'ns.test.test' => '203.0.113.5' }, 'and it is the address of the guest, which ipmap names' );
+    is( Provisioner::IPPool::held_by('ns.test.test'),                               '203.0.113.5', 'held_by agrees' );
+    is( Provisioner::IPPool::record_given_address( 'ns.test.test', '203.0.113.5' ), 0,             'a second run with the same address writes nothing' );
+
+    is( Provisioner::IPPool::record_given_address( 'ns.test.test', '203.0.113.9' ), 1, 'a new address from a rebuild is written' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'ns.test.test' => '203.0.113.9' },  'in place of the old one' );
+    is_deeply( Provisioner::IPPool::taken(),       { '203.0.113.9'  => 'ns.test.test' }, 'and the old address is free again' );
+
+    is_deeply( Provisioner::IPPool::release('ns.test.test'), { guests => '203.0.113.9' }, 'release gives it back, as bin/destroy calls it' );
+    is_deeply( Provisioner::IPPool::assignments(),           {},                          'and it is gone' );
+
+    like( exception { Provisioner::IPPool::record_given_address( 'ns.test.test', 'ns.test.test' ) }, qr/not[ ]an[ ]IPv4[ ]address/, 'a name is not an address' );
+    is_deeply( $faked->{asked}, [], 'and the cloud, which keeps no database, was never asked' );
+};
+
+subtest 'record_given_address: the database of this machine, and nowhere without a cloud' => sub {
+    my $faked = with_fleet(
+        hv1    => FakeHV->new( pool  => { addresses => '192.0.2.10' } ),
+        cloud1 => FakeHV->new( cloud => 1 ),
+    );
+    my $databases = Provisioner::IPPool::databases();
+    is( scalar @{ $databases->{list} }, 1,                     'a hypervisor that is this machine shares its database with the cloud' );
+    is( $databases->{given},            $databases->{list}[0], 'which keeps what the cloud gave' );
+
+    $faked = with_fleet(
+        hv2    => FakeHV->new( pool  => { addresses => '198.51.100.10' }, remote => 1, ip_db => '/bogus/hv2/ips.db' ),
+        cloud1 => FakeHV->new( cloud => 1 ),
+    );
+    $databases = Provisioner::IPPool::databases();
+    is_deeply( [ map { $_->{name} } @{ $databases->{list} } ], [qw{hv2 local}], 'a remote hypervisor keeps its own, and this machine keeps the one of the cloud' );
+    is( $databases->{given}{path}, Provisioner::IPPool::db_path(), 'in the configuration directory' );
+    is(
+        Provisioner::IPPool::assign( 'lab.test.test', { bins => { lab => { cidr => '10.9.0.0/29' } } }, 'lab' ),
+        '10.9.0.1',
+        'and a bin of _global still goes to the only database of a pool, which is not the one of the cloud'
+    );
+    is( Provisioner::IPPool::on_hypervisor( 'hv2', 'held_by', { domain => 'lab.test.test', bin => 'lab' } ), '10.9.0.1', 'on hv2' );
+
+    $faked = with_fleet( hv1 => FakeHV->new( pool => { addresses => '192.0.2.10' } ) );
+    like( exception { Provisioner::IPPool::record_given_address( 'ns.test.test', '203.0.113.5' ) }, qr/No[ ]hypervisor.*gives[ ]its[ ]guests[ ]their[ ]addresses/, 'a fleet with no cloud has no address of a cloud to record' );
+};
+
+subtest 'record_given_address: refused where a read of the fleet would find two answers' => sub {
+    my $faked = with_fleet(
+        hv2    => FakeHV->new( pool  => { addresses => '198.51.100.10 198.51.100.11' }, remote => 1, ip_db => '/bogus/hv2/ips.db' ),
+        cloud1 => FakeHV->new( cloud => 1 ),
+    );
+    my $fleet = Trog::Hypervisors->load('/bogus');
+    Provisioner::IPPool::assign( 'moved.test.test', Provisioner::IPPool::pool_of( $fleet->hypervisor('hv2'), {} ) );
+    Provisioner::IPPool::on_hypervisor( 'hv2', 'reserve', { ip => '203.0.113.7', name => 'insitu:unknown' } );
+
+    my $moved = exception { Provisioner::IPPool::record_given_address( 'moved.test.test', '203.0.113.5' ) };
+    like( $moved,                                                                                    qr/moved[.]test[.]test[ ]the[ ]address[ ]198[.]51[.]100[.]10/, 'a guest that still holds an address of a pool elsewhere is refused' );
+    like( $moved,                                                                                    qr{bin/ippool[ ]--hypervisor=hv2[ ]release},                   'with how to give it back' );
+    like( exception { Provisioner::IPPool::record_given_address( 'new.test.test', '203.0.113.7' ) }, qr/hv2[ ]gives[ ]203[.]0[.]113[.]7[ ]to[ ]insitu:unknown/,     'and so is an address that another database holds' );
+    is_deeply( Provisioner::IPPool::assignments(), { 'moved.test.test' => '198.51.100.10' }, 'neither wrote anything, so the fleet still reads as one' );
+
+    Provisioner::IPPool::record_given_address( 'one.test.test', '203.0.113.5' );
+    my $reused = exception { Provisioner::IPPool::record_given_address( 'two.test.test', '203.0.113.5' ) };
+    like( $reused, qr/203[.]0[.]113[.]5[ ]is[ ]held[ ]by[ ]one[.]test[.]test/, 'and an address that the cloud gave another guest before' );
+    like( $reused, qr{bin/destroy},                                            'with how to give it back if that guest is gone' );
+    is( Provisioner::IPPool::held_by('two.test.test'), undef, 'is not taken from it' );
+};
+
+subtest 'record_given_address: a guest of this machine with an address of the pool keeps it' => sub {
+    my $faked = with_fleet(
+        hv1    => FakeHV->new( pool  => { addresses => '192.0.2.10' } ),
+        cloud1 => FakeHV->new( cloud => 1 ),
+    );
+    my $fleet = Trog::Hypervisors->load('/bogus');
+    Provisioner::IPPool::assign( 'moved.test.test', Provisioner::IPPool::pool_of( $fleet->hypervisor('hv1'), {} ) );
+    like( exception { Provisioner::IPPool::record_given_address( 'moved.test.test', '203.0.113.5' ) }, qr/192[.]0[.]2[.]10[ ]of[ ]the[ ]pool[ ]on[ ]br0/, 'in the one database that both share, it is refused too' );
+    is( Provisioner::IPPool::held_by('moved.test.test'), '192.0.2.10', 'and the guest keeps the address of the pool' );
+};
+
+# --- A guest that moves to another hypervisor -------------------------------------
+
+# Two remote libvirt hypervisors with a database each, a hypervisor that is
+# this machine, and a cloud, with moved.test.test on none of them.
+sub moving_fleet (%over) {
+    my $faked = with_fleet(
+        hv1    => FakeHV->new( pool => { addresses => '192.0.2.10' }, remote => 1, ip_db => '/bogus/hv1/ips.db' ),
+        hv2    => FakeHV->new( pool => { addresses => '198.51.100.10' }, remote => 1, ip_db => '/bogus/hv2/ips.db' ),
+        here   => FakeHV->new( pools => { br1 => { addresses => '10.9.9.10 10.9.9.11' } } ),
+        cloud1 => FakeHV->new( cloud => 1 ),
+        %over,
+    );
+    $faked->{fleet} = Trog::Hypervisors->load('/bogus');
+    return $faked;
+}
+
+subtest 'release_elsewhere: a guest that moved from one libvirt hypervisor to another has one address' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    my %pool  = ( hv1 => Provisioner::IPPool::pool_of( $fleet->hypervisor('hv1'), {} ), hv2 => Provisioner::IPPool::pool_of( $fleet->hypervisor('hv2'), {} ) );
+    Provisioner::IPPool::assign( 'moved.test.test', $pool{hv1} );
+
+    # What bin/new_config does when it places the guest on hv2.
+    is_deeply(
+        Provisioner::IPPool::release_elsewhere( 'moved.test.test', $fleet->hypervisor('hv2'), $pool{hv2} ),
+        [ { database => 'hv1', nic => 'br0', address => '192.0.2.10' } ],
+        'the address of hv1 is given back'
+    );
+    Provisioner::IPPool::assign( 'moved.test.test', $pool{hv2} );
+    is_deeply( Provisioner::IPPool::assignments(),                   { 'moved.test.test' => '198.51.100.10' }, 'so the fleet reads as one' );
+    is_deeply( Provisioner::IPPool::on_hypervisor( 'hv1', 'taken' ), {},                                       'and hv1 can give the address to another guest' );
+
+    is_deeply( Provisioner::IPPool::release_elsewhere( 'moved.test.test', $fleet->hypervisor('hv2'), $pool{hv2} ), [], 'a second build on hv2 gives back nothing' );
+};
+
+subtest 'release_elsewhere: nothing goes while the old hypervisor still runs the guest, or on a dry run' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    my %pool  = ( hv1 => Provisioner::IPPool::pool_of( $fleet->hypervisor('hv1'), {} ), hv2 => Provisioner::IPPool::pool_of( $fleet->hypervisor('hv2'), {} ) );
+    Provisioner::IPPool::assign( 'moved.test.test', $pool{hv1} );
+
+    is_deeply(
+        Provisioner::IPPool::release_elsewhere( 'moved.test.test', $fleet->hypervisor('hv2'), $pool{hv2}, dryrun => 1 ),
+        [ { database => 'hv1', nic => 'br0', address => '192.0.2.10' } ],
+        'a dry run says what it would give back'
+    );
+    is( Provisioner::IPPool::held_by('moved.test.test'), '192.0.2.10', 'and gives back nothing' );
+
+    $fleet->hypervisor('hv1')->{runs} = ['moved.test.test'];
+    like(
+        exception { Provisioner::IPPool::release_elsewhere( 'moved.test.test', $fleet->hypervisor('hv2'), $pool{hv2} ) },
+        qr/hv1,[ ]which[ ]gave[ ]it[ ]192[.]0[.]2[.]10/,
+        'a guest that hv1 still runs keeps its address there'
+    );
+    is( Provisioner::IPPool::held_by('moved.test.test'), '192.0.2.10', 'which is still taken' );
+
+    $fleet->hypervisor('hv1')->{down} = "no route\n";
+    like( exception { Provisioner::IPPool::release_elsewhere( 'moved.test.test', $fleet->hypervisor('hv2'), $pool{hv2} ) }, qr/no[ ]route/, 'and so does one whose hypervisor cannot be asked' );
+};
+
+subtest 'release_elsewhere: to a cloud, from a remote libvirt hypervisor and from this machine' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    my $cloud = $fleet->hypervisor('cloud1');
+    Provisioner::IPPool::assign( 'remote.test.test', Provisioner::IPPool::pool_of( $fleet->hypervisor('hv1'),  {} ) );
+    Provisioner::IPPool::assign( 'local.test.test',  Provisioner::IPPool::pool_of( $fleet->hypervisor('here'), {} ) );
+
+    foreach my $case ( [qw{remote.test.test hv1 br0 192.0.2.10 203.0.113.5}], [qw{local.test.test here br1 10.9.9.10 203.0.113.6}] ) {
+        my ( $domain, $database, $nic, $old, $new ) = @$case;
+        is_deeply( Provisioner::IPPool::release_elsewhere( $domain, $cloud, Provisioner::IPPool::pool_of( $cloud, {} ) ), [ { database => $database, nic => $nic, address => $old } ], "the address of the pool of $domain in the database of $database is given back" );
+        is( Provisioner::IPPool::record_given_address( $domain, $new ), 1, 'and the address of the cloud is recorded' );
+    }
+    is_deeply( Provisioner::IPPool::assignments(), { 'remote.test.test' => '203.0.113.5', 'local.test.test' => '203.0.113.6' }, 'so the fleet reads as one' );
+
+    is_deeply( Provisioner::IPPool::release_elsewhere( 'local.test.test', $cloud, {} ), [], 'and a second build on a cloud gives back nothing, because the address of a cloud is its own' );
+};
+
+subtest 'release_elsewhere: from a cloud, to a remote libvirt hypervisor and to this machine' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    Provisioner::IPPool::record_given_address( 'remote.test.test', '203.0.113.5' );
+    Provisioner::IPPool::record_given_address( 'local.test.test',  '203.0.113.6' );
+
+    foreach my $case ( [qw{remote.test.test hv2 203.0.113.5 198.51.100.10}], [qw{local.test.test here 203.0.113.6 10.9.9.10}] ) {
+        my ( $domain, $name, $old, $new ) = @$case;
+        my $pool = Provisioner::IPPool::pool_of( $fleet->hypervisor($name), {} );
+        is_deeply( Provisioner::IPPool::release_elsewhere( $domain, $fleet->hypervisor($name), $pool ), [ { database => 'here', nic => q{}, address => $old } ], "the address that the cloud gave $domain is given back when it goes to $name" );
+        is( Provisioner::IPPool::assign( $domain, $pool ), $new, 'and it gets an address of the pool there' );
+    }
+    is_deeply( Provisioner::IPPool::assignments(), { 'remote.test.test' => '198.51.100.10', 'local.test.test' => '10.9.9.10' }, 'so the fleet reads as one' );
+
+    # A row with no bridge from before the database recorded bridges, in the
+    # pool of this machine, is the address of the guest there.
+    local_op( 'record', ip => '10.9.9.11', domain => 'old.test.test' );
+    my $here = $fleet->hypervisor('here');
+    is_deeply( Provisioner::IPPool::release_elsewhere( 'old.test.test', $here, Provisioner::IPPool::pool_of( $here, {} ) ), [], 'an old address of the pool, with no bridge, is not taken for one that a cloud gave' );
+    is( Provisioner::IPPool::held_by('old.test.test'), '10.9.9.11', 'and stays' );
+};
+
+subtest 'release_elsewhere: the addresses of the other bins stay, and without a fleet nothing is asked' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    Provisioner::IPPool::assign( 'moved.test.test', Provisioner::IPPool::pool_of( $fleet->hypervisor('hv1'), {} ) );
+    Provisioner::IPPool::on_hypervisor( 'hv1', 'assign', { domain => 'moved.test.test', bin => 'lab', nic => q{}, main => 1, guest => 0, candidates => ['10.7.0.1'] } );
+
+    my $hv2 = $fleet->hypervisor('hv2');
+    is( scalar @{ Provisioner::IPPool::release_elsewhere( 'moved.test.test', $hv2, Provisioner::IPPool::pool_of( $hv2, {} ) ) }, 1,          'only the address of the guests bin is given back' );
+    is( Provisioner::IPPool::held_by( 'moved.test.test', 'lab' ),                                                                '10.7.0.1', 'and the address of another bin stays, because it belongs to no hypervisor' );
+
+    fresh_db();
+    my $none = Test::MockModule->new('Trog::Hypervisors');
+    $none->redefine( load => sub { return bless {}, 'NoFleet' } );
+    Provisioner::IPPool::assign( 'alone.test.test', { addresses => '10.9.9.10' } );
+    is_deeply( Provisioner::IPPool::release_elsewhere( 'alone.test.test', $hv2, {} ), [], 'without a fleet, a guest has nowhere else to be' );
+    is( Provisioner::IPPool::held_by('alone.test.test'), '10.9.9.10', 'and keeps its address' );
+};
+
+subtest 'address_change: a move, and a guest that its hypervisor gives a new address, change it' => sub {
+    my $faked = moving_fleet();
+    my $fleet = $faked->{fleet};
+    my $hv1   = $fleet->hypervisor('hv1');
+    my $hv2   = $fleet->hypervisor('hv2');
+    my $cloud = $fleet->hypervisor('cloud1');
+    my %pool  = ( hv1 => Provisioner::IPPool::pool_of( $hv1, {} ), hv2 => Provisioner::IPPool::pool_of( $hv2, {} ) );
+    Provisioner::IPPool::assign( 'moved.test.test', $pool{hv1} );
+
+    my $change = Provisioner::IPPool::address_change( 'moved.test.test', $hv2, $pool{hv2} );
+    is( $change->{from}, '192.0.2.10', 'a move from hv1 to hv2 changes the address that the guest has' );
+    like( $change->{why}, qr/moves[ ]to[ ].*hv2.*address[ ]database[ ]of[ ]hv1/, 'and says why' );
+    is( Provisioner::IPPool::held_by('moved.test.test'), '192.0.2.10', 'and it gives back nothing' );
+    ok( Provisioner::IPPool::address_change( 'moved.test.test', $cloud, {} ), 'so does a move to a cloud' );
+
+    $hv1->{runs} = ['moved.test.test'];
+    is( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} ), undef, 'a rebuild in place keeps the row, and so the address' );
+
+    Provisioner::IPPool::on_hypervisor( 'hv1', 'release', { domain => 'moved.test.test' } );
+    like( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} )->{why}, qr/no[ ]address.*first[ ]free/, 'a guest that runs on a pool with no row gets the first free address' );
+    $hv1->{runs} = [];
+    is( Provisioner::IPPool::address_change( 'moved.test.test', $hv1, $pool{hv1} ), undef, 'and a new guest has no address to change' );
+
+    Provisioner::IPPool::record_given_address( 'cloudy.test.test', '203.0.113.5' );
+    $change = Provisioner::IPPool::address_change( 'cloudy.test.test', $cloud, {} );
+    is( $change->{from}, '203.0.113.5', 'a cloud that does not have the guest any more makes it again with a new address' );
+    $cloud->{runs} = ['cloudy.test.test'];
+    is( Provisioner::IPPool::address_change( 'cloudy.test.test', $cloud, {} ), undef, 'and a cloud that has it rebuilds the server that it has' );
+    is( Provisioner::IPPool::address_change( 'new.test.test',    $cloud, {} ), undef, 'and a new guest of a cloud has no address to change' );
+};
+
+{
+
+    package NoFleet;
+    sub configured ($) { return 0 }
+}
+
 done_testing;

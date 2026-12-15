@@ -1479,6 +1479,11 @@ subtest 'the generator is handed the fleet that --hvconf names' => sub {
     quietly( sub { Trog::Bin::Provisioner::generate_config( 'vm.test.test', { domain_dir => $dir, recipes => "$dir/recipes.yaml", salvage_from => '/bogus/old' } ) } );
     %given = flags_given(@flags);
     is( $given{'--salvage-from'}, '/bogus/old', '--salvage-from is passed on, so the salvage reads where the running guest keeps its state' );
+    ok( !exists $given{'--address-change-ok'}, 'and a new address is asked about unless the operator took it on' );
+
+    quietly( sub { Trog::Bin::Provisioner::generate_config( 'vm.test.test', { domain_dir => $dir, recipes => "$dir/recipes.yaml", address_change_ok => 1 } ) } );
+    %given = flags_given(@flags);
+    ok( $given{'--address-change-ok'}, '--address-change-ok is passed on, so the generator gives a guest that others use a new address' );
 
     quietly( sub { Trog::Bin::Provisioner::generate_config( 'vm.test.test', { domain_dir => $dir, recipes => "$dir/recipes.yaml", dryrun => 1 } ) } );
     %given = flags_given(@flags);
@@ -1553,12 +1558,12 @@ subtest 'upstream guests are built first, in order, in this run' => sub {
         };
     };
 
-    is( $run->(qw{--hypervisor hv1 --salvage-gaps-ok --salvage-from /bogus/old --existing 192.0.2.5 web.test}), undef, 'it runs to the end' );
+    is( $run->(qw{--hypervisor hv1 --salvage-gaps-ok --salvage-from /bogus/old --address-change-ok --existing 192.0.2.5 web.test}), undef, 'it runs to the end' );
     is_deeply( [ map { $_->{domain} } @built ],     [qw{mirror.test logs.test web.test}], 'the mirror, the collector that needs it, and then the domain' );
     is_deeply( [ map { $_->{hypervisor} } @built ], [qw{hv1 hv1 hv1}],                    'each on the hypervisor this run was told to use' );
     is_deeply( [ map { $_->{recipes} } @built ],    [ ($recipes) x 3 ],                   'from the same configuration' );
-    ok( !$built[0]{salvage_gaps_ok} && !$built[0]{reuse} && !$built[0]{salvage_from}, '--salvage-gaps-ok, --salvage-from and --existing are not for an upstream guest' );
-    is_deeply( [ @{ $built[-1] }{qw{salvage_gaps_ok salvage_from reuse}} ], [ 1, '/bogus/old', '192.0.2.5' ], 'but for the domain asked for' );
+    ok( !$built[0]{salvage_gaps_ok} && !$built[0]{reuse} && !$built[0]{salvage_from} && !$built[0]{address_change_ok}, '--salvage-gaps-ok, --salvage-from, --address-change-ok and --existing are not for an upstream guest' );
+    is_deeply( [ @{ $built[-1] }{qw{salvage_gaps_ok salvage_from address_change_ok reuse}} ], [ 1, '/bogus/old', 1, '192.0.2.5' ], 'but for the domain asked for' );
 
     my $said = capture_stdout { Trog::Bin::Provisioner::main( '--recipes', $recipes, 'web.test' ) };
     like( $said, qr/web[.]test[ ]names[ ]logs[.]test[ ]in[ ]logshipper[.]host/,   'it says which setting makes a guest needed' );

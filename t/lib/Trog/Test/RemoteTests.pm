@@ -101,7 +101,7 @@ sub run {
 
     # What this is about is the recipe: that it renders, and that the generator
     # writes out what the recipe says it does.  The hypervisor is not part of
-    # that, so the two facts that the generator wants from it are answered here.
+    # that, so the facts that the generator wants from it are answered here.
     # Trog::HV requires its backend lazily, so it is loaded for the mock to
     # attach to.
     require Trog::HV;
@@ -109,6 +109,10 @@ sub run {
     my $hv_mock = Test::MockModule->new('Trog::HV::Libvirt');
     $hv_mock->redefine( virbr_ip  => sub { '192.168.122.1' } );
     $hv_mock->redefine( sshd_port => sub { 22 } );
+
+    # No guest runs, because these tests build none.  The generator asks
+    # before it gives a guest that others name the first free address.
+    $hv_mock->redefine( domain_exists => sub { return 0 } );
 
     # The resolvers that the block of the hypervisor names, which the local
     # hypervisor of these tests has no block for.

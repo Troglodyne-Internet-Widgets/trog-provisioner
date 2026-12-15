@@ -2039,6 +2039,70 @@ sub direct_upstream_domains {
     return uniq( map { $_->{domain} } $class->named_guests( $domain, $conf ) );
 }
 
+=head2 $class->relying_on($domain, $conf)
+
+The other domains of C<$conf> that were built with the address of the guest of
+C<$domain>, and keep that address until each one is built again.  So when
+that address changes, each of them reaches the guest at the old address.
+C<bin/new_config> asks this before it gives the guest a new address.  Each
+domain is in the list once, for the first of these reasons:
+
+=over 4
+
+=item * A setting of it names C<$domain>, as C<named_guests> finds it, strong or
+weak.  The recipes resolve such a name to the address of the guest in
+C<ipmap> when they render, as C<fleet_address> in L<Provisioner::Utils> does,
+and a weak setting renders it the same way.
+
+=item * It holds the zone of C<$domain> for it, as C<delegated_to> of
+L<Provisioner::Recipe::registrar> says.  Its pdns takes the API calls of the
+guest only from the addresses that it was built with, see C<api_allowed> in
+L<Provisioner::Recipe::pdns>, so the guest cannot publish its new records.  The
+zone file of a pdns is not a reason by itself, because each guest publishes
+its own records again when it is built.
+
+=item * It runs C<openvpnclient>, which writes the address of every guest of the
+installation into its F</etc/hosts>.
+
+=back
+
+=over 4
+
+=item domain - Str - the domain
+
+=item conf - HashRef - optional: the configuration, C<configuration()> by default
+
+=back
+
+Returns a list of HashRef, sorted by C<domain>, each with C<domain> and
+C<why>, a sentence that says why.
+
+    my \@relying = Provisioner::Cookbook->relying_on('web.test.test');
+
+=cut
+
+sub relying_on {
+    my ( $class, $domain, $conf ) = @_;
+    $conf //= $class->configuration();
+
+    my %why;
+    foreach my $other ( grep { $_ ne $domain } $class->domains($conf) ) {
+        my $named = List::Util::first { $_->{domain} eq $domain } $class->named_guests( $other, $conf ) or next;
+        $why{$other} = "names $domain in $named->{setting}";
+    }
+
+    my $holder = $class->load('registrar')->delegated_to($domain);
+    $why{$holder} //= "holds the zone of $domain, and takes the API calls of $domain only from the address that it was built with"
+      if defined $holder && $holder ne $domain && $class->configures( $holder, $conf );
+
+    foreach my $client ( grep { $_ ne $domain } $class->domains($conf) ) {
+        next unless exists $class->domain_config( $client, $conf )->{openvpnclient};
+        $why{$client} //= "runs openvpnclient, which writes the address of $domain into its /etc/hosts";
+    }
+
+    return map { +{ domain => $_, why => $why{$_} } } sort keys %why;
+}
+
 =head2 $class->named_guests($domain, $conf)
 
 Each place in the configuration of C<$domain> that names the guest of another

@@ -395,35 +395,88 @@ sub record ( $db, $args ) {
     return rows_written( $db, "INSERT OR IGNORE INTO ips (ip, domain, kind, nic, main) VALUES (?, ?, 'domain', ?, ?)", $ip, $domain, $nic, ( $args->{main} // 1 ) ? 1 : 0 ) ? 1 : 0;
 }
 
-=head2 release($db, $args)
+=head2 record_given($db, $args)
 
-Deletes every address of C<domain>, and returns what it gave back: each bin to
-its main address, and C<guests on NIC> to each other address in C<guests>.
+Records C<ip> as the address of the guest C<domain> in the C<guests> bin, with
+no bridge, in place of the address with no bridge that it had there.  This is
+the address that a hypervisor gave the guest, which is in no pool: see
+L<Provisioner::IPPool/ADDRESSES THAT A HYPERVISOR GAVE>.  One transaction.
 
 =over 4
 
 =item db - DBI::db - the handle, as C<dbh> returns it
 
-=item args - HashRef - with C<domain>
+=item args - HashRef - with C<ip> and C<domain>
+
+=back
+
+Returns Int: 1 when it wrote the row, and 0 when the row was already there.
+Dies, and writes nothing, when C<domain> has an address of the C<guests> bin on
+a bridge here, which an address of a pool is, or when another name holds
+C<ip> here.
+
+    my $wrote = Provisioner::IPPool::DB::record_given( $db, { ip => '203.0.113.5', domain => 'web.test.test' } );
+
+=cut
+
+sub record_given ( $db, $args ) {
+    my ( $ip, $domain ) = @{$args}{qw{ip domain}};
+    my $wrote = 0;
+    Trog::SQLite::transaction(
+        $db,
+        sub {
+            my $pooled = $db->selectrow_hashref( "SELECT ip, nic FROM ips WHERE domain = ? AND kind = 'domain' AND bin = ? AND nic != ''", undef, $domain, $GUESTS );
+            die "$domain has the address $pooled->{ip} of the pool on $pooled->{nic}, and its hypervisor gave it $ip.  Give back the address of the pool first, with the release of bin/ippool.\n"
+              if $pooled;
+
+            my $here = $db->selectrow_hashref( 'SELECT domain, kind, bin, nic, main FROM ips WHERE ip = ?', undef, $ip );
+            if ($here) {
+                return if $here->{domain} eq $domain && $here->{kind} eq 'domain' && $here->{bin} eq $GUESTS && $here->{nic} eq q{} && $here->{main};
+                die "$ip is held by $here->{domain} ($here->{kind}, $here->{bin}), and the hypervisor of $domain gave $domain that address.\n" . "If $here->{domain} is gone, give its address back with bin/destroy, or with bin/reseed_ips --prune.\n";
+            }
+
+            $db->do( "DELETE FROM ips WHERE domain = ? AND kind = 'domain' AND bin = ? AND nic = ''", undef, $domain, $GUESTS );
+            $db->do( "INSERT INTO ips (ip, domain, kind, bin, nic, main) VALUES (?, ?, 'domain', ?, '', 1)", undef, $ip, $domain, $GUESTS );
+            $wrote = 1;
+        }
+    );
+    return $wrote;
+}
+
+=head2 release($db, $args)
+
+Deletes every address of C<domain>, and returns what it gave back: each bin to
+its main address, and C<guests on NIC> to each other address in C<guests>.
+With C<bin>, it deletes only the addresses of that bin, and with C<nic> too,
+only the address on that bridge, which is the empty string for an address with
+no bridge.
+
+=over 4
+
+=item db - DBI::db - the handle, as C<dbh> returns it
+
+=item args - HashRef - with C<domain>, and optionally C<bin> and C<nic>
 
 =back
 
 Returns HashRef[Str], what it gave back.
 
-    my $freed = Provisioner::IPPool::DB::release( $db, { domain => 'web.test.test' } );
+    my $freed = Provisioner::IPPool::DB::release( $db, { domain => 'web.test.test', bin => 'guests' } );
 
 =cut
 
 sub release ( $db, $args ) {
-    my $domain = $args->{domain};
+    my ( $bin, $nic ) = ( $args->{bin}, defined $args->{bin} ? $args->{nic} : undef );
+    my @bind = ( $args->{domain}, $bin, $bin, $nic, $nic );
     my %held;
     Trog::SQLite::transaction(
         $db,
         sub {
-            %held = %{ main_addresses( $db, $args ) };
-            my $rows = $db->selectall_arrayref( "SELECT nic, ip FROM ips WHERE domain = ? AND kind = 'domain' AND bin = ? AND main = 0", { Slice => {} }, $domain, $GUESTS );
-            $held{"$GUESTS on $_->{nic}"} = $_->{ip} foreach @$rows;
-            $db->do( "DELETE FROM ips WHERE domain = ? AND kind = 'domain'", undef, $domain );
+            my $rows = $db->selectall_arrayref( "SELECT bin, nic, ip, main FROM ips WHERE domain = ? AND kind = 'domain' AND (? IS NULL OR bin = ?) AND (? IS NULL OR nic = ?)", { Slice => {} }, @bind );
+            foreach my $row (@$rows) {
+                $held{ $row->{main} ? $row->{bin} : "$GUESTS on $row->{nic}" } = $row->{ip} if $row->{main} || $row->{bin} eq $GUESTS;
+            }
+            $db->do( "DELETE FROM ips WHERE domain = ? AND kind = 'domain' AND (? IS NULL OR bin = ?) AND (? IS NULL OR nic = ?)", undef, @bind );
         }
     );
     return \%held;
@@ -754,6 +807,7 @@ my %OPS = (
     nic_addresses      => \&nic_addresses,
     reserve            => \&reserve,
     record             => \&record,
+    record_given       => \&record_given,
     release            => \&release,
     assign             => \&assign,
     forget_seeding     => \&forget_seeding,

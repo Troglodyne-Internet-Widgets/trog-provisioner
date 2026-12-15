@@ -28,6 +28,7 @@ use IPC::Run3();
 use FindBin::libs;
 
 use Provisioner::Cookbook();
+use Provisioner::IPPool();
 
 # Loaded at compile time so its API_SOCKET is a declared global rather than a
 # name this file mentions once: `warnings FATAL => 'all'` turns that `once`
@@ -174,6 +175,39 @@ subtest 'what a guest that names an authority sets up' => sub {
     like( exception { fresh('registrar')->validate( %common, domain => 'example.net', authority => 'ns.example.net', type => 'easydns' ) }, qr/fewer[ ]than[ ]three[ ]labels/, 'a registered domain cannot name an authority' );
     like( exception { fresh('registrar')->validate( %common, ipmap  => {},            authority => 'ns.example.net', type => 'easydns' ) }, qr/no[ ]address/,                  'nor can a domain whose authority has no address' );
 };
+
+subtest 'an authority whose only address is the one that its cloud gave is reached there' => sub {
+    my $name = 'web.lab.test.test';
+    my $conf = Test::MockModule->new('Provisioner::Cookbook');
+    authority_conf( $conf, $name, 'ns.test.test' );
+
+    # A fleet of only a cloud, so no database has an address of a pool, and an
+    # address database in a directory of its own.
+    local $ENV{TROG_PROVISIONER_CONFIG} = tempdir( CLEANUP => 1 );
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( load => sub { return bless {}, 'Test::CloudFleet' } );
+
+    # What bin/new_config of the authority records.
+    Provisioner::IPPool::record_given_address( 'ns.test.test', '203.0.113.53' );
+
+    my %common = ( domain => $name, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/bogus/bin', main_ip => '192.0.2.6', ipmap => Provisioner::IPPool::assignments() );
+    my %opts   = fresh('registrar')->validate( %common, authority => 'ns.test.test' );
+    is( $opts{authority_address}, '203.0.113.53', 'the guest asks the authority at the address that its cloud gave it' );
+
+    my $resolved = fresh('registrar')->render_file( 'files/registrar.resolved.tt', %common, authority => 'ns.test.test' );
+    like( $resolved, qr/^DNS=203[.]0[.]113[.]53$/m, 'and the drop-in names that address' );
+};
+
+{
+
+    package Test::CloudFleet;
+    sub configured ($)      { return 1 }
+    sub names ($)           { return ('cloud1') }
+    sub hypervisor ( $, $ ) { return bless {}, 'Test::CloudHV' }
+
+    package Test::CloudHV;
+    sub manages_addresses ($) { return 1 }
+}
 
 subtest 'a guest that holds its own zone is delegated as one under another guest is' => sub {
     my $name = 'web.lab.example.net';                            ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q

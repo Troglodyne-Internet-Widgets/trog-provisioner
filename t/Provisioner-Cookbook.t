@@ -1536,6 +1536,37 @@ subtest 'named_guests: each setting that names a guest here, and which' => sub {
     is_deeply( [ Provisioner::Cookbook->named_guests( 'mirror.test', \%conf ) ], [], 'and a guest that names itself names nothing' );
 };
 
+subtest 'relying_on: the guests that were built with the address of a guest' => sub {
+    my %conf = (
+        'logs.test'  => { logcollector  => {} },
+        'web.test'   => { logshipper    => { host   => 'logs.test' } },
+        'vpn.test'   => { openvpnclient => { server => 'gate.test' } },
+        'gate.test'  => { cron          => {} },
+        'zone.test'  => { cron          => {} },
+        'alone.test' => { cron          => {} },
+    );
+    my $registrar = Test::MockModule->new('Provisioner::Recipe::registrar');
+    $registrar->redefine( delegated_to => sub ( $self, $domain ) { return $domain eq 'zone.test' ? 'logs.test' : undef } );
+
+    is_deeply(
+        [ Provisioner::Cookbook->relying_on( 'logs.test', \%conf ) ],
+        [
+            { domain => 'vpn.test', why => 'runs openvpnclient, which writes the address of logs.test into its /etc/hosts' },
+            { domain => 'web.test', why => 'names logs.test in logshipper.host' },
+        ],
+        'a guest that names it, weak or strong, and a VPN client, which lists every guest'
+    );
+    is_deeply(
+        [ map { $_->{domain} } Provisioner::Cookbook->relying_on( 'zone.test', \%conf ) ],
+        [qw{logs.test vpn.test}],
+        'the guest that holds the zone, which takes its API calls only from the address that it knew'
+    );
+    is_deeply( [ Provisioner::Cookbook->relying_on( 'vpn.test', \%conf ) ], [], 'a VPN client does not rely on itself, and a guest that nothing names has nobody to tell' );
+
+    $conf{'vpn.test'} = { cron => {} };
+    is_deeply( [ Provisioner::Cookbook->relying_on( 'alone.test', \%conf ) ], [], 'and without a VPN client, nothing else that lists every guest counts' );
+};
+
 subtest 'distros_in_use: each distribution with each release a domain builds on' => sub {
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     my $ubuntu   = Provisioner::Cookbook->load('ubuntu');

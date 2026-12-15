@@ -124,7 +124,7 @@ A field whose value can be the name of another guest decides where the guest can
 * Mark a field whose value has the name of a domain but is not a guest, such as a DNS zone, with `'x-not-guest' => 1`.  Otherwise it ties the guest to the network of that domain.
 * `'x-weak' => 1` does not free the guest from that network.  Weak says that the build can go on without the named guest, not that the guest reaches it from anywhere.
 * A recipe that brings the guest onto the network of another guest, such as a VPN client onto the network of its server, names that guest in `joins_network_of`.  The guests on that network then do not limit where the guest goes.  `openvpnclient` is the example.
-* Send to the address that the ip pool gives the named guest, not to a name that can resolve elsewhere.  `Provisioner::Utils::fleet_address` gives it from `ipmap`, as logshipper does.  If the named guest can be a VPN client, use `Provisioner::IPPool::reachable_address`, which gives its address in the tunnel, as mail does for its relay.  A VPN client reaches the addresses of the pool through the routes that its server pushes.
+* Send to the address that the address database records for the named guest, not to a name that can resolve elsewhere.  That is its address of the ip pool, or the address that its hypervisor gave it, on a hypervisor that gives its guests their addresses.  `Provisioner::Utils::fleet_address` gives it from `ipmap`, as logshipper does.  If the named guest can be a VPN client, use `Provisioner::IPPool::reachable_address`, which gives its address in the tunnel, as mail does for its relay.  A VPN client reaches the addresses of the pool through the routes that its server pushes.
 
 ## Secrets in a fragment
 

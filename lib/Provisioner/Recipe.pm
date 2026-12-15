@@ -657,7 +657,7 @@ sub global_args {
             resolvers => { type => 'array', items => { type => 'string' }, readOnly    => 1, description => 'The nameservers that the guest asks, in order: those that the block of its hypervisor in hypervisors.conf names.  bin/new_config writes it, so _global cannot set it.' },
             modules   => { type => 'array', items => { type => 'string' }, description => 'The recipes on this guest, in the order the makefile runs them.' },
 
-            ipmap         => { type => 'object', additionalProperties => { type => 'string' }, description => 'Every domain this installation assigns an address to, and its address.' },
+            ipmap         => { type => 'object', additionalProperties => { type => 'string' }, description => 'Every guest of this installation with an address of the pool, or with one that its hypervisor gave it, to that address.' },
             network_peers => { type => 'array',  items                => { type => 'string' }, description => 'The guests whose network a recipe of this domain joins, see joins_network_of, and that are up on the network of this guest.' },
             disk_devices  => { type => 'array',  items                => { type => 'string' }, description => 'The names that the guest gives its disks, as udev KERNEL globs.  The hypervisor says, see guest_disks in Trog::HV.' },
             ip_pool       => {
