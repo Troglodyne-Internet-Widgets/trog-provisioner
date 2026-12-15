@@ -13,6 +13,7 @@ use parent qw{Provisioner::Recipe};
 use Digest::SHA();
 use List::Util();
 
+use Provisioner::Cookbook();
 use Provisioner::IPPool();
 
 =head1 Provisioner::Recipe::openvpnclient
@@ -243,6 +244,26 @@ sub enrich {
     $opts{pool_hosts} = { map { $_ => $ipmap->{$_} } grep { !$left_out{$_} } keys %$ipmap };
 
     return %opts;
+}
+
+=head2 $recipe->relies_on($domain, $conf, %opts)
+
+The edges of C<relies_on> in L<Provisioner::Recipe>, and a weak one that uses
+the C<address> of each other domain of C<$conf>.  C<enrich> writes the address
+of every guest of C<ipmap> into C<pool_hosts>, which goes into F</etc/hosts>,
+and the guest keeps it until it is built again.
+
+Returns a list of HashRef, the edges.
+
+    my @edges = $recipe->relies_on( 'client.test.test', $conf, server => 'vpn.test.test' );
+
+=cut
+
+sub relies_on ( $self, $domain, $conf, %opts ) {
+    return (
+        $self->SUPER::relies_on( $domain, $conf, %opts ),
+        map { +{ guest => $_, weak => 1, uses => ['address'], why => "runs openvpnclient, which writes the address of $_ into its /etc/hosts" } } grep { $_ ne $domain } Provisioner::Cookbook->domains($conf),
+    );
 }
 
 =head2 $recipe->grants($domain, %opts)

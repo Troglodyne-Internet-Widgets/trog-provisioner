@@ -202,6 +202,18 @@ subtest 'bin/destroy knows where to revoke' => sub {
     is_deeply( [ fresh()->revocations('second.test') ], [], 'and one with a cert_dir nowhere' );
 };
 
+subtest 'relies_on: the address of every other guest, which goes into /etc/hosts' => sub {
+    my %conf  = ( 'client.test.test' => {}, 'vpn.test.test' => {}, 'web.test.test' => {} );
+    my @edges = Provisioner::Cookbook->load('openvpnclient')->relies_on( 'client.test.test', \%conf, server => 'vpn.test.test' );
+
+    is_deeply(
+        [ map { join( q{ }, $_->{guest}, $_->{setting} // 'enrich', $_->{weak} // 'schema', @{ $_->{uses} // ['schema'] } ) } @edges ],
+        [ 'vpn.test.test openvpnclient.server schema schema', 'vpn.test.test enrich 1 address', 'web.test.test enrich 1 address' ],
+        'the server that the setting names, and a weak edge to the address of each other guest, not of the client itself'
+    );
+    like( $edges[-1]{why}, qr{/etc/hosts}, 'which says where the address goes' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

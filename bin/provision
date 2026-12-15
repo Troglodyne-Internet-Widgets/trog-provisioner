@@ -618,10 +618,10 @@ sub main {
             $left{$upstream} = $there;
         }
     }
-    foreach my $named ( grep { !$left{ $_->{domain} } } map { local ($_) = $_; Provisioner::Cookbook->named_guests( $_, $conf ) } $domain, @upstream ) {
+    foreach my $named ( grep { !$left{ $_->{guest} } } map { local ($_) = $_; Provisioner::Cookbook->named_guests( $_, $conf ) } $domain, @upstream ) {
         print $named->{weak}
-          ? "$named->{by} names $named->{domain} in $named->{setting}, so it is built after that guest when it can be, and uses it once it is up.\n"
-          : "$named->{by} names $named->{domain} in $named->{setting}, so it needs that guest up first.\n";
+          ? "$named->{by} $named->{why}, so it is built after that guest when it can be, and uses it once it is up.\n"
+          : "$named->{by} $named->{why}, so it needs that guest up first.\n";
     }
     if ( my @left = grep { $left{$_} } @upstream ) {
         print "$domain needs these guests, and they are up, so they are left as they are: " . join( ', ', map { "$_ on $left{$_}" } @left ) . ".  --rebuild-upstream-guests rebuilds them.\n";
@@ -673,7 +673,7 @@ sub cycles_left_up {
         }
         last if scalar( keys %found ) < scalar(@guests);
 
-        print "These guests are up, and each one needs the next one to be up first:\n" . join( q{}, map { "    $_->{by} names $_->{domain} in $_->{setting}\n" } @cycle ) . "This run leaves them as they are, but none of them can be rebuilt until one of these settings changes.\n";
+        print "These guests are up, and each one needs the next one to be up first:\n" . join( q{}, map { "    $_->{by} $_->{why}\n" } @cycle ) . "This run leaves them as they are, but none of them can be rebuilt until one of these settings changes.\n";
         die "There is no terminal to ask whether to go on, so $domain was not built.\n" unless Trog::Utils::interactive();
         my $answer = Trog::Utils::prompt("Build $domain anyway? [y/N]:") // q{};
         die "$domain was not built.\n" unless "$answer" =~ m/\A\s*y/i;

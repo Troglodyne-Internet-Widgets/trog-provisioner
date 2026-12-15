@@ -24,6 +24,7 @@ use File::Slurper::Temp();
 use Cpanel::JSON::XS();
 use Capture::Tiny qw{capture_stdout};
 use IPC::Run3();
+use List::Util qw{any uniq};
 
 use FindBin::libs;
 
@@ -305,11 +306,36 @@ subtest 'the zones that an authority holds for other domains of the installation
     $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $config{$domain} // {} } );
     $conf->redefine( host_of       => sub { return } );
     $conf->redefine( domains       => sub { my @domains = sort keys %config; return @domains } );
+    $conf->redefine( configuration => sub { return \%config } );
 
     my $registrar = Provisioner::Cookbook->load('registrar');
-    is_deeply( [ $registrar->zones_held_by('ns.test.test') ],    [qw{mail.lab.test web.lab.test.test}], 'each domain that names it as its authority, and not the authority itself' );
-    is_deeply( [ $registrar->zones_held_by('NS.test.test.') ],   [qw{mail.lab.test web.lab.test.test}], 'in the form that DNS compares' );
-    is_deeply( [ $registrar->zones_held_by('plain.test.test') ], [],                                    'and a guest that is no authority holds none' );
+    is_deeply(
+        [ $registrar->relies_on( 'web.lab.test.test', \%config, %{ $config{'web.lab.test.test'}{registrar} } ) ],
+        [ { guest => 'ns.test.test', setting => 'registrar.authority', weak => 0, uses => [qw{address service zone}], why => 'names ns.test.test as the authority of its registrar, which holds its zone' } ],
+        'a domain relies on its authority for its zone, the API and its address, strongly, in the form that DNS compares'
+    );
+    is_deeply( [ $registrar->relies_on( 'ns.test.test',    \%config, %{ $config{'ns.test.test'}{registrar} } ) ],    [], 'an authority that holds its own zone relies on no other guest for it' );
+    is_deeply( [ $registrar->relies_on( 'plain.test.test', \%config, %{ $config{'plain.test.test'}{registrar} } ) ], [], 'nor does a domain whose registrar holds its zone' );
+
+    my $held = sub ($guest) {
+        return [
+            uniq map { $_->{domain} } grep {
+                any { $_ eq 'zone' }
+                  @{ $_->{uses} }
+            } Provisioner::Cookbook->relying_on( $guest, \%config )
+        ];
+    };
+    is_deeply( $held->('ns.test.test'),    [qw{mail.lab.test web.lab.test.test}], 'so the zones that an authority holds are the domains that name it, and not the authority itself' );
+    is_deeply( $held->('NS.test.test.'),   [qw{mail.lab.test web.lab.test.test}], 'in the form that DNS compares' );
+    is_deeply( $held->('plain.test.test'), [],                                    'and a guest that is no authority holds none' );
+
+    my $pdns = Provisioner::Cookbook->load('pdns');
+    is_deeply(
+        [ map { "$_->{guest} $_->{weak} @{ $_->{uses} }" } $pdns->relies_on( 'ns.test.test', \%config ) ],
+        [ 'mail.lab.test 1 address', 'web.lab.test.test 1 address' ],
+        'the authority relies, weakly, on the address of each domain whose zone it holds, which may call its API'
+    );
+    like( ( $pdns->relies_on( 'ns.test.test', \%config ) )[0]{why}, qr/only[ ]from[ ]the[ ]address[ ]that[ ]it[ ]was[ ]built[ ]with/, 'and says why' );
 };
 
 subtest 'the authority is built first, as any guest that a setting names is' => sub {
@@ -317,8 +343,8 @@ subtest 'the authority is built first, as any guest that a setting names is' => 
 
     is_deeply(
         [ Provisioner::Cookbook->named_guests( 'web.lab.test.test', \%conf ) ],
-        [ { domain => 'ns.test.test', setting => 'registrar.authority', by => 'web.lab.test.test', weak => 0 } ],
-        'the setting names the authority, and the guest needs it to build'
+        [ { guest => q{ns.test.test}, setting => q{registrar.authority}, by => q{web.lab.test.test}, weak => 0, uses => [qw{address service zone}], why => q{names ns.test.test as the authority of its registrar, which holds its zone} } ],
+        q{the setting names the authority, and the guest needs it to build}
     );
     is_deeply( [ Provisioner::Cookbook->upstream_domains( 'web.lab.test.test', \%conf ) ], ['ns.test.test'], 'so bin/provision builds the authority first' );
 };

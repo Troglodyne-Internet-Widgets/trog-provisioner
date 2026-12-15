@@ -1500,12 +1500,18 @@ subtest 'named_guests: each setting that names a guest here, and which' => sub {
     is_deeply(
         [ Provisioner::Cookbook->named_guests( 'web.test', \%conf ) ],
         [
-            { domain => 'mirror.test', setting => '_global.api',                by => 'web.test', weak => 0 },
-            { domain => 'mirror.test', setting => '_global.mirror',             by => 'web.test', weak => 1 },
-            { domain => 'logs.test',   setting => 'backupdestination.hosts[1]', by => 'web.test', weak => 1 },
-            { domain => 'logs.test',   setting => 'logshipper.host',            by => 'web.test', weak => 1 },
+            { guest => 'mirror.test', setting => '_global.api',                by => 'web.test', weak => 0, uses => ['service'],           why => 'names mirror.test in _global.api' },
+            { guest => 'mirror.test', setting => '_global.mirror',             by => 'web.test', weak => 1, uses => [qw{address service}], why => 'names mirror.test in _global.mirror' },
+            { guest => 'logs.test',   setting => 'backupdestination.hosts[1]', by => 'web.test', weak => 1, uses => ['service'],           why => 'names logs.test in backupdestination.hosts[1]' },
+            { guest => 'logs.test',   setting => 'logshipper.host',            by => 'web.test', weak => 1, uses => [qw{address service}], why => 'names logs.test in logshipper.host' },
         ],
         'a domain, a domain with a port and a URL name a guest, and an address, a reference, a path and a host elsewhere do not'
+    );
+    my %shouting = ( %conf, 'web.test' => { logshipper => { host => 'LOGS.Test.' } } );
+    is_deeply(
+        [ map { "$_->{guest} $_->{setting}" } Provisioner::Cookbook->named_guests( 'web.test', \%shouting ) ],
+        [ 'mirror.test _global.mirror', 'logs.test logshipper.host' ],
+        'a guest named in another case, or with a trailing dot, is the same guest, as DNS compares names'
     );
     ok( !( grep { !$_->{weak} && $_->{setting} ne '_global.api' } Provisioner::Cookbook->named_guests( 'web.test', \%conf ) ), 'only a setting that a schema marks is weak, and one that nothing declares is strong' );
 
@@ -1536,35 +1542,78 @@ subtest 'named_guests: each setting that names a guest here, and which' => sub {
     is_deeply( [ Provisioner::Cookbook->named_guests( 'mirror.test', \%conf ) ], [], 'and a guest that names itself names nothing' );
 };
 
-subtest 'relying_on: the guests that were built with the address of a guest' => sub {
+subtest 'relying_on: every guest that relies on a guest, and what it takes from it' => sub {
     my %conf = (
         'logs.test'  => { logcollector  => {} },
         'web.test'   => { logshipper    => { host   => 'logs.test' } },
         'vpn.test'   => { openvpnclient => { server => 'gate.test' } },
         'gate.test'  => { cron          => {} },
-        'zone.test'  => { cron          => {} },
+        'ns.test'    => { pdns          => {} },
+        'zone.test'  => { registrar     => { authority => 'NS.test.' } },
+        'app.test'   => { _global       => { api       => 'https://ns.test/v1' } },
         'alone.test' => { cron          => {} },
+        'own.test'   => { registrar     => {} },
+        'bare.test'  => { cron          => {} },
+        _shared      => { 'zone.test'   => [qw{own.test bare.test}] },
     );
-    my $registrar = Test::MockModule->new('Provisioner::Recipe::registrar');
-    $registrar->redefine( delegated_to => sub ( $self, $domain ) { return $domain eq 'zone.test' ? 'logs.test' : undef } );
+    my $edges = sub ($domain) {
+        return [ map { "$_->{domain} by $_->{by}: " . join( q{,}, @{ $_->{uses} } ) . ( $_->{weak} ? ' weak' : ' strong' ) } Provisioner::Cookbook->relying_on( $domain, \%conf ) ];
+    };
 
     is_deeply(
         [ Provisioner::Cookbook->relying_on( 'logs.test', \%conf ) ],
         [
-            { domain => 'vpn.test', why => 'runs openvpnclient, which writes the address of logs.test into its /etc/hosts' },
-            { domain => 'web.test', why => 'names logs.test in logshipper.host' },
+            { domain => 'vpn.test', by => 'vpn.test', guest => 'logs.test', weak => 1, uses => ['address'], why => 'runs openvpnclient, which writes the address of logs.test into its /etc/hosts' },
+            { domain => 'web.test', by => 'web.test', guest => 'logs.test', weak => 1, uses => [qw{address service}], setting => 'logshipper.host', why => 'names logs.test in logshipper.host' },
         ],
-        'a guest that names it, weak or strong, and a VPN client, which lists every guest'
+        'a guest that names it in a setting whose address its recipe writes, and a VPN client, which lists every guest, each sorted by the domain that relies on it'
     );
     is_deeply(
-        [ map { $_->{domain} } Provisioner::Cookbook->relying_on( 'zone.test', \%conf ) ],
-        [qw{logs.test vpn.test}],
-        'the guest that holds the zone, which takes its API calls only from the address that it knew'
+        $edges->('ns.test'),
+        [ 'app.test by app.test: service strong', 'own.test by own.test: address,service,zone strong', 'vpn.test by vpn.test: address weak', 'zone.test by zone.test: address,service,zone strong' ],
+        'its zone for the domain whose authority it is, in any spelling, and for a domain on that guest whose own registrar takes the authority of its host, but not for one that runs no registrar'
     );
-    is_deeply( [ Provisioner::Cookbook->relying_on( 'vpn.test', \%conf ) ], [], 'a VPN client does not rely on itself, and a guest that nothing names has nobody to tell' );
+    is_deeply(
+        $edges->('zone.test'),
+        [ 'ns.test by ns.test: address weak', 'vpn.test by vpn.test: address weak' ],
+        'the guest that holds its zone, which takes its API calls only from the address that it knew, and not the domains on its own guest'
+    );
+    is_deeply( $edges->('vpn.test'), [],                  'a VPN client does not rely on itself, and a guest that nothing names has nobody to tell' );
+    is_deeply( $edges->('NS.Test.'), $edges->('ns.test'), 'a domain is asked for in any spelling' );
 
     $conf{'vpn.test'} = { cron => {} };
-    is_deeply( [ Provisioner::Cookbook->relying_on( 'alone.test', \%conf ) ], [], 'and without a VPN client, nothing else that lists every guest counts' );
+    is_deeply( $edges->('alone.test'), [], 'and without a VPN client, nothing else that lists every guest counts' );
+};
+
+subtest 'relying_on: an edge to a guest outside the configuration counts for nothing' => sub {
+    my %conf = ( 'web.test' => { cron => { note => 1 } }, 'logs.test' => {} );
+    my $cron = Test::MockModule->new( Provisioner::Cookbook->load('cron') );
+    $cron->redefine( relies_on => sub { return ( { guest => 'elsewhere.test', why => 'reads it', weak => 1, uses => ['address'] }, { guest => 'Logs.Test.', why => 'reads it', weak => 1, uses => ['address'] } ) } );
+    is_deeply( [ map { $_->{guest} } Provisioner::Cookbook->relying_on( 'logs.test', \%conf ) ], ['logs.test'], 'only the guest of the configuration is kept, in its spelling there' );
+};
+
+subtest 'upstream_domains: an edge to an address alone orders no build' => sub {
+
+    # The authority holds the zone of the client and lets it call its API from
+    # the address that it knew: a weak edge to the address of the client.  The
+    # client needs the authority up, for its zone.  So the two make a loop.
+    my %conf = (
+        'ns.test'     => { pdns          => {} },
+        'web.test'    => { registrar     => { authority => 'ns.test' } },
+        'client.test' => { openvpnclient => {} },
+    );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'web.test', \%conf ) ],           ['ns.test'], 'the client of an authority builds after the authority' );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'ns.test', \%conf ) ],            [],          'and the authority, which writes the address of the client, needs no guest up first' );
+    is_deeply( [ Provisioner::Cookbook->upstream_cycle( 'ns.test', \%conf ) ],              [],          'and the loop is no cycle that stops a build' );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'client.test', \%conf ) ],        [],          'a VPN client, which writes the address of every guest, needs none of them up first' );
+    is_deeply( [ Provisioner::Cookbook->direct_upstream_domains( 'client.test', \%conf ) ], [],          'nor does it have to reach any of them where it is placed' );
+
+    # The same loop with a weak step that uses a service: the authority ships
+    # its logs to the client.
+    $conf{'ns.test'}{logshipper} = { host => 'web.test' };
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'ns.test',  \%conf ) ], [],          'a guest that needs the domain up first is not built before it, though the domain names it weakly' );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'web.test', \%conf ) ], ['ns.test'], 'and it builds after the domain, as before' );
+    is_deeply( [ Provisioner::Cookbook->upstream_cycle( 'ns.test', \%conf ) ], [], 'and the loop with a weak step in it is no cycle' );
 };
 
 subtest 'distros_in_use: each distribution with each release a domain builds on' => sub {

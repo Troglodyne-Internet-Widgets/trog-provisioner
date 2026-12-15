@@ -685,9 +685,9 @@ sub args {
                 type       => "object",
                 default    => {},
                 properties => {
-                    host => { type => "string" },
-                    port => { type => "integer", minimum => 0 },
-                    to   => { type => "array",   items   => { type => "string" }, default => [] },
+                    host => { type => "string",  'x-uses' => ['address'] },
+                    port => { type => "integer", minimum  => 0 },
+                    to   => { type => "array",   items    => { type => "string" }, default => [] },
                 },
             },
 

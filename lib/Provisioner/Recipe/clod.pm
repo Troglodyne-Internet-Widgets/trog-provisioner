@@ -339,8 +339,8 @@ sub args {
                 default     => {},
                 description => 'Where every claude run sends its OpenTelemetry.  See TELEMETRY.',
                 properties  => {
-                    host         => { type => 'string',  'x-weak' => 1,    minLength   => 1, description => 'The guest that runs grafanaotel.  Unset sends nothing.  A name the ip pool knows is resolved to its address.  A host, not a URL.' },
-                    port         => { type => 'integer', default  => 4317, minimum     => 1, maximum     => 65535, description => 'The OTLP port over gRPC on host.' },
+                    host         => { type => 'string',  'x-weak' => 1,    'x-uses'    => ['address'], minLength => 1,     description => 'The guest that runs grafanaotel.  Unset sends nothing.  A name the ip pool knows is resolved to its address.  A host, not a URL.' },
+                    port         => { type => 'integer', default  => 4317, minimum     => 1,           maximum   => 65535, description => 'The OTLP port over gRPC on host.' },
                     tool_details => { type => 'boolean', default  => 0,    description => 'Sets OTEL_LOG_TOOL_DETAILS: the input and the full error of each tool call.' },
                     user_prompts => { type => 'boolean', default  => 0,    description => 'Sets OTEL_LOG_USER_PROMPTS: the text of each prompt and response.' },
                 },

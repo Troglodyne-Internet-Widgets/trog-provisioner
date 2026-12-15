@@ -551,6 +551,32 @@ sub checked_names {
     return 1;
 }
 
+=head2 $recipe->relies_on($domain, $conf, %opts)
+
+The edges of C<relies_on> in L<Provisioner::Recipe>, and a weak one that uses
+the C<address> of each other domain of C<$conf> whose zone this guest holds:
+each that C<delegated_to()> of L<Provisioner::Recipe::registrar> says is
+delegated to C<$domain>.  C<api_allowed> lets each of them call the API from
+the address that it had when this guest was built, and no other.  It holds
+every address of C<ipmap>, but only those domains call the API, so only their
+addresses matter.
+
+Returns a list of HashRef, the edges.
+
+    my @edges = $recipe->relies_on( 'ns.test.test', $conf );
+
+=cut
+
+sub relies_on ( $self, $domain, $conf, %opts ) {
+    my $registrar = Provisioner::Cookbook->load('registrar');
+    my $name      = Provisioner::Utils::dns_name($domain);
+    my @clients   = grep { local ($_) = $_; $_ ne $domain && ( $registrar->delegated_to( $_, $conf ) // q{} ) eq $name } Provisioner::Cookbook->domains($conf);
+    return (
+        $self->SUPER::relies_on( $domain, $conf, %opts ),
+        map { +{ guest => $_, weak => 1, uses => ['address'], why => "holds the zone of $_, and takes the API calls of $_ only from the address that it was built with" } } @clients,
+    );
+}
+
 sub enrich {
     my ( $self, %opts ) = @_;
 

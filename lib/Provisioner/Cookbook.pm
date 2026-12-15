@@ -1779,11 +1779,11 @@ my sub global_properties ($class) {
     return \%declared;
 }
 
-# Whether a field on @path below $node, or one above it, such as a list of
-# hosts, carries $mark, such as x-weak.  A step that the schema does not
-# declare ends the walk.
-my sub marked ( $mark, $node, @path ) {
-    my $marked = $node->{$mark};
+# The value of $mark, such as x-weak, on the field on @path below $node, and on
+# each field above it that carries one, such as a list of hosts, the highest
+# first.  A step that the schema does not declare ends the walk.
+my sub marks ( $mark, $node, @path ) {
+    my @found = exists $node->{$mark} ? ( $node->{$mark} ) : ();
     foreach my $step (@path) {
         my $props = ref $node->{properties} eq 'HASH' ? $node->{properties} : {};
         my $next =
@@ -1792,9 +1792,14 @@ my sub marked ( $mark, $node, @path ) {
           : ref $node->{additionalProperties} eq 'HASH'         ? $node->{additionalProperties}
           :                                                       last;
         $node = $next;
-        $marked ||= $node->{$mark};
+        push( @found, $node->{$mark} ) if exists $node->{$mark};
     }
-    return $marked ? 1 : 0;
+    return @found;
+}
+
+# Whether a field on @path below $node, or one above it, carries $mark.
+my sub marked ( $mark, $node, @path ) {
+    return ( any { $_ } marks( $mark, $node, @path ) ) ? 1 : 0;
 }
 
 # Whether the field that holds $setting carries $mark.  A recipe block asks the
@@ -1812,58 +1817,128 @@ my sub setting_marked ( $class, $mark, $setting, $declared ) {
     return marked( $mark, \%schema, $key, @path );
 }
 
-# Each place in the configuration of $domain that names another guest, as
-# named_guests returns it, without whether the reference is weak.  The weight
-# is a walk over schemas, and upstream_order needs it only for a cycle.
-my sub references ( $class, $domain, $conf ) {
+# Each domain of $conf, by its name in the form that DNS compares, see
+# dns_name in Provisioner::Utils, to its name in $conf.
+my sub configured_names ( $class, $conf ) {
+    return map { Provisioner::Utils::dns_name($_) => $_ } $class->domains($conf);
+}
 
-    my %configured = map { $_ => 1 } $class->domains($conf);
-    my $host       = $class->host_of( $domain, $conf ) // q{};
+# Each place in $settings, the block $block of a configuration, whose value
+# names a guest of %$configured, as an edge with guest, setting and why.  A
+# guest of %$skip, and a field that the schema marks x-not-guest, name nothing.
+my sub named_in ( $class, $block, $settings, $configured, $skip, $declared ) {
+    my @named;
+    foreach my $slot ( Trog::Utils::slots_in( \$settings, $block ) ) {
+        my $value = ${ $slot->[1] };
+        next if !defined $value || ref $value || $value eq q{};
 
-    my ( @named, $declared );
-    foreach my $guest ( $domain, $host || () ) {
-        my $config = $class->domain_config( $guest, $conf );
-        my %blocks = ( _global => $class->global_config( $guest, $conf ), map { $_ => $config->{$_} } grep { local ($_) = $_; $class->has($_) } keys %$config );
-
-        foreach my $block ( sort keys %blocks ) {
-            foreach my $slot ( Trog::Utils::slots_in( \$blocks{$block}, $block ) ) {
-                my $value = ${ $slot->[1] };
-                next if !defined $value || ref $value || $value eq q{};
-
-                # The host of a URL, or else a value that is a host alone, with
-                # or without a port: the whole authority of a URI, with no user.
-                my $uri  = URI->new($value);
-                my $name = $uri->can('host') ? $uri->host : undef;
-                if ( !defined $name || $name eq q{} ) {
-                    my $bare = URI->new("ssh://$value");
-                    $name = $bare->authority eq $value && !defined $bare->userinfo ? $bare->host : undef;
-                }
-
-                next if !defined $name || !$configured{$name} || $name eq $domain || $name eq $host;
-                next if setting_marked( $class, 'x-not-guest', $slot->[0], \$declared );
-                push( @named, { domain => $name, setting => $slot->[0], by => $guest } );
-            }
+        # The host of a URL, or else a value that is a host alone, with
+        # or without a port: the whole authority of a URI, with no user.
+        my $uri  = URI->new($value);
+        my $name = $uri->can('host') ? $uri->host : undef;
+        if ( !defined $name || $name eq q{} ) {
+            my $bare = URI->new("ssh://$value");
+            $name = $bare->authority eq $value && !defined $bare->userinfo ? $bare->host : undef;
         }
+        next unless defined $name;
+
+        my $guest = $configured->{ Provisioner::Utils::dns_name($name) };
+        next if !defined $guest || $skip->{$guest};
+        next if setting_marked( $class, 'x-not-guest', $slot->[0], $declared );
+        push( @named, { guest => $guest, setting => $slot->[0], why => "names $guest in $slot->[0]" } );
     }
     return @named;
 }
 
-# Sets weak on each reference that has none yet, from the field that holds the
-# setting.  A recipe block asks the schema of that recipe alone.  A key of
-# _global asks every schema that can declare it, so that walk happens once, and
-# only when a reference is in _global.
-my sub weigh ( $class, @named ) {
+# Whether $edge uses one of @what.  An edge whose uses is not weighed yet comes
+# from a setting, so it uses a service, and what else x-uses says does not
+# matter where this is asked.  See relies_on in Provisioner::Recipe.
+my sub edge_uses ( $edge, @what ) {
+    my @uses = @{ $edge->{uses} // ['service'] };
+    return (
+        any {
+            my $used = $_;
+            any { $_ eq $used } @what
+        } @uses
+    ) ? 1 : 0;
+}
+
+# Whether $edge orders the build: whether the guest needs the other one up,
+# for a service or for its zone.  An edge that uses the address alone does
+# not, because the address of a guest is known before the guest is built.
+my sub orders_build ($edge) {
+    return edge_uses( $edge, qw{service zone} );
+}
+
+# Each edge from $domain to another guest of $conf, as named_guests returns it,
+# without weak and uses where they come from a schema, because to weigh them
+# is a walk over schemas, which upstream_order needs only for a cycle.  They
+# are the edges that the _global of the domain names, and those that
+# relies_on of each of its recipes returns.  A domain on the guest of another,
+# see host_of, has the edges of that guest too, but not a zone, which is the
+# zone of that guest alone.
+my sub references ( $class, $domain, $conf ) {
+
+    my %configured = configured_names( $class, $conf );
+    my $host       = $class->host_of( $domain, $conf ) // q{};
+
+    my ( @edges, $declared );
+    foreach my $guest ( $domain, $host || () ) {
+        my $config = $class->domain_config( $guest, $conf );
+
+        my @said = named_in( $class, '_global', $class->global_config( $guest, $conf ), \%configured, { $guest => 1 }, \$declared );
+        foreach my $block ( sort grep { local ($_) = $_; $class->has($_) } keys %$config ) {
+            my %opts = ref $config->{$block} eq 'HASH' ? %{ $config->{$block} } : ();
+            foreach my $edge ( $class->load($block)->reliances( $guest, $conf, %opts ) ) {
+                my $named = $configured{ Provisioner::Utils::dns_name( $edge->{guest} ) } // next;
+                push( @said, { %$edge, guest => $named, why => $edge->{why} // "names $named in $edge->{setting}" } );
+            }
+        }
+
+        @said = grep { !edge_uses( $_, 'zone' ) } @said if $guest ne $domain;
+        push( @edges, map { +{ %$_, by => $guest } } grep { $_->{guest} ne $domain && $_->{guest} ne $host } @said );
+    }
+    return @edges;
+}
+
+# Sets weak and uses on each edge that has none yet, from the field that holds
+# its setting.  A recipe block asks the schema of that recipe alone.  A key of
+# _global asks every schema that can declare it, so that walk happens once,
+# and only when an edge is in _global.
+#
+# What a guest takes from the guest that a setting names is a service, and
+# what x-uses adds on the field that holds the setting, or on a field above
+# it.  A key of _global takes what any schema that declares it adds, because
+# each recipe that declares the key renders it in its own way.
+my sub weigh ( $class, @edges ) {
     my $declared;
-    for my $item ( grep { !defined $_->{weak} } @named ) {
-        $item->{weak} = setting_marked( $class, 'x-weak', $item->{setting}, \$declared );
+    foreach my $edge (@edges) {
+        $edge->{weak} //= setting_marked( $class, 'x-weak', $edge->{setting}, \$declared );
+        next if defined $edge->{uses};
+
+        my ( $block, $key, @path ) = Trog::Utils::slot_steps( $edge->{setting} );
+        my @fields;
+        if ( $block eq '_global' ) {
+            $declared //= global_properties($class);
+            @fields = map { [ $_, @path ] } @{ $declared->{$key} // [] };
+        }
+        else {
+            my %schema = $class->load($block)->schema;
+            @fields = ( [ \%schema, $key, @path ] );
+        }
+        my @uses = map {
+            my $field = $_;
+            map { @{$_} } marks( 'x-uses', @{$field} )
+        } @fields;
+        $edge->{uses} = [ sort( uniq( 'service', @uses ) ) ];
     }
     return;
 }
 
-# The order to build the guests that $domain needs, $domain among them, and
-# the steps of the cycle of strong references that stops the rest, as array
-# references.  A guest of @up waits for nothing, because this run does not
-# build it.
+# The order to build the guests that $domain needs, $domain among them, the
+# steps of the cycle of strong references that stops the rest, and the edges
+# that order the build, by the guest that has them, as references.  A guest
+# of @up waits for nothing, because this run does not build it.
 my sub upstream_order ( $class, $domain, $conf, @up ) {
     $conf //= $class->configuration();
 
@@ -1874,8 +1949,8 @@ my sub upstream_order ( $class, $domain, $conf, @up ) {
     my %named;
     for ( my $i = 0; $i < scalar(@found); $i++ ) {
         my $guest = $found[$i];
-        $named{$guest} = [ references( $class, $guest, $conf ) ];
-        push( @found, grep { !$seen{$_}++ } map { $_->{domain} } @{ $named{$guest} } );
+        $named{$guest} = [ grep { orders_build($_) } references( $class, $guest, $conf ) ];
+        push( @found, grep { !$seen{$_}++ } map { $_->{guest} } @{ $named{$guest} } );
     }
 
     # Each guest once all it needs is out, in the order found, until none is left
@@ -1888,7 +1963,7 @@ my sub upstream_order ( $class, $domain, $conf, @up ) {
         # is not out yet.
         my %waits = map {
             my $guest = $_;
-            $guest => [ grep { !$out{ $_->{domain} } } @{ $named{$guest} } ]
+            $guest => [ grep { !$out{ $_->{guest} } } @{ $named{$guest} } ]
         } @left;
         my @ready = grep { $up{$_} || !@{ $waits{$_} } } @left;
 
@@ -1899,7 +1974,7 @@ my sub upstream_order ( $class, $domain, $conf, @up ) {
         if ( !@ready ) {
             weigh( $class, map { @{ $named{$_} } } @found );
             my %named_by;
-            $named_by{ $_->{domain} }++ foreach map { @{ $waits{$_} } } @left;
+            $named_by{ $_->{guest} }++ foreach map { @{ $waits{$_} } } @left;
             my @free = grep {
                 !any { !$_->{weak} }
                   @{ $waits{$_} }
@@ -1911,7 +1986,7 @@ my sub upstream_order ( $class, $domain, $conf, @up ) {
         push( @order, @ready );
     }
     my @left = grep { !$out{$_} } @found;
-    return ( \@order, [] ) unless @left;
+    return ( \@order, [], \%named ) unless @left;
 
     # The cycle that the first guest left reaches, as the strong names that lead
     # round it.  Every guest left waits on a strong name that is left, so the
@@ -1920,13 +1995,13 @@ my sub upstream_order ( $class, $domain, $conf, @up ) {
     my @steps;
     my $at;
     while ( !defined $at ) {
-        my $next = List::Util::first { !$out{ $_->{domain} } && !$_->{weak} } @{ $named{ $path[-1] } };
+        my $next = List::Util::first { !$out{ $_->{guest} } && !$_->{weak} } @{ $named{ $path[-1] } };
         push( @steps, $next );
-        $at = List::Util::first { $path[$_] eq $next->{domain} } 0 .. $#path;
-        push( @path, $next->{domain} );
+        $at = List::Util::first { $path[$_] eq $next->{guest} } 0 .. $#path;
+        push( @path, $next->{guest} );
     }
 
-    return ( \@order, [ @steps[ $at .. $#steps ] ] );
+    return ( \@order, [ @steps[ $at .. $#steps ] ], \%named );
 }
 
 =head2 $class->upstream_domains($domain, $conf, @up)
@@ -1935,18 +2010,20 @@ The domains whose guests must be up before the guest of C<$domain> builds, in
 the order to build them: each after the ones it needs itself.  C<$domain> is
 not among them.  C<$conf> is as in C<domain_config>.
 
-A weak reference, see C<named_guests>, orders the build like any other, so a
-new fleet gets its cache before the guests that use it.  But a cycle with a weak
-step in it stops nothing, because the guest at that step builds without the
-guest that it names.  It is ignored: of the guests that wait round it on weak
-references alone, the one that the others name most is built first, and the
-rest follow.
+A domain needs the guest of each edge that C<named_guests> returns for it, and
+each domain that those need in turn.  An edge that uses only the address of a
+guest, see C<relies_on()> of L<Provisioner::Recipe>, orders nothing, because
+the address is known before the guest is built.  A domain built onto the
+guest of another, see C<host_of>, also needs what that guest needs, but not the
+guest itself, which F<bin/provision> builds as the host.
 
-A domain needs every other domain of the configuration that one of its settings
-names, as C<named_guests> finds them, and each domain that those need in turn.
-A domain built onto the guest of another, see C<host_of>, also needs what that
-guest needs, but not the guest itself, which F<bin/provision> builds as the
-host.
+A weak edge orders the build like any other, so a new fleet gets its cache
+before the guests that use it.  But a cycle with a weak step in it stops
+nothing, because the guest at that step builds without the guest that it
+names.  It is ignored: of the guests that wait round it on weak edges alone,
+the one that the others name most is built first, and the rest follow.  A
+guest that needs C<$domain> up first, through strong edges alone, is not in
+the list, because it cannot be built before C<$domain>.
 
 C<@up> names guests that are up and that the caller does not build.  Each of
 them waits for nothing, so a cycle through them stops nothing.  They are still
@@ -1954,8 +2031,7 @@ in the list, and so are the guests that they need.
 
 Dies on a cycle in which every step is strong, because no order builds each
 guest after the ones it needs.  The message names each guest in the cycle and
-the setting that names the next one, so that a person can change one of those
-settings.
+why it needs the next one, so that a person can change one of those settings.
 
 =over 4
 
@@ -1976,20 +2052,35 @@ Returns a list of Str, the domains.
 sub upstream_domains {
     my ( $class, $domain, $conf, @up ) = @_;
 
-    my ( $order, $cycle ) = upstream_order( $class, $domain, $conf, @up );
-    die "These guests cannot be built, because each one needs the next one to be up first:\n" . join( q{}, map { "    $_->{by} names $_->{domain} in $_->{setting}\n" } @{$cycle} ) . "Change one of these settings so that it does not name the next guest.\n"
+    my ( $order, $cycle, $named ) = upstream_order( $class, $domain, $conf, @up );
+    die "These guests cannot be built, because each one needs the next one to be up first:\n" . join( q{}, map { "    $_->{by} $_->{why}\n" } @{$cycle} ) . "Change one of these settings so that it does not name the next guest.\n"
       if @{$cycle};
 
-    return grep { $_ ne $domain } @{$order};
+    # The guests that need $domain up before they build: each that reaches it
+    # through strong edges alone.  Only a cycle leads back to $domain, so a
+    # fleet with no cycle weighs nothing here.
+    my %needs = ( $domain => 1 );
+    my $grew  = 1;
+    while ($grew) {
+        $grew = 0;
+        foreach my $guest ( grep { !$needs{$_} } sort keys %$named ) {
+            my @toward = grep { $needs{ $_->{guest} } } @{ $named->{$guest} } or next;
+            weigh( $class, @toward );
+            next if List::Util::all { $_->{weak} } @toward;
+            $needs{$guest} = $grew = 1;
+        }
+    }
+
+    return grep { !$needs{$_} } @{$order};
 }
 
 =head2 $class->upstream_cycle($domain, $conf, @up)
 
 The cycle that C<upstream_domains> dies on, and an empty list when there is
-none.  Each step is a hash reference as C<named_guests> returns it, and the
-C<by> of each step is the C<domain> of the step before it.  The arguments are
-as for C<upstream_domains>.  With the guests of this cycle added to C<@up>,
-it returns the next cycle, if there is one.
+none.  Each step is an edge as C<named_guests> returns it, and the C<by> of
+each step is the C<guest> of the step before it.  The arguments are as for
+C<upstream_domains>.  With the guests of this cycle added to C<@up>, it returns
+the next cycle, if there is one.
 
 =over 4
 
@@ -2016,9 +2107,9 @@ sub upstream_cycle {
 
 =head2 $class->direct_upstream_domains($domain, $conf)
 
-The domains whose guests C<$domain> itself names, as in C<upstream_domains>,
-without the ones those guests need in turn.  The guest of C<$domain> has to
-reach these, and only these.
+The domains whose guests C<$domain> itself needs, as C<named_guests> finds
+them, without the ones those guests need in turn.  The guest of C<$domain> has
+to reach these, and only these.
 
 =over 4
 
@@ -2036,35 +2127,37 @@ Returns a list of Str, the domains.
 
 sub direct_upstream_domains {
     my ( $class, $domain, $conf ) = @_;
-    return uniq( map { $_->{domain} } $class->named_guests( $domain, $conf ) );
+    return uniq( map { $_->{guest} } $class->named_guests( $domain, $conf ) );
 }
 
 =head2 $class->relying_on($domain, $conf)
 
-The other domains of C<$conf> that were built with the address of the guest of
-C<$domain>, and keep that address until each one is built again.  So when
-that address changes, each of them reaches the guest at the old address.
-C<bin/new_config> asks this before it gives the guest a new address.  Each
-domain is in the list once, for the first of these reasons:
+Each edge of another domain of C<$conf> to the guest of C<$domain>: the
+edges of C<named_guests> read backward, together with the edges that use only
+the address.  So this is every guest that relies on C<$domain>, and how.  The
+edges come from C<relies_on()> of L<Provisioner::Recipe> on each recipe of each
+domain, and from its C<_global>, as for C<named_guests>.
+
+What a caller does with an edge follows from its C<uses>:
 
 =over 4
 
-=item * A setting of it names C<$domain>, as C<named_guests> finds it, strong or
-weak.  The recipes resolve such a name to the address of the guest in
-C<ipmap> when they render, as C<fleet_address> in L<Provisioner::Utils> does,
-and a weak setting renders it the same way.
+=item * C<bin/new_config> asks before it gives the guest a new address while
+an edge uses C<address>, because the guest at the other end keeps the old
+address until it is built again.
 
-=item * It holds the zone of C<$domain> for it, as C<delegated_to> of
-L<Provisioner::Recipe::registrar> says.  Its pdns takes the API calls of the
-guest only from the addresses that it was built with, see C<api_allowed> in
-L<Provisioner::Recipe::pdns>, so the guest cannot publish its new records.  The
-zone file of a pdns is not a reason by itself, because each guest publishes
-its own records again when it is built.
+=item * C<bin/destroy> refuses to destroy the guest while an edge uses
+C<zone>, because the zone above still delegates that zone to the guest.  It
+names each other guest that needs a service of it, and goes on.
 
-=item * It runs C<openvpnclient>, which writes the address of every guest of the
-installation into its F</etc/hosts>.
+=item * A build in place changes neither, and asks this nothing.
 
 =back
+
+A domain that is on the guest of another, see C<host_of>, relies on what that
+guest relies on, and the C<by> of each such edge is that guest, as in
+C<named_guests>.  A zone does not pass to it that way.  C<$domain> can be
+spelled in any case, with or without a trailing dot.
 
 =over 4
 
@@ -2074,10 +2167,11 @@ installation into its F</etc/hosts>.
 
 =back
 
-Returns a list of HashRef, sorted by C<domain>, each with C<domain> and
-C<why>, a sentence that says why.
+Returns a list of HashRef, sorted by C<domain>: each edge as C<named_guests>
+returns it, with C<domain>, the domain that relies on C<$domain>.
 
     my \@relying = Provisioner::Cookbook->relying_on('web.test.test');
+    my \@moved   = grep { grep { $_ eq 'address' } @{ $_->{uses} } } @relying;
 
 =cut
 
@@ -2085,51 +2179,50 @@ sub relying_on {
     my ( $class, $domain, $conf ) = @_;
     $conf //= $class->configuration();
 
-    my %why;
-    foreach my $other ( grep { $_ ne $domain } $class->domains($conf) ) {
-        my $named = List::Util::first { $_->{domain} eq $domain } $class->named_guests( $other, $conf ) or next;
-        $why{$other} = "names $domain in $named->{setting}";
+    my %configured = configured_names( $class, $conf );
+    my $name       = $configured{ Provisioner::Utils::dns_name($domain) } // $domain;
+
+    my @relying;
+    foreach my $other ( sort grep { $_ ne $name } $class->domains($conf) ) {
+        push( @relying, map { +{ %$_, domain => $other } } grep { $_->{guest} eq $name } references( $class, $other, $conf ) );
     }
-
-    my $holder = $class->load('registrar')->delegated_to($domain);
-    $why{$holder} //= "holds the zone of $domain, and takes the API calls of $domain only from the address that it was built with"
-      if defined $holder && $holder ne $domain && $class->configures( $holder, $conf );
-
-    foreach my $client ( grep { $_ ne $domain } $class->domains($conf) ) {
-        next unless exists $class->domain_config( $client, $conf )->{openvpnclient};
-        $why{$client} //= "runs openvpnclient, which writes the address of $domain into its /etc/hosts";
-    }
-
-    return map { +{ domain => $_, why => $why{$_} } } sort keys %why;
+    weigh( $class, @relying );
+    return @relying;
 }
 
 =head2 $class->named_guests($domain, $conf)
 
-Each place in the configuration of C<$domain> that names the guest of another
-domain of C<$conf>, as a hash reference: C<domain> is the guest that is named,
-C<setting> is the path of the setting, such as C<_global.mirror> or
-C<logshipper.host>, and C<by> is the domain whose configuration holds it.
-C<$conf> is as in C<domain_config>.
+Each edge from C<$domain> to the guest of another domain of C<$conf> that the
+guest needs up, as a hash reference.  The edges are what C<relies_on()> of
+L<Provisioner::Recipe> returns for each recipe of the domain, and each setting
+of its C<_global> that names a guest, with C<by> added: the domain whose
+configuration holds it.  An edge that uses only the address is left out, see
+C<relying_on>.  C<$conf> is as in C<domain_config>.
+
+So by default it is each place in the configuration that names a guest.  It
+reads every setting of the C<_global> of the domain and of each of its
+recipes.  A value names a guest when it is that domain, in any case, the
+domain with a port, such as C<logs.example.test:514>, or a URL whose host is
+that domain.  An address, an email address, a C<secret:> reference and a host
+outside the configuration name nothing.  Neither does the domain itself, nor a
+setting whose field the schema marks C<'x-not-guest' =E<gt> 1>, such as a DNS
+zone that has the name of a domain.  Then C<setting> is the path of the
+setting, such as C<_global.mirror> or C<logshipper.host>, and C<why> is
+C<names $guest in $setting>.
 
 C<weak> is true when the schema marks the setting C<'x-weak' =E<gt> 1>: the
 guest uses the named guest when it is up, and builds without it when it is not,
-as it does through a fetch cache that does not answer.  A reference is strong
-otherwise, because a setting that nothing marks can be one that a build needs.
-A key of C<_global> reaches each recipe that declares it, so a setting under it
-is weak only when every schema that declares the key marks the setting, or a
-field above it on its path.
+as it does through a fetch cache that does not answer.  An edge from a setting
+is strong otherwise, because a setting that nothing marks can be one that a
+build needs.  C<uses> is C<service>, and C<address> where the schema marks the
+setting C<'x-uses' =E<gt> ['address']>.  A key of C<_global> reaches each
+recipe that declares it, so a setting under it is weak only when every schema
+that declares the key marks the setting, or a field above it on its path, and
+uses the address when any of them marks it.
 
-It reads every setting of the C<_global> of the domain and of each of its
-recipes.  A value names a guest when it is that domain, the domain with a port,
-such as C<logs.example.test:514>, or a URL whose host is that domain.  An
-address, an email address, a C<secret:> reference and a host outside the
-configuration name nothing.  Neither does the domain itself, nor a setting
-whose field the schema marks C<'x-not-guest' =E<gt> 1>, such as a DNS zone
-that has the name of a domain.
-
-A domain built onto the guest of another, see C<host_of>, also names what the
-settings of that guest name, with C<by> set to that guest.  The guest itself
-does not count.
+A domain built onto the guest of another, see C<host_of>, also has the edges of
+that guest, with C<by> set to that guest, except one that uses C<zone>.  The
+guest itself does not count.
 
 =over 4
 
@@ -2139,7 +2232,8 @@ does not count.
 
 =back
 
-Returns a list of HashRef, with C<domain>, C<setting>, C<by> and C<weak>.
+Returns a list of HashRef, with C<guest>, C<setting> where a setting holds the
+edge, C<why>, C<weak>, C<uses> and C<by>.
 
     my \@named = Provisioner::Cookbook->named_guests('web.test.test');
 
@@ -2147,9 +2241,46 @@ Returns a list of HashRef, with C<domain>, C<setting>, C<by> and C<weak>.
 
 sub named_guests {
     my ( $class, $domain, $conf ) = @_;
-    my @named = references( $class, $domain, $conf // $class->configuration() );
+    my @named = grep { orders_build($_) } references( $class, $domain, $conf // $class->configuration() );
     weigh( $class, @named );
     return @named;
+}
+
+=head2 $class->guests_named_in($block, \%settings, $conf, @skip)
+
+Each setting of C<%settings>, the block of the recipe C<$block> in a
+configuration, whose value names a guest of C<$conf>, as C<named_guests>
+describes, as an edge with C<guest>, C<setting> and C<why>.  It leaves out
+C<weak> and C<uses>, which the schema says, and which the caller weighs when it
+needs them.  A guest of C<@skip> is left out too.  C<relies_on()> of
+L<Provisioner::Recipe> returns this by default.
+
+=over 4
+
+=item block - Str - the recipe that the block configures
+
+=item settings - HashRef - the block
+
+=item conf - HashRef - optional: the configuration, C<configuration()> by default
+
+=item @skip - Str - the guests to leave out, such as the domain itself
+
+=back
+
+Returns a list of HashRef, the edges.
+
+    my @edges = Provisioner::Cookbook->guests_named_in( 'logshipper', { host => 'logs.test.test' }, undef, 'web.test.test' );
+
+=cut
+
+sub guests_named_in {
+    my ( $class, $block, $settings, $conf, @skip ) = @_;
+    $conf //= $class->configuration();
+
+    my %configured = configured_names( $class, $conf );
+    my %skip       = map { ( $configured{ Provisioner::Utils::dns_name($_) } // $_ ) => 1 } @skip;
+    my $declared;
+    return named_in( $class, $block, $settings, \%configured, \%skip, \$declared );
 }
 
 =head2 global_config($domain, $conf)
@@ -2403,9 +2534,9 @@ sub global_schema {
                         additionalProperties => {
                             type       => 'object',
                             properties => {
-                                addresses => { type => [qw{array string}], items    => { type => 'string' }, description => 'The addresses, as a list or as one string of them.' },
-                                cidr      => { type => [qw{array string}], items    => { type => 'string' }, description => 'The networks of the bin, as prefixes.' },
-                                via       => { type => 'string',           'x-weak' => 1, description => 'The guest that routes to the bin, such as the openvpn server whose clients have its addresses.  Every other guest gets a route to the bin through that guest.  A guest builds while that guest is down, because the route needs only its address.' },
+                                addresses => { type => [qw{array string}], items => { type => 'string' }, description => 'The addresses, as a list or as one string of them.' },
+                                cidr      => { type => [qw{array string}], items => { type => 'string' }, description => 'The networks of the bin, as prefixes.' },
+                                via       => { type => 'string', 'x-weak' => 1, 'x-uses' => ['address'], description => 'The guest that routes to the bin, such as the openvpn server whose clients have its addresses.  Every other guest gets a route to the bin through that guest.  A guest builds while that guest is down, because the route needs only its address.' },
                             },
                         },
                     },

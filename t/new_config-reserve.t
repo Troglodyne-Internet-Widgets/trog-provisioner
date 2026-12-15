@@ -266,4 +266,18 @@ subtest 'a rebuild in place keeps the address, so guests that use it do not stop
     like( $died, qr/no[ ]terminal[ ]to[ ]ask/, 'but a cloud that does not have the guest any more gives it a new address, and that is refused' );
 };
 
+subtest 'only a guest that wrote the address down stops a move' => sub {
+    my $hv = moving_with_dependent( recipes => { 'web.test.test' => { backupdestination => { hosts => ['vm.test.test'] } } } );
+    my ( $said, undef, $died ) = generate( $hv, '--reserve' );
+    like( $died, qr/\Afar[ ]enough$/m, 'a guest that names it in a setting whose recipe writes no address down does not stop the move, because it finds the guest through DNS' );
+    unlike( $said, qr/were[ ]built[ ]with[ ]that[ ]address/, 'and is not listed' );
+
+    $hv = moving_with_dependent( recipes => { 'client.test.test' => { openvpnclient => { server => 'gate.test.test' } }, 'gate.test.test' => {} } );
+    ( $said, undef, $died ) = generate( $hv, q{--reserve} );
+    my $client = qr/client[.]test[.]test[ ]runs[ ]openvpnclient/;
+    my $hosts  = qr{of[ ]vm[.]test[.]test[ ]into[ ]its[ ]/etc/hosts};
+    like( $said, qr/^[ ]+$client,[ ].*[ ]$hosts$/m, 'a VPN client, which wrote the address of every guest into /etc/hosts, is listed' );
+    like( $died, qr/no[ ]terminal[ ]to[ ]ask/,      'and stops the move' );
+};
+
 done_testing;

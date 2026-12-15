@@ -416,6 +416,7 @@ sub args {
                 type        => 'string',
                 default     => q{},
                 'x-weak'    => 1,
+                'x-uses'    => ['address'],
                 description =>
                   'A package mirror for guests to prefer over the distribution archive.  Empty, the default, means no mirror: a guest uses whatever the image ships with.  A URL is used as written.  A bare domain name is resolved to that domain static IP out of the ip pool, with this distribution mirror_path appended, because a guest runs cloud-init before it has DNS.  The archive stays behind whichever you give, so a mirror that is behind, incomplete or down costs a fallback rather than a build.',
             },
