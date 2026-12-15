@@ -181,20 +181,21 @@ subtest 'a run with no configuration named refuses, and does not fall back to th
 
 subtest 'the configuration can come from --config' => sub {
     local $ENV{TROG_PROVISIONER_CONFIG};
+    my $bogus = tempdir( CLEANUP => 1 ) . '/bogus';
     my @asked;
     my $script = Test::MockModule->new( 'Trog::Skill::Teardown', no_auto => 1 );
     $script->redefine( destroy_guest => sub { push @asked, [@_]; return 0 } );
     $script->redefine( remove_config => sub { return 0 } );
     $script->redefine( pod2usage     => sub { my %usage = @_; die "usage $usage{-exitval}\n" } );
 
-    foreach my $args ( [qw{--config /bogus/scratch vm.test}], [qw{--config=/bogus/scratch vm.test}], [qw{--keep-config --config /bogus/scratch vm.test}] ) {
+    foreach my $args ( [ '--config', $bogus, 'vm.test' ], [ "--config=$bogus", 'vm.test' ], [ '--keep-config', '--config', $bogus, 'vm.test' ] ) {
         delete $ENV{TROG_PROVISIONER_CONFIG};
         @asked = ();
         my $rc;
         capture { $rc = Trog::Skill::Teardown::main(@$args) };
-        is( $rc,                           0,                "teardown @$args exits 0, with no variable set" );
-        is( $ENV{TROG_PROVISIONER_CONFIG}, '/bogus/scratch', 'and names the configuration for itself and what it runs' );
-        is( $asked[0][0],                  'vm.test',        'and tears down the domain after it' );
+        is( $rc,                           0,         "teardown @$args exits 0, with no variable set" );
+        is( $ENV{TROG_PROVISIONER_CONFIG}, $bogus,    'and names the configuration for itself and what it runs' );
+        is( $asked[0][0],                  'vm.test', 'and tears down the domain after it' );
     }
 
     @asked = ();

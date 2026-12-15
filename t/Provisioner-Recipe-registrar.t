@@ -14,6 +14,10 @@ lexicon reaches it, and what is published there
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use Test::More;
 use Test::NoWarnings;
 use Test::Fatal qw{exception};
@@ -880,6 +884,7 @@ subtest 'a domain in a zone that an authority holds writes its own names there, 
     my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
     $cookbook->redefine( domain_config => sub { return { registrar => { accounts => { ours => { authority => 'NS.example.net', zones => [ uc $zone ] } } } } } );
     $cookbook->redefine( host_of       => sub { return } );
+    $cookbook->redefine( globals       => sub { return { internal_name => "internal.$name" } } );
 
     my %creds = fresh('registrar')->credentials_for( domain => $name );
     is( $creds{type},     'powerdns',                 'its own wrapper writes through the pdns of the authority' );

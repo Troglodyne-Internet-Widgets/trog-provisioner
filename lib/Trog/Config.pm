@@ -37,18 +37,40 @@ the real one.
 
 =cut
 
-our $DIR = $ENV{TROG_PROVISIONER_CONFIG} // '/etc/trog-provisioner';
+our $DEFAULT = '/etc/trog-provisioner';
+our $DIR     = $ENV{TROG_PROVISIONER_CONFIG} // $DEFAULT;
 
 =head2 dir
 
 Returns the configuration directory.  C<TROG_PROVISIONER_CONFIG> overrides it
 at each call.
 
+Under a test harness, where C<HARNESS_ACTIVE> is set, it dies when the
+directory is outside C<TMPDIR>, or F</tmp> without it, where L<File::Temp>
+makes its directories.  A test makes a directory of its own there.  A
+C<TROG_PROVISIONER_CONFIG> that the shell of the operator exports, which names
+the real configuration, does not count.
+
     my $dir = Trog::Config->dir;
 
 =cut
 
-sub dir { return $ENV{TROG_PROVISIONER_CONFIG} // $DIR }
+sub dir {
+    my $dir = $ENV{TROG_PROVISIONER_CONFIG} // $DIR;
+    die "A test asked for the configuration in $dir, which is outside " . ( $ENV{TMPDIR} // '/tmp' ) . ".  Set TROG_PROVISIONER_CONFIG to a temporary directory of the test, or mock what asked.\n"
+      if $ENV{HARNESS_ACTIVE} && $dir ne q{} && !in_tmpdir($dir);
+    return $dir;
+}
+
+# Whether $dir is under the directory where File::Temp makes its directories.
+# By name only, because a test that mocks the file system in strict mode
+# refuses a stat that it did not mock.
+sub in_tmpdir {
+    my ($dir) = @_;
+    my $tmp = $ENV{TMPDIR} // '/tmp';
+    $tmp =~ s{/+\z}{};
+    return index( "$dir/", "$tmp/" ) == 0;
+}
 
 =head2 path($name)
 

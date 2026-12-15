@@ -14,6 +14,10 @@ guest is built, reinstalled and torn down, and what is asked for each
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use Test::More;
 use List::Util ();
 use Test::NoWarnings;
@@ -24,11 +28,11 @@ use Cpanel::JSON::XS();
 use FindBin::libs;
 use Provisioner::Vars();
 
-use SolusVM::Client();      ## no critic (ProhibitUnusedImports) -- loaded so that HTTP::Tiny, which it pulls in, is there to mock below
+use SolusVM::Client();                                                                               ## no critic (ProhibitUnusedImports) -- loaded so that HTTP::Tiny, which it pulls in, is there to mock below
 use Trog::HV();
 use Trog::HV::SolusVM();
-use Trog::Secrets();        ## no critic (ProhibitUnusedImports) -- mocked below
-use Trog::Credentials();    ## no critic (ProhibitUnusedImports) -- mocked below
+use Trog::Secrets();                                                                                 ## no critic (ProhibitUnusedImports) -- mocked below
+use Trog::Credentials();                                                                             ## no critic (ProhibitUnusedImports) -- mocked below
 
 local $Trog::HV::SolusVM::POLL           = 0;
 local $Trog::HV::SolusVM::BUILD_TIMEOUT  = 2;

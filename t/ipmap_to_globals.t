@@ -12,6 +12,10 @@ t/ipmap_to_globals.t - the move from the older ipmap.cfg into recipes.yaml
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use Test::More;
 use Capture::Tiny qw{capture_stdout};
 use Test::Fatal   qw{exception};
