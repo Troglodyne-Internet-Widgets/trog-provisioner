@@ -46,7 +46,8 @@ ok(-S $sock, 'php-fpm created the socket the vhost proxies to')
 # directory leaves the DSN pointing at an empty database.
 my $db = '[% install_dir %]/webmail.[% domain %]_data/roundcube.db';
 my $inc = do { local (@ARGV, $/) = '[% install_dir %]/webmail.[% domain %]/config/config.inc.php'; <> } // '';
-like($inc, qr{db_dsnw.*\Qsqlite://\E/*\Q$db\E}, 'the configured database is the one at that path') or diag $inc;
+ok($inc =~ m{db_dsnw.*\Qsqlite://\E/*\Q$db\E}, 'the configured database is the one at that path')
+    or diag join "\n", grep { m/db_dsn/ } split /\n/, $inc;
 ok(-s $db, 'and there is a database there');
 
 # The schema comes from sqlite.initial.sql on a first build, or from the

@@ -580,7 +580,7 @@ subtest 'the mail of this domain goes out through the mail relay' => sub {
     chomp $relay;
     is( $relay, '[[% mailrelay_login.address %]]:[% mailrelay_login.port %]', 'every sender of this domain is sent to the mail relay' );
     my $login = `postmap -q '\@[% domain %]' hash:/etc/postfix/domains/[% domain %]/sasl_passwd 2>&1`;
-    like( $login, qr/\A\Q[% domain %]\E:[0-9a-f]+$/, 'with the login that the mail relay issued' );
+    ok( $login =~ m/\A\Q[% domain %]\E:[0-9a-f]+$/, 'with the login that the mail relay issued' );
 
     # relay-selftest on the mail relay delivers to /dev/null, so this sends
     # nothing to the internet.

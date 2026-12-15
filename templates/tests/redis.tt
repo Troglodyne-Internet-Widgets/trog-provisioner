@@ -21,7 +21,8 @@ SKIP: {
     skip 'no port in redis.conf', 1 unless defined $port;
     if ($port == 0) {
         my ($sock) = $conf =~ m/^unixsocket\s+(\S+)/m;
-        ok($sock && -S $sock, 'the configured unix socket is there') or diag $conf;
+        ok($sock && -S $sock, 'the configured unix socket is there')
+            or diag join "\n", grep { !m/^\s*(requirepass|masterauth|user)\b/ } split /\n/, $conf;
     }
     else {
         my $listening = `ss -lnt 2>/dev/null`;

@@ -45,7 +45,7 @@ open( my $made, '-|', @pdns_acl, qw{token add}, "test-$$", '--zone', "$domain.",
 my $secret = do { local $/; <$made> } // '';
 close($made);
 chomp $secret;
-like( $secret, qr/\A[\w-]{40,}\z/, 'pdns-acl makes a token' ) or diag $secret;
+ok( $secret =~ m/\A[\w-]{40,}\z/, 'pdns-acl makes a token' ) or diag length($secret) . ' characters came back';
 
 my $txt = sub {
     my ( $name, $change ) = @_;

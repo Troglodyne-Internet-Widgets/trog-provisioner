@@ -112,7 +112,7 @@ is_deeply([ grep { !$expected{$_} } @patched ], [], 'and changed_packaged_files 
 }
 
 my $text = do { local (@ARGV, $/) = $shortcut; <> } // '';
-like($text, qr/^export LEXICON_[% lexicon.type.upper() %]_AUTH_TOKEN=/m, 'carrying the token lexicon reads');
+ok($text =~ m/^export LEXICON_[% lexicon.type.upper() %]_AUTH_TOKEN=/m, 'carrying the token lexicon reads');
 [% END -%]
 
 done_testing();

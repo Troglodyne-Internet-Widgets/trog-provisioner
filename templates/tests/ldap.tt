@@ -127,20 +127,20 @@ sub unwrapped {
 }
 
 my $exported = unwrapped("$export_dir/data.ldif");
-like($exported, qr/^dn:\s*\Q[% base_dn %]\E$/mi, 'the data export is this domain and not an empty database');
+ok($exported =~ m/^dn:\s*\Q[% base_dn %]\E$/mi, 'the data export is this domain and not an empty database');
 
 # Entries that only the seed makes.  dpkg-reconfigure makes the base entry
 # above, so that entry proves nothing about the seed.
 foreach my $rdn ('ou=People', 'ou=Groups', 'cn=ldapusers,ou=Groups') {
-    like($exported, qr/^dn:\s*\Q$rdn,[% base_dn %]\E$/mi, "the seed made $rdn");
+    ok($exported =~ m/^dn:\s*\Q$rdn,[% base_dn %]\E$/mi, "the seed made $rdn");
 }
 
 [% FOR u IN users %]
-like($exported, qr/^dn:\s*uid=\Q[% u.name %]\E,ou=People/mi, 'the export caught [% u.name %]');
+ok($exported =~ m/^dn:\s*uid=\Q[% u.name %]\E,ou=People/mi, 'the export caught [% u.name %]');
 [% END %]
 
 my $exported_config = unwrapped("$export_dir/config.ldif");
-like($exported_config, qr/^dn:\s*cn=config$/mi, 'and the configuration database is exported beside it');
+ok($exported_config =~ m/^dn:\s*cn=config$/mi, 'and the configuration database is exported beside it');
 
 ok(-x '/usr/local/sbin/ldap-export.sh', 'the exporter is installed');
 ok(-x '/usr/local/sbin/ldap-reload.sh', 'and so is the reloader the next guest runs');

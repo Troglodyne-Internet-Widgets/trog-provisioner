@@ -14,8 +14,8 @@ ok(-f $prefs, 'Preferences.xml is in the Plex library');
 ok(!-e '/Preferences.xml', 'and not at the root of the filesystem');
 
 my $xml = do { local (@ARGV, $/) = $prefs; <> } // '';
-like($xml, qr/customCertificatePath="[^"]+"/, 'the certificate path was written');
-like($xml, qr/PlexOnlineUsername="\Q[% plex_login_name %]\E"/, 'and the account name');
+ok($xml =~ m/customCertificatePath="[^"]+"/, 'the certificate path was written');
+ok($xml =~ m/PlexOnlineUsername="\Q[% plex_login_name %]\E"/, 'and the account name');
 
 # The repository that Plex came from.  Plex retired downloads.plex.tv/repos/deb.
 my $list = do { local (@ARGV, $/) = '/etc/apt/sources.list.d/plexmediaserver.sources'; <> } // '';

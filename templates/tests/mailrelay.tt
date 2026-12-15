@@ -123,7 +123,7 @@ unlike( $postfix_check, qr/^(?:postfix: )?(?:fatal|error):/mi, 'postfix accepts 
 
 subtest 'a guest sends its mail through the relay, as its own domain only' => sub {
     my $password = issued( 'a guest registers for mail', "register $domain 192.0.2.10" );
-    like( $password, qr/\A[0-9a-f]{48}\z/, 'and gets its password on one line in the key file' );
+    ok( $password =~ m/\A[0-9a-f]{48}\z/, 'and gets its password on one line in the key file' );
 
     my $auth = `doveadm auth test '$domain' '$password' 2>&1`;
     like( $auth, qr/auth succeeded/, 'dovecot takes the login' ) or diag $auth;
