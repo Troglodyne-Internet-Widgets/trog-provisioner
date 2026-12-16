@@ -62,7 +62,7 @@ subtest 'the fragment checks the archive before it replaces the toolchain' => su
 };
 
 subtest 'where it fetches from' => sub {
-    is_deeply( [ recipe()->fetch_hosts() ], [qw{go.dev dl.google.com}], 'go.dev, and the host it redirects the download to' );
+    is_deeply( [ recipe()->fetch_hosts() ], [qw{go.dev}], 'go.dev, which the URL names, and not the host it redirects to, which the cache follows on its own' );
 };
 
 Test::NoWarnings::had_no_warnings();

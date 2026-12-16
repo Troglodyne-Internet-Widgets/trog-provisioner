@@ -208,8 +208,7 @@ sub jails {
 
 =head2 $recipe->fetch_hosts()
 
-GitHub, which serves roundcube's release tarballs: see C<github_release_hosts>
-in L<Provisioner::Recipe>.
+C<github.com>, which serves the release tarballs of roundcube.
 
 Returns the hosts, as a list.
 
@@ -218,8 +217,7 @@ Returns the hosts, as a list.
 =cut
 
 sub fetch_hosts {
-    my ($class) = @_;
-    return $class->github_release_hosts;
+    return qw{github.com};
 }
 
 =head2 $recipe->cache_classes()

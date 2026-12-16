@@ -150,7 +150,7 @@ our $INTERMEDIATE_DAYS = 1825;
 =head2 $recipe->listens(%opts)
 
 step-ca on C<port>, on 127.0.0.1.  C<%opts> are the options of the recipe,
-which can be unvalidated, so an absent C<port> means the default, 9000.
+which can be options that nothing validated, so an absent C<port> means the default, 9000.
 
 Returns a list of one address and port, as C<127.0.0.1:9000>.
 
@@ -352,8 +352,7 @@ sub directory_for {
 
 =head2 $recipe->fetch_hosts()
 
-The hosts that serve the releases of GitHub, where the fragment downloads
-step-ca, as C<github_release_hosts> gives them.
+C<github.com>, where the fragment downloads the release of step-ca.
 
 Returns a list of host names.
 
@@ -362,9 +361,7 @@ Returns a list of host names.
 =cut
 
 sub fetch_hosts {
-    my ($self) = @_;
-
-    return $self->github_release_hosts();
+    return qw{github.com};
 }
 
 =head2 $recipe->template_files()

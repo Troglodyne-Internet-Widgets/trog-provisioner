@@ -466,8 +466,7 @@ Returns the host names, as a list of strings.
 =cut
 
 sub fetch_hosts {
-    my ($self) = @_;
-    return $self->github_release_hosts();
+    return qw{github.com};
 }
 
 =head2 $recipe->cache_classes()

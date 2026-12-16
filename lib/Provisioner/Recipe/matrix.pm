@@ -630,9 +630,8 @@ sub jails {
 
 =head2 $recipe->fetch_hosts()
 
-C<packages.matrix.org>, which serves the synapse package.  Also GitHub, which
-serves the ketesa admin interface as a release.  See C<github_release_hosts> in
-L<Provisioner::Recipe>.
+C<packages.matrix.org>, which serves the synapse package.  Also
+C<github.com>, which serves the ketesa admin interface as a release.
 
 Returns the hosts, as a list.
 
@@ -641,8 +640,7 @@ Returns the hosts, as a list.
 =cut
 
 sub fetch_hosts {
-    my ($class) = @_;
-    return ( 'packages.matrix.org', $class->github_release_hosts );
+    return qw{packages.matrix.org github.com};
 }
 
 =head2 $recipe->cache_classes()

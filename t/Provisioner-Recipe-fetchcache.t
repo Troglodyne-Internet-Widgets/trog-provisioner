@@ -88,6 +88,55 @@ sub alternatives {
     return [ sort map { s/\\//gr } split( /(?<!\\)[|]/, $re // q{} ) ];
 }
 
+# What the @follow location of one kind does with the Location of a redirect.
+# nginx is not on the machine that runs this, so this runs the set, if and
+# return lines of the rendered location, in order, as nginx does, and stops at
+# the return or the proxy_pass.  Returns the code of the return, or the URL
+# that the proxy_pass fetches.
+sub follow {
+    my ( $vhost, $asked, $location, $kind ) = @_;
+    $kind //= 'default';
+
+    my ($block) = $vhost =~ m/^[ ]{4}location[ ]\@follow_\Q$kind\E[ ]\{\n(.*?)^[ ]{4}\}$/ms;
+    die "no \@follow_$kind in the vhost\n" unless defined $block;
+
+    my %var = ( host => $asked, fetchcache_via => $asked, upstream_http_location => $location );
+    my @capture;
+    my $expand = sub ($str) {
+        $str =~ s/\$(\d)/$capture[$1 - 1] \/\/ q{}/ge;
+        $str =~ s/\$([[:lower:]_]+)/$var{$1} \/\/ q{}/ge;
+        return $str;
+    };
+    my $value = sub ($str) {
+        my ($inner) = $str =~ m/\A"(.*)"\z/;
+        return $expand->( $inner // $str );
+    };
+    my $holds = sub ($cond) {
+        if ( my ( $name, $op, $re ) = $cond =~ m/\A\$(\w+)[ ](~\*?)[ ]"(.*)"\z/ ) {
+            my $flags = $op eq '~*' ? 'i' : q{};
+            my @got   = ( $var{$name} // q{} ) =~ m/(?^$flags:$re)/;
+            return 0 unless @got;
+            @capture = @{^CAPTURE};
+            return 1;
+        }
+        if ( my ($empty) = $cond =~ m/\A\$(\w+)[ ]=[ ]""\z/ ) { return ( $var{$empty}               // q{} ) eq q{} }
+        if ( $cond               =~ m/\A\$\w+\z/ )            { return ( $var{ substr( $cond, 1 ) } // q{} ) ne q{} }
+        die "a condition this does not read: $cond\n";
+    };
+
+    my $skip = 0;
+    foreach my $line ( split /\n/, $block ) {
+        $line =~ s/\A\s+//;
+        if ( $line eq '}' ) { $skip = 0; next }
+        next if $skip;
+        if ( my ($cond) = $line =~ m/\Aif[ ]\((.*)\)[ ]\{\z/ ) { $skip = !$holds->($cond); next }
+        if ( my ( $name, $val ) = $line =~ m/\Aset[ ]\$(\w+)[ ](.*);\z/ ) { $var{$name} = $value->($val); next }
+        if ( my ($code)     = $line =~ m/\Areturn[ ](\d+);\z/ )     { return $code }
+        if ( my ($upstream) = $line =~ m/\Aproxy_pass[ ](\S+);\z/ ) { return $value->($upstream) }
+    }
+    die "the \@follow_$kind location neither returns nor fetches\n";
+}
+
 subtest 'the upstreams: every host a recipe downloads from, and whatever an operator adds' => sub {
     my ($defaults) = generated();
     my @declared = Provisioner::Cookbook->fetch_hosts;
@@ -203,19 +252,63 @@ subtest 'a followed redirect is kept under the URL the guest asked for, and goes
     like( $vhost, qr/^\s+proxy_cache_key[ ]\$host\$request_uri;$/m, 'the key is the host and the request, which no rewrite or internal redirect changes' );
     like( $vhost, qr/^\s+recursive_error_pages[ ]on;$/m,            'a second hop is followed too' );
 
-    my @guards = $vhost =~ m/if[ ]\(\$fetchcache_location[ ]~[ ]"\^https:\/\/\(\(\?:([^)]*)\)\)\/"\)[ ]\{\n\s+set[ ]\$fetchcache_next[ ]\$1;\n\s+\}\n\s+if[ ]\(\$fetchcache_next[ ]=[ ]""\)[ ]\{\n\s+return[ ]502;/g;    ## no critic (RegularExpressions::ProhibitComplexRegexes)
-    ok( scalar @guards, 'a redirect is checked before it is followed' ) or return;
-    for my $guard (@guards) { is_deeply( alternatives($guard), allowed($vhost), 'against the hosts it answers to, and only over https' ); }
+};
 
-    # Measured on a guest: cpan.metacpan.org/src/5.0/, which perlbrew lists
-    # what perls there are from, redirects to www.cpan.org, which adds the
-    # slash back with an http:// Location -- and refusing that was a 502, and
-    # a guest with no perl.
-    like( $vhost, qr/if[ ]\(\$fetchcache_location[ ]~[ ]"\^http:\/\/\(\.\*\)\$"\)[ ]\{\n\s+set[ ]\$fetchcache_location[ ]"https:\/\/\$1";/,                  'a redirect to plain http is followed over https' );                   ## no critic (RegularExpressions::ProhibitComplexRegexes)
-    like( $vhost, qr/^\s+set[ ]\$fetchcache_via[ ]\$host;$/m,                                                                                                'a redirect naming no host is on the host asked for' );
-    like( $vhost, qr/if[ ]\(\$fetchcache_location[ ]~[ ]"\^\/"\)[ ]\{\n\s+set[ ]\$fetchcache_location[ ]"https:\/\/\$fetchcache_via\$fetchcache_location";/, 'and made whole against it before it is checked' );                    ## no critic (RegularExpressions::ProhibitComplexRegexes)
-    like( $vhost, qr/if[ ]\(\$fetchcache_location[ ]~[ ]"\^\/\/"\)[ ]\{\n\s+set[ ]\$fetchcache_location[ ]"https:\$fetchcache_location";/,                   'one naming no scheme is https' );                                     ## no critic (RegularExpressions::ProhibitComplexRegexes)
-    like( $vhost, qr/^\s+set[ ]\$fetchcache_via[ ]\$fetchcache_next;$/m,                                                                                     'and after a hop, a relative one is on the host that hop went to' );
+subtest 'a redirect is followed wherever upstream sends it, except into the installation' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    mkdir "$dir/recipes.d";
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", "_base:\n  _global:\n    distro: ubuntu\n" );
+    File::Slurper::Temp::write_text(
+        "$dir/recipes.d/ours.test.yaml",
+        "ours.test:\n  trogrunner:\n    repo_url: \"https://git.ours.test/o/r.git\"\n"
+    );
+    local $ENV{TROG_PROVISIONER_CONFIG} = $dir;
+    my ($vhost) = generated();
+
+    my @cases = (
+
+        # Measured: archive.mariadb.org sends every download to a mirror of its
+        # own, which no recipe named, and the cache answered 502.
+        [ 'https://mirror.elsewhere.test/m/Release' => 'https://mirror.elsewhere.test/m/Release', 'to a host that no recipe names' ],
+        [ 'https://mirror.elsewhere.test:443/m'     => 'https://mirror.elsewhere.test:443/m',     'on the port of https, said out loud' ],
+        [ 'https://mirror.elsewhere.test?x=1'       => 'https://mirror.elsewhere.test?x=1',       'with a query and no path' ],
+        [ 'https://notours.test/m'                  => 'https://notours.test/m',                  'under a name that only ends like a domain of the installation' ],
+        [ 'https://git.ours.test/o/r.git'           => 'https://git.ours.test/o/r.git',           'in the installation, where that name is an upstream' ],
+
+        # Measured: cpan.metacpan.org/src/5.0/, which perlbrew lists what perls
+        # there are from, redirects to www.cpan.org, which adds the slash back
+        # with an http:// Location.  Refusing that was a guest with no perl.
+        [ 'http://mirror.elsewhere.test/m' => 'https://mirror.elsewhere.test/m', 'over https when it says http' ],
+        [ '//mirror.elsewhere.test/m'      => 'https://mirror.elsewhere.test/m', 'over https when it names no scheme' ],
+        [ '/m/Release'                     => 'https://asked.test/m/Release',    'on the host asked for when it names no host' ],
+
+        [ 'https://192.0.2.1/m'                  => 502, 'not to an address' ],
+        [ 'https://[::1]/m'                      => 502, 'nor an IPv6 one' ],
+        [ 'https://mirror.elsewhere.test:8443/m' => 502, 'nor to another port' ],
+        [ 'https://u@mirror.elsewhere.test/m'    => 502, 'nor with a userinfo, which hides the host' ],
+        [ 'https://ours.test/m'                  => 502, 'nor to a domain of the installation' ],
+        [ 'https://internal.ours.test/m'         => 502, 'nor to a name under one' ],
+        [ 'https://Internal.OURS.test./m'        => 502, 'in any case, and with the root dot' ],
+    );
+    foreach my $case (@cases) {
+        my ( $location, $want, $name ) = @$case;
+        is( follow( $vhost, 'asked.test', $location ), $want, "$name: $location" );
+    }
+
+    # A hop on: a relative redirect is on the host that the last hop went to.
+    my $via = $vhost =~ m/^\s+set[ ]\$fetchcache_via[ ]\$fetchcache_next;$/m;
+    ok( $via, 'and after a hop, a relative one is on the host that the hop went to' );
+
+    my ($empty) = do {
+        local $ENV{TROG_PROVISIONER_CONFIG} = tempdir( CLEANUP => 1 );
+        generated();
+    };
+    is( follow( $empty, 'asked.test', 'https://mirror.elsewhere.test/m' ), 'https://mirror.elsewhere.test/m', 'with no domain configured, any host' );
+    is( follow( $empty, 'asked.test', 'https://192.0.2.1/m' ),             502,                               'but still no address' );
+
+    foreach my $kind ( map { $_->{name} } $FETCHCACHE->classes() ) {
+        is( follow( $vhost, 'asked.test', 'https://internal.ours.test/m', $kind ), 502, "the $kind kind refuses the installation too" );
+    }
 };
 
 subtest 'upstream is trusted as little as possible' => sub {

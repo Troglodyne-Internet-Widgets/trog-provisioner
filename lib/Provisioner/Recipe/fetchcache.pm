@@ -160,8 +160,30 @@ guest.
 A GitHub release asset is a redirect to a signed URL on another host.  That URL
 stops working within minutes, so a guest that gets the redirect caches
 nothing useful.  Thus the cache follows the redirect itself.  It keeps the body
-under the URL that the guest asked for.  It follows a redirect only to a host in
-C<upstreams>, and only over https.  Any other redirect gets a C<502>.
+under the URL that the guest asked for.
+
+The cache follows a redirect to any host, because an upstream that it trusts
+chose that host.  Recipes do not list where an upstream redirects to, so a
+change to the infrastructure of the upstream does not break a build.  The
+cache always fetches over https, and it verifies the certificate of each host.
+
+The cache sits on the network of the installation.  So these redirects get a
+C<502>, because they can point the cache at a machine of that network:
+
+=over 4
+
+=item * a redirect to an address, not a name,
+
+=item * a redirect to a port other than 443,
+
+=item * a redirect to a domain that the configuration names, or to a name under
+one, unless that name is in C<upstreams>.
+
+=back
+
+nginx cannot see the address that a name resolves to before it connects.  So a
+redirect to a name outside the installation that resolves to a private address
+is followed.
 
 =head2 The certificate, and who signs it
 
@@ -508,6 +530,9 @@ Adds these keys to C<%opts> and returns it:
 
 =item * C<allow_re>: the same hosts, as a regex alternation.
 
+=item * C<own_re>: the domains that the configuration of this installation
+names, as a regex alternation.  See L</Redirects are followed here>.
+
 =item * C<classes>: the result of C<classes>, with each C<fresh> replaced by the
 duration configured for it.
 
@@ -547,6 +572,7 @@ sub enrich {
 
     $opts{allow}       = \@allow;
     $opts{allow_re}    = join( '|', map { quotemeta } @allow );
+    $opts{own_re}      = join( '|', map { quotemeta } grep { !/\A_/ } sort keys %{ Provisioner::Cookbook->configuration } );
     $opts{passthrough} = $PASSTHROUGH;
     $opts{classes}     = [
         map {
