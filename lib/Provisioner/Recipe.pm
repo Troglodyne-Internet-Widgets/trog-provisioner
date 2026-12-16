@@ -1096,9 +1096,9 @@ Empty by default.  On a guest with a C<cache>, each host that its recipes name
 points at the cache while the guest provisions.  The cache serves what it kept,
 and it serves what it kept last time when the upstream fails.  Name a host only
 for downloads that anybody can fetch, because the cache fetches without
-credentials.  If downloads from a host redirect to another host, name that host
-too.  The cache follows a redirect only to a host that it fetches from.
-C<github_release_hosts> gives the hosts for GitHub.
+credentials.  Do not name a host that a download only redirects to, because the
+cache follows the redirect itself, see L<Provisioner::Recipe::fetchcache/Redirects
+are followed here>.
 
 =over 4
 
@@ -1115,23 +1115,6 @@ Returns a list of Str, the host names.
 
 sub fetch_hosts {
     return ();
-}
-
-=head3 $recipe->github_release_hosts()
-
-Returns C<github.com> and the hosts that it redirects a release download to.  A
-recipe that downloads a GitHub release names these in C<fetch_hosts>.
-
-Takes no arguments.
-
-Returns a list of Str, the host names.
-
-    sub fetch_hosts ($self) { return $self->github_release_hosts }
-
-=cut
-
-sub github_release_hosts {
-    return qw{github.com objects.githubusercontent.com release-assets.githubusercontent.com};
 }
 
 =head3 $recipe->cache_classes()
@@ -1169,10 +1152,9 @@ The C<cache_classes> entries for a recipe that downloads a GitHub release.  A
 release asset and a source archive named by tag or commit never change.
 C<releases/latest> is the link that says which release is current.
 
-These live here, not in each recipe, for the same reason as
-C<github_release_hosts>.  The layout belongs to one upstream.  Without this,
-gogs, roundcube and matrix each carry a copy, and the copies drift apart when
-GitHub changes it.
+These live here, not in each recipe, because the layout belongs to one
+upstream.  Without this, gogs, roundcube and matrix each carry a copy, and the
+copies drift apart when GitHub changes it.
 
 Takes no arguments.
 

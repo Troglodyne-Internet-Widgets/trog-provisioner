@@ -284,9 +284,9 @@ sub jails {
 
 =head2 $recipe->fetch_hosts()
 
-GitHub, which serves the release tarballs of gogs.  See C<github_release_hosts>
-in L<Provisioner::Recipe>.  Also C<api.github.com>, which F<gogs.mirror.sh> asks
-for the list of repositories of each user and organization.
+C<github.com>, which serves the release tarballs of gogs.  Also
+C<api.github.com>, which F<gogs.mirror.sh> asks for the list of repositories of
+each user and organization.
 
 Returns the host names, as a list.
 
@@ -295,9 +295,7 @@ Returns the host names, as a list.
 =cut
 
 sub fetch_hosts {
-    my ($class) = @_;
-
-    return ( 'api.github.com', $class->github_release_hosts );
+    return qw{api.github.com github.com};
 }
 
 =head2 $recipe->cache_classes()

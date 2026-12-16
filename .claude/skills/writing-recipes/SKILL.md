@@ -114,6 +114,30 @@ script and look:
 Two lines of output settle what a paragraph of argument will not.  Do this
 before you conclude the schema cannot express something.
 
+## A regex in a configuration
+
+A template often writes a regex for another program to read, for example an
+nginx `map` or `if`, or a pattern for `grep`.  In a bracket, use a POSIX class
+such as `[[:alnum:].-]`, not a range such as `[A-Za-z0-9.-]`.  A class is
+shorter, and it says what it means.  perlcritic asks for the same in perl.
+
+First find out which engine reads the pattern, because not every engine knows
+the classes:
+
+- nginx uses PCRE2, which knows them.  nginx does not turn on the Unicode mode
+  of PCRE2, so a class matches ASCII only.
+- `grep -E`, `sed -E`, `awk` and `[[ =~ ]]` in bash use POSIX regexes, which
+  know them.
+- Python's `re` does not know them.  It reads `[[:alnum:]]` as a set of
+  characters, and matches the wrong text with only a `FutureWarning`.
+  fail2ban reads its `failregex` with `re`, so a jail needs a range.
+
+If you do not know the engine of a program, ask it on a guest.  `grep -P` uses
+PCRE2, so it shows what nginx makes of a pattern:
+
+    printf 'https://Mirror-1.test/x\nhttps://u@h.test/x\n' \
+        | grep -P -o '^https://([[:alnum:].-]+)(?::443)?(?:[/?#]|$)'
+
 ## What enrich is actually for
 
 `enrich` runs *after* validation, on a deep copy, and it is for the things a

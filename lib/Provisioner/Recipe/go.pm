@@ -104,17 +104,16 @@ sub tests {
 
 =head2 $recipe->fetch_hosts()
 
-C<go.dev>, which the URL of the archive names, and C<dl.google.com>, where
-go.dev redirects the download.
+C<go.dev>, which the URL of the archive names.
 
-Returns the two host names as a list.
+Returns the host name as a list.
 
     my @hosts = $recipe->fetch_hosts();
 
 =cut
 
 sub fetch_hosts {
-    return qw{go.dev dl.google.com};
+    return qw{go.dev};
 }
 
 1;

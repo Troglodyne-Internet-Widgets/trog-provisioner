@@ -140,10 +140,16 @@ server {
         proxy_pass https://$host$request_uri;
     }
 
-[%# Follow a redirect here, not on the guest, and only to an allowed upstream.
-    Always use https.  www.cpan.org gives an http:// Location when it adds the
-    slash to a directory, and perlbrew lists its perls through one.  A Location
-    with no host is on the host that sent it, which HTTP allows.
+[%# Follow a redirect here, not on the guest, to wherever the upstream says,
+    except into the network of the installation.  Always use https.
+    www.cpan.org gives an http:// Location when it adds the slash to a
+    directory, and perlbrew lists its perls through one.  A Location with no
+    host is on the host that sent it, which HTTP allows.
+
+    A host that is an address, a port other than 443, or a name under a domain
+    of the installation that is not an upstream is a 502.  The name is only
+    letters, digits, dots and dashes, so a userinfo or a bracketed address
+    matches nothing and is a 502 too.
 
     Read the Location before the proxy_pass replaces the upstream that sent it.
     recursive_error_pages lets a second redirect through. -%]
@@ -162,9 +168,24 @@ server {
             set $fetchcache_location "https://$fetchcache_via$fetchcache_location";
         }
         set $fetchcache_next "";
-        if ($fetchcache_location ~ "^https://((?:[% allow_re %]))/") {
+        if ($fetchcache_location ~ "^https://([[:alnum:].-]+)(?::443)?(?:[/?#]|$)") {
             set $fetchcache_next $1;
         }
+        if ($fetchcache_next ~ "^[0-9.]+$") {
+            return 502;
+        }
+[% IF own_re -%]
+        set $fetchcache_ours "";
+        if ($fetchcache_next ~* "^(?:[^.]+\.)*(?:[% own_re %])\.?$") {
+            set $fetchcache_ours 1;
+        }
+        if ($fetchcache_next ~* "^(?:[% allow_re %])\.?$") {
+            set $fetchcache_ours "";
+        }
+        if ($fetchcache_ours) {
+            return 502;
+        }
+[% END -%]
         if ($fetchcache_next = "") {
             return 502;
         }

@@ -47,6 +47,16 @@ SKIP: {
     like( $status, qr/\A(?:MISS|HIT|EXPIRED|REVALIDATED|STALE|UPDATING)\z/, "and says what the cache did about it ($status)" );
 }
 
+# A redirect to a host that no recipe names.  archive.mariadb.org sends every
+# download to a mirror of its own, and the cache answered 502 when it followed
+# only redirects to its upstreams.
+SKIP: {
+    skip 'archive.mariadb.org is not one of its upstreams', 1 unless grep { $_ eq 'archive.mariadb.org' } @hosts;
+
+    my ($code) = ask( 'archive.mariadb.org', '/mariadb-10.11.15/repo/ubuntu/dists/noble/Release', '--cacert', $chain );
+    is( $code, '200', 'a redirect to a host that is not an upstream is followed' );
+}
+
 # A clone is two requests, and both must pass through uncached.  The first is
 # the ref advertisement, and the second is a POST of the wants.
 SKIP: {
