@@ -139,6 +139,7 @@ sub args {
         properties => {
             manager => {
                 type        => 'string',
+                'x-uses'    => ['address'],
                 description => 'The guest that runs the OSSEC manager.  It issues the key of this agent, so it must be up before this guest builds.  logshipper sets it to its host.',
             },
         },

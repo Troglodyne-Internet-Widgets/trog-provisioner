@@ -72,8 +72,8 @@ L<Provisioner::Recipe::pdns>.  That guest then holds a zone of the name of this
 domain, and this domain writes its records there, through the API proxy of that
 guest, with a token of its own.  See L<Provisioner::Recipe::pdns/Zones of other
 guests>.  C<bin/provision> makes the zone and the token when it builds this
-guest, and C<bin/destroy> removes them.  The setting names that guest, so
-C<bin/provision> builds that guest first.  See
+guest, and C<bin/destroy> removes them.  This domain relies on that guest,
+see C<relies_on>, so C<bin/provision> builds that guest first.  See
 C<named_guests()> of L<Provisioner::Cookbook>.
 
 The guest asks the authority for the names in its own zone, and for the names
@@ -117,7 +117,8 @@ above each of them delegates it to that guest.  So C<bin/destroy> refuses to
 destroy the guest while the configuration names it as the authority of a
 domain.  It names those domains.  With C<--undelegate-zones>, it takes the
 delegation of each of them back, on the guest of each domain, and then
-destroys the guest.  See C<zones_held_by>.
+destroys the guest.  Those domains are the ones whose C<relies_on> uses the
+C<zone> of the guest, as C<relying_on()> of L<Provisioner::Cookbook> finds them.
 
 So the domain needs at least three labels, as C<web.example.net> does.  A
 registered domain itself is delegated at the registry, with glue records, which
@@ -776,7 +777,7 @@ sub zone_records ( $, %opts ) {
     return @sorted;
 }
 
-=head2 $recipe->authority_of($domain)
+=head2 $recipe->authority_of($domain, $conf)
 
 Returns the guest whose pdns holds the zone of C<$domain>, or undef where the
 registrar of C<type> holds it.  For a domain that is layered onto another
@@ -793,7 +794,7 @@ these:
 
 =back
 
-It reads the configuration that the environment names, from
+It reads C<$conf>, or else the configuration that the environment names, from
 L<Provisioner::Cookbook>, and not the module list.  The depsolver adds to that
 list between C<required_recipes> and C<enrich>, so the two get different
 answers from it.
@@ -803,10 +804,10 @@ answers from it.
 =cut
 
 sub authority_of {
-    my ( $self, $domain ) = @_;
+    my ( $self, $domain, $conf ) = @_;
 
-    my $server = Provisioner::Cookbook->machine_of($domain);
-    my @where  = map { local ($_) = $_; Provisioner::Cookbook->domain_config($_) } uniq( $domain, $server );
+    my $server = Provisioner::Cookbook->machine_of( $domain, $conf );
+    my @where  = map { local ($_) = $_; Provisioner::Cookbook->domain_config( $_, $conf ) } uniq( $domain, $server );
 
     foreach my $conf (@where) {
         my $authority = ( $conf->{ $self->recipe_name } // {} )->{authority};
@@ -863,22 +864,56 @@ sub zone_server_for {
     return 'pdns';
 }
 
-=head2 $recipe->delegated_to($domain)
+=head2 $recipe->delegated_to($domain, $conf)
 
 Returns what C<authority_of> returns, where that is another guest than the
-server of C<$domain>, and undef otherwise.
+server of C<$domain>, and undef otherwise.  C<$conf> is as for
+C<authority_of>.
 
     my $guest = $recipe->delegated_to('example.test');
 
 =cut
 
 sub delegated_to {
-    my ( $self, $domain ) = @_;
+    my ( $self, $domain, $conf ) = @_;
 
-    my $server = Provisioner::Cookbook->machine_of($domain);
-    my $holder = $self->authority_of($domain);
+    my $server = Provisioner::Cookbook->machine_of( $domain, $conf );
+    my $holder = $self->authority_of( $domain, $conf );
 
     return ( defined $holder && $holder ne $server ) ? $holder : undef;
+}
+
+=head2 $recipe->relies_on($domain, $conf, %opts)
+
+The edges of C<relies_on> in L<Provisioner::Recipe>, with the one of
+C<authority> said in full: where C<delegated_to> names a guest, C<$domain>
+relies on it for its C<zone>, for the C<service> of its API, and for its
+C<address>, which the glue of the delegation and the drop-in of the resolver
+hold.  That edge is strong, so the authority is built first.  It comes from
+C<delegated_to> and not from the setting alone, because the C<authority> of
+the server counts too where the domain names none, and an authority that is
+the server of the domain is no other guest.
+
+Returns a list of HashRef, the edges.
+
+    my @edges = $recipe->relies_on( 'web.test.test', $conf, authority => 'ns.test.test' );
+
+=cut
+
+sub relies_on ( $self, $domain, $conf, %opts ) {
+    my @edges  = grep { $_->{setting} ne 'registrar.authority' } $self->SUPER::relies_on( $domain, $conf, %opts );
+    my $holder = $self->delegated_to( $domain, $conf ) // return @edges;
+    my $where  = defined $opts{authority} ? 'its registrar' : 'the registrar of its host';
+    return (
+        @edges,
+        {
+            guest => $holder,
+            ( defined $opts{authority} ? ( setting => 'registrar.authority' ) : () ),
+            weak => 0,
+            uses => [qw{address service zone}],
+            why  => "names $holder as the authority of $where, which holds its zone",
+        },
+    );
 }
 
 =head2 $recipe->grants($domain, %opts)
@@ -1195,26 +1230,6 @@ sub undelegation ( $self, $domain ) {
         done    => "Removed the delegation of $domain from the zone above",
         stays   => "the zone $delegation{parent} still delegates $domain to $delegation{nameserver}.  Run this where the shortcut of that zone is, or delete the records by hand: $command",
     };
-}
-
-=head2 $recipe->zones_held_by($guest)
-
-The domains of this installation whose zone the pdns of C<$guest> holds,
-because their registrar names it as their C<authority>.  They are the domains
-that C<delegated_to> says are delegated to C<$guest>, so not C<$guest> itself,
-nor a domain that is layered onto it.  It reads the configuration, and does not
-ask the guest.
-
-Returns the domains, sorted, as a list.
-
-    my @domains = $recipe->zones_held_by('ns.example.test');
-
-=cut
-
-sub zones_held_by ( $self, $guest ) {
-    my $name = Provisioner::Utils::dns_name($guest);
-    my @held = sort grep { local ($_) = $_; ( $self->delegated_to($_) // q{} ) eq $name } Provisioner::Cookbook->domains();
-    return @held;
 }
 
 =head2 $recipe->generate_files($output_dir, %vars)

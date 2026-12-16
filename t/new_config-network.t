@@ -12,6 +12,10 @@ a guest must be on to reach the guests it needs
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use FindBin;
 use FindBin::libs;
 use Test::More;

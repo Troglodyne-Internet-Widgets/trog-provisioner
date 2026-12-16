@@ -781,7 +781,9 @@ that it needs is, and places it only on a hypervisor of that guest's network:
 A guest needs each guest that a setting of its configuration names, as
 `named_guests` in `perldoc Provisioner::Cookbook` finds them.  That is every
 setting of `_global` and of each recipe, the settings that `_base` gives it
-included.  A weak setting counts as well, because weak says only that the build
+included, and the authority that holds its zone.  A guest that only writes
+down the address of another, as a VPN client does for every guest, does not
+need it.  A weak setting counts as well, because weak says only that the build
 can go on without the guest, not that the guest can reach it from anywhere.  So
 a `logshipper` in `_base` ties every guest to the network of the collector.  A
 guest on another network, such as a relay at a cloud, needs an `openvpnclient`
@@ -1041,6 +1043,14 @@ builds, so a guest built without it lost time and nothing else. That is what
 makes a loop of weak settings safe to ignore: when every guest in it is up, the
 loop has resolved itself, or cost a build some time. A setting that a guest
 needs, and reads only when it is built, does not resolve, so leave it strong.
+
+A guest that only writes down the address of another guest does not wait for
+it at all, because the pool gives the address before the guest is built. A VPN
+client writes the address of every guest into `/etc/hosts`, and a `pdns` guest
+lets each domain whose zone it holds call its API from the address that it
+knew. Neither is built after those guests. `bin/new_config` still asks before
+one of them gets a new address, because the guests that wrote it down keep the
+old one until each is built again.
 
 So a loop of guests that name each other is ignored when one of its settings is
 weak. The one line above and a `logshipper` in `_base` make such a loop: the

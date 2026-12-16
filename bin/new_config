@@ -236,12 +236,14 @@ the old one would make each later read of the address databases fail.
 
 Other guests can be built with the address of a guest, and they keep it until
 each one is built again.  C<relying_on()> of L<Provisioner::Cookbook> says
-which guests do, and why.  So before new_config gives a guest a new address,
-it asks C<address_change()> of L<Provisioner::IPPool> whether the address
-changes.  That is the case when the guest moves to another hypervisor, when a
-cloud does not have the guest any more and makes a new one, and when a guest
-that runs on a pool has no address in the databases.  A rebuild in place keeps
-the address.
+which guests do, and why: each of its edges that uses the C<address>.  A
+guest that only names this one, and finds it through DNS, follows the new
+address on its own once this guest publishes it.  So before new_config
+gives a guest a new address, it asks C<address_change()> of
+L<Provisioner::IPPool> whether the address changes.  That is the case when
+the guest moves to another hypervisor, when a cloud does not have the guest
+any more and makes a new one, and when a guest that runs on a pool has no
+address in the databases.  A rebuild in place keeps the address.
 
 If the address changes and other guests rely on it, new_config names each one
 and asks whether to go on.  If there is no terminal to ask on, it refuses, and
@@ -864,10 +866,10 @@ my sub salvage_guest ( $address, $admin_user, $cfg_dir ) {
 Stops the run before the address of C<$fqdn> changes, while other guests rely
 on that address, see L</A NEW ADDRESS FOR A GUEST THAT OTHER GUESTS USE>.
 C<$change> is what C<address_change()> of L<Provisioner::IPPool> returned, and
-C<@relying> is what C<relying_on()> of L<Provisioner::Cookbook> returned.  It
-prints each guest that relies on the address, and why.  It returns on a dry run,
-with C<--address-change-ok>, and when the operator answers yes.  It dies
-otherwise, and when there is no terminal to ask on.
+C<@relying> is each edge of C<relying_on()> of L<Provisioner::Cookbook> that
+uses the address.  It prints each guest that relies on the address, and why.
+It returns on a dry run, with C<--address-change-ok>, and when the operator
+answers yes.  It dies otherwise, and when there is no terminal to ask on.
 
     confirm_address_change( 'web.test.test', $change, @relying );
 
@@ -875,7 +877,7 @@ otherwise, and when there is no terminal to ask on.
 
 sub confirm_address_change ( $fqdn, $change, @relying ) {
     my $from = defined $change->{from} ? "address $change->{from}" : 'address';
-    my $then = "Provision each of them again after $fqdn: bin/provision " . join( ', bin/provision ', map { $_->{domain} } @relying ) . "\n";
+    my $then = "Provision each of them again after $fqdn: bin/provision " . join( ', bin/provision ', uniq map { $_->{domain} } @relying ) . "\n";
     print "The $from of $fqdn changes, because $change->{why}.  These guests were built with that address, and reach $fqdn at it until each one is built again:\n" . join( q{}, map { "    $_->{domain} $_->{why}\n" } @relying );
     return if $dryrun;
     if ($address_change_ok) {
@@ -1019,7 +1021,12 @@ sub handle_domain {
     # Before anything changes, because the guests that were built with the
     # address keep it until each one is built again.  Only then is the
     # hypervisor asked whether it runs the guest.
-    if ( my @relying = Provisioner::Cookbook->relying_on( $fqdn, $rconf ) ) {
+    if (
+        my @relying = grep {
+            any { $_ eq 'address' }
+              @{ $_->{uses} }
+        } Provisioner::Cookbook->relying_on( $fqdn, $rconf )
+    ) {
         my $change = Provisioner::IPPool::address_change( $domain, $hv, $pool_conf );
         confirm_address_change( $fqdn, $change, @relying ) if $change;
     }

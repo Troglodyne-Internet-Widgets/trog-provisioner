@@ -53,6 +53,16 @@ a repository to clone, because an unmarked field is strong.  Put the marker on
 the field that holds the name, never on an object above it.  A marked object
 makes each field in it weak, and `t/recipes.t` refuses one.
 
+The schema also says when the recipe writes down the *address* of the guest
+that a field names, as `fleet_address`, `reachable_address` or `ipmap` give
+it.  Give that field `'x-uses' => ['address']`.  The guest then keeps the
+address until it is built again, so `bin/new_config` asks before the other
+guest gets a new one.  A field without it is a name that the guest looks up
+when it needs it.  Write a `relies_on` of the recipe only for what no field
+says, such as every guest of `ipmap`; `perldoc Provisioner::Recipe` has the
+contract.  `t/recipes.t` refuses a recipe that reads an address and says
+neither.
+
 ## Put a default at the level of the thing it defaults
 
 This is the one that has actually gone wrong, and it is worth knowing by heart.

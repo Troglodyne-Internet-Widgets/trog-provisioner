@@ -20,6 +20,7 @@ t/recipes.t - every recipe renders, and refuses what it should
 use FindBin;
 use FindBin::libs;
 use Provisioner::Utils();
+use Trog::Utils();
 
 # Never the installation's real /etc/trog-provisioner: what these assert on
 # should not depend on which machine they run on, or on what is deployed there.
@@ -32,7 +33,7 @@ use Test::NoWarnings;
 use Test::Fatal      qw{exception};
 use Test::MockModule qw{strict};
 use File::Temp       qw(tempdir);
-use List::Util       qw{any};
+use List::Util       qw{any uniq};
 use File::Find();
 use Provisioner::Packager();
 use Provisioner::Cookbook();
@@ -448,15 +449,15 @@ subtest 'a field named like a secret is marked x-secret' => sub {
 
 # A mark on a field covers each field below it, and nothing can mark one of
 # those strong again.  So only a field that holds names, and no field of its
-# own, carries the mark.  See Provisioner::Recipe/args.
-subtest 'only a field that holds names is marked x-weak' => sub {
+# own, carries x-weak or x-uses.  See Provisioner::Recipe/args.
+subtest 'only a field that holds names is marked x-weak or x-uses' => sub {
     my $walk;
     $walk = sub {
         my ( $schema, $path ) = @_;
         return () if ref $schema ne 'HASH';
 
         my @containers;
-        if ( $schema->{'x-weak'} ) {
+        if ( $schema->{'x-weak'} || $schema->{'x-uses'} ) {
             my $items = ref $schema->{items} eq 'HASH' ? $schema->{items} : {};
             push( @containers, $path ) if $items->{items} || any { $_->{properties} || ref $_->{additionalProperties} eq 'HASH' } $schema, $items;
         }
@@ -475,6 +476,86 @@ subtest 'only a field that holds names is marked x-weak' => sub {
         @containers = $walk->( \%schema, q{} );
         ok( !@containers, "$recipe marks no field that holds fields" ) or diag join( "\n", @containers );
     }
+};
+
+# Each field of a schema marked x-uses, as the path to it in the schema and
+# what the mark says.
+sub uses_marks {
+    my ($schema) = @_;
+    return map { [ $_->[0], ${ $_->[1] }->{'x-uses'} ] } grep { ref ${ $_->[1] } eq 'HASH' && exists ${ $_->[1] }->{'x-uses'} } Trog::Utils::slots_in( \$schema );
+}
+
+# A schema adds only address: service goes with every setting that names a
+# guest, and zone is said in code.  See Provisioner::Recipe/args.
+subtest 'x-uses says address, and nothing else' => sub {
+    my %schemas = ( _global => { Provisioner::Cookbook->global_schema } );
+    foreach my $recipe ( @available, Provisioner::Cookbook->directors ) {
+        $schemas{$recipe} = { Provisioner::Cookbook->load( $recipe, distro => $DISTRO )->schema() };
+    }
+    my @marks;
+    foreach my $name ( sort keys %schemas ) {
+        push( @marks, map { [ "$name: $_->[0]", $_->[1] ] } uses_marks( $schemas{$name} ) );
+    }
+    ok( scalar @marks, 'some field is marked, so this checks something' );
+    my @bad = grep {
+             ref $_->[1] ne 'ARRAY'
+          || !@{ $_->[1] }
+          || any { !defined || $_ ne 'address' }
+          @{ $_->[1] }
+    } @marks;
+    ok( !@bad, 'each x-uses is a list of address' ) or diag join( "\n", map { $_->[0] } @bad );
+};
+
+# A recipe that writes the address of another guest into its guest keeps it
+# until the guest is built again.  So it says whose, in a schema with x-uses
+# or in a relies_on of its own, or bin/new_config cannot ask before that
+# address changes.  See relies_on in Provisioner::Recipe.
+my $READS_ADDRESS = do {
+    my $names = join( '|', map { quotemeta } qw{ipmap fleet_address reachable_address login_of IPPool::assignments} );
+    qr/\b(?:$names)\b/;
+};
+
+# A recipe that reads only an address that it may: each with why.
+my %READS_ITS_OWN = ( mailrelay => 'reads its own address, and login_of hands it to mail and mailsender, which mark relay.host' );
+
+# Where a template of a recipe is, out of the search path, or nothing.
+sub template_of {
+    my ($relative) = @_;
+    ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
+    return List::Util::first { -f } map { "$_/$relative" } @template_dirs;
+}
+
+# The files that make a recipe: its module, the module of the distribution if
+# there is one, its fragments, the files that it generates and its guest
+# tests.
+sub sources_of {
+    my ($recipe) = @_;
+    my $class    = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
+    my $r        = $class->new(%PROV);
+    my %files    = $r->template_files(@available);
+    my @modules  = map { $INC{ s{::}{/}gr . '.pm' } } uniq( "Provisioner::Recipe::$recipe", $class );
+    return grep { defined } @modules, map { template_of($_) } "$recipe.tt", "$recipe.global.tt", ( map { "files/$_" } keys %files ), ( map { "tests/$_" } $r->tests );
+}
+
+subtest 'a recipe that reads the address of another guest says whose' => sub {
+    my $default = Provisioner::Recipe->can('relies_on');
+    my $readers = 0;
+    foreach my $recipe ( sort( @available, Provisioner::Cookbook->directors ) ) {
+        my @reading = grep { File::Slurper::read_text($_) =~ $READS_ADDRESS } sources_of($recipe) or next;
+        $readers++;
+        next if $READS_ITS_OWN{$recipe};
+
+        my $class  = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
+        my %args   = $class->args;
+        my $marked = any {
+            any { $_ eq 'address' }
+              @{ $_->[1] }
+        } uses_marks( \%args );
+        my $its_own = $class->can('relies_on') != $default;
+        ok( $marked || $its_own, "$recipe reads the address of another guest, and says whose" )
+          or diag "It reads one in:\n" . join( "\n", map { "  $_" } @reading ) . "\nMark the field that names the guest 'x-uses' => ['address'], or override relies_on.";
+    }
+    ok( $readers, 'some recipe reads an address, so this checks something' );
 };
 
 # An @ quiets a command only at its start.  On a continued line, the shell gets

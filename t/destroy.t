@@ -1037,4 +1037,42 @@ subtest 'an authority that still holds the zones of other domains is not destroy
     Trog::HV->forget();
 };
 
+# A run of main too, so it sits at the end for the same reason.
+subtest 'a guest that others use for a service is destroyed, and destroy names them' => sub {
+    my $dir    = tempdir( CLEANUP => 1 );
+    my %config = (
+        'git.test.test'  => { cron          => {} },
+        'web.test.test'  => { logshipper    => { host   => 'git.test.test' } },
+        'mail.test.test' => { mail          => { relay  => { host => 'git.test.test' } } },
+        'vpn.test.test'  => { openvpnclient => { server => 'web.test.test' } },
+    );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { my ( undef, $asked ) = @_; return $config{$asked} // {} } );
+    $cookbook->redefine( host_of       => sub { return } );
+    $cookbook->redefine( domains       => sub { my @domains = sort keys %config; return @domains } );
+
+    my $fleet = Test::MockModule->new('Trog::Hypervisors');
+    $fleet->redefine( find => sub { return undef } );
+
+    my @order;
+    my $bin = Test::MockModule->new( 'Trog::Bin::Destroy', no_auto => 1 );
+    for my $item (qw{undelegate remove_guest_key remove_rsync_modules revoke_grants release_ip}) {
+        $bin->redefine( $item => sub { push( @order, $item ); 1 } );
+    }
+    my $steps = Test::MockModule->new('Trog::Steps');
+    $steps->redefine( revert => sub { return } );
+
+    Trog::HV->forget();
+    my ( $said, $rc ) = says( sub { Trog::Bin::Destroy::main( '--domaindir', $dir, 'git.test.test' ) } );
+    is( $rc, 0, 'a guest that holds no zone of another is destroyed, whatever else uses it' );
+    ok( ( grep { $_ eq 'release_ip' } @order ), 'all the way' );
+    like( $said, qr/These[ ]guests[ ]use[ ]git[.]test[.]test/, 'it says that other guests use it' );
+    my $line = sub ($text) { return qr/^[ ]+\Q$text\E$/m };
+    like( $said, $line->(q{web.test.test names git.test.test in logshipper.host}),  q{naming one that uses it weakly} );
+    like( $said, $line->(q{mail.test.test names git.test.test in mail.relay.host}), q{and one that needs it to build} );
+    unlike( $said, qr/vpn[.]test[.]test/, 'but not one that only wrote its address down, which no longer matters' );
+
+    Trog::HV->forget();
+};
+
 done_testing;

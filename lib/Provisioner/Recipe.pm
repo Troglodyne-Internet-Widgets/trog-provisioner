@@ -511,7 +511,7 @@ sub machine_wide { return () }
 Declares the arguments of the recipe as a hash for the schema() method of
 L<JSON::Validator>.  The schema must be openapiv3.
 
-Three keys of a field are ours, and the validator ignores them.
+Four keys of a field are ours, and the validator ignores them.
 C<'x-secret' =E<gt> 1> marks a password, a token or a key; see C<secrets_in>.
 C<'x-not-guest' =E<gt> 1> marks a field whose value is a host name that is not
 a guest, such as a DNS zone, which can have the name of a domain of the
@@ -530,6 +530,17 @@ A mark covers each field below the one that carries it, and nothing marks one
 of those strong again.  So put it on a field that holds a name or a list of
 names, never on an object, and mark each weak member of an object instead.
 F<t/recipes.t> refuses a mark on a field that holds fields.
+C<'x-uses' =E<gt> ['address']> marks a field that can name another guest,
+when this recipe writes the address of that guest into the configuration of
+this one, as C<fleet_address()> of L<Provisioner::Utils> and C<ipmap> do.  The
+guest then keeps that address until it is built again, so F<bin/new_config>
+asks before the other guest gets a new address.  See C<relies_on>: a setting
+that names a guest uses a service of it, and this adds what else it uses.
+C<address> is the only word that a schema can add.  C<zone> follows from more
+than one setting, so code says it, in the C<relies_on> of
+L<Provisioner::Recipe::registrar>.  Put it on the field that holds the name,
+as C<x-weak>.  F<t/recipes.t> refuses a recipe that reads C<ipmap> or
+C<fleet_address> and says neither this nor its own C<relies_on>.
 
 Takes no arguments.  An override is called on the class as well as on an
 object, so it reads nothing of the object.
@@ -673,7 +684,7 @@ sub global_args {
                             properties => {
                                 addresses => { type => [qw{array string}], items    => { type => 'string' } },
                                 cidr      => { type => [qw{array string}], items    => { type => 'string' } },
-                                via       => { type => 'string',           'x-weak' => 1 },
+                                via       => { type => 'string',           'x-weak' => 1, 'x-uses' => ['address'] },
                             },
                         },
                     },
@@ -2162,6 +2173,144 @@ sub revocations {
 
     my %opts = %{ Provisioner::Cookbook->domain_config($domain)->{ $self->recipe_name } // {} };
     return map { local ($_) = $_; +{ guest => $_->{guest}, Provisioner::Cookbook->load( $_->{recipe} )->revoke_grant($_) } } $self->grants( $domain, %opts );
+}
+
+=head3 $recipe->relies_on($domain, $conf, %opts)
+
+The other guests that the guest of C<$domain> relies on because this recipe is
+on it, and how.  "Relies on" is one relation, read in two directions:
+
+=over 4
+
+=item * forward, C<named_guests()> of L<Provisioner::Cookbook>, for the order
+in which F<bin/provision> builds the guests, and for the networks where
+F<bin/new_config> can place this one;
+
+=item * backward, C<relying_on()> of L<Provisioner::Cookbook>, so that
+F<bin/new_config> asks before it gives a guest a new address that others use,
+and F<bin/destroy> refuses to destroy a guest that holds the zone of another
+domain.
+
+=back
+
+Each edge is a hash reference:
+
+    {
+        guest   => 'logs.example.test',   # the guest relied on
+        setting => 'logshipper.host',     # where the operator named it, if a setting did
+        why     => 'names logs.example.test in logshipper.host',
+        weak    => 1,                     # this guest builds and runs without it
+        uses    => [qw{address service}], # what this guest takes from it
+    }
+
+C<guest> is required, and so is C<setting> or C<why>.  C<why> is a phrase
+that follows the name of the domain, as in C<web.example.test names
+logs.example.test in logshipper.host>.  With a C<setting>, C<why> can be left
+out, and so can C<weak> and C<uses>: then the schema of the field that holds
+the setting says them, through C<x-weak> and C<x-uses>, see C<args>.  Without a
+C<setting>, the edge needs C<why>, C<weak> and C<uses>.  An edge to a guest
+that the configuration does not have, or to C<$domain>, counts for nothing.
+
+C<uses> is a list of these words, and C<reliances> refuses any other:
+
+=over 4
+
+=item C<service> - this guest talks to a service of the other one, when it
+builds or when it runs.  So the other one is built first, see C<weak>, and this
+guest has to reach it.
+
+=item C<address> - this guest writes the address of the other one into its own
+configuration, and keeps it until it is built again.  So a new address of the
+other one asks first.  An edge that uses the address alone orders no build,
+because the address is known before the guest is built.
+
+=item C<zone> - the other guest holds the DNS zone of this domain, and the zone
+above delegates it there.  So the other one is built first, and it is not
+destroyed while it holds the zone.  A domain on the guest of another does not
+take this edge from that guest, because the zone is the zone of one domain.
+
+=back
+
+C<%opts> is the configuration of this recipe on C<$domain>, as the file holds
+it.  C<$conf> is the whole configuration, as C<configuration()> of
+L<Provisioner::Cookbook> returns it.  As for C<grants>, the edges must follow
+from what the operator wrote, and this must have no side effects, because
+C<bin/destroy> calls it.
+
+By default it is C<guests_named_in()> of L<Provisioner::Cookbook>: each setting
+of this recipe whose value names a guest of the installation.  So most recipes
+need no code here, and say in C<args> what the setting is.  Override it to add
+what no setting says, such as a guest whose address a template reads from
+C<ipmap>, and return what this returns as well.
+
+=over 4
+
+=item domain - Str - the domain
+
+=item conf - HashRef - the configuration of the installation
+
+=item opts - HASH - the configuration of this recipe on C<$domain>
+
+=back
+
+Returns a list of HashRef, the edges.
+
+    my @edges = $recipe->relies_on( 'web.test.test', $conf, host => 'logs.test.test' );
+
+=cut
+
+# What an edge can use.  See relies_on.
+our @USES = qw{address service zone};
+
+sub relies_on ( $self, $domain, $conf, %opts ) {
+    return Provisioner::Cookbook->guests_named_in( $self->recipe_name, \%opts, $conf, $domain );
+}
+
+=head3 $recipe->reliances($domain, $conf, %opts)
+
+What C<relies_on> returns, each edge held to its contract, with C<uses>
+sorted and once each.  L<Provisioner::Cookbook> asks this and not
+C<relies_on>, so that an override that breaks the contract stops the run and
+is named, rather than putting a guest in the wrong order or leaving it out of
+a question.  The arguments are as for C<relies_on>.
+
+Dies on an edge that is not a hash reference, that has a key that an edge does
+not have, that names no guest, that says neither its C<setting> nor C<why>,
+that has no C<setting> and leaves out C<weak> or C<uses>, whose C<weak> is not
+0 or 1, or whose C<uses> is not a list of the words of C<relies_on>.
+
+Returns a list of HashRef, the edges.
+
+    my @edges = $recipe->reliances( 'web.test.test', $conf, %config );
+
+=cut
+
+# The keys that an edge can have.  See relies_on.
+my %EDGE_KEYS = map { $_ => 1 } qw{guest setting why weak uses};
+
+sub reliances ( $self, $domain, $conf, %opts ) {
+    my %known = map { $_ => 1 } @USES;
+
+    my @edges;
+    foreach my $edge ( $self->relies_on( $domain, $conf, %opts ) ) {
+        my $said   = ref $edge eq 'HASH' ? join( ', ', map { "$_ => " . ( $edge->{$_} // 'undef' ) } sort keys %$edge ) : $edge // 'undef';
+        my $refuse = sub ($what) {
+            die 'relies_on of ' . $self->recipe_name . " for $domain returned an edge that $what: $said\n";
+        };
+        $refuse->('is not a hash reference') if ref $edge ne 'HASH';
+
+        my @unknown = sort grep { !$EDGE_KEYS{$_} } keys %$edge;
+        $refuse->( 'has keys that an edge does not have: ' . join( ', ', @unknown ) ) if @unknown;
+        $refuse->('names no guest')                                                   if !defined $edge->{guest} || ref $edge->{guest} || $edge->{guest} eq q{};
+        $refuse->('says neither its setting nor why')                                 if !defined $edge->{setting} && !defined $edge->{why};
+        $refuse->('has no setting, and so needs weak and uses')                       if !defined $edge->{setting} && ( !defined $edge->{weak} || !defined $edge->{uses} );
+        $refuse->('has a weak that is neither 0 nor 1')                               if defined $edge->{weak}     && $edge->{weak} !~ m/\A[01]\z/;
+        $refuse->('has uses that is not a list of what it uses')                      if defined $edge->{uses}     && ( ref $edge->{uses} ne 'ARRAY' || !@{ $edge->{uses} } );
+        $refuse->( 'uses what no edge can use, not one of ' . join( ', ', @USES ) )   if defined $edge->{uses}     && any { !defined || !$known{$_} } @{ $edge->{uses} };
+
+        push( @edges, { %$edge, ( defined $edge->{uses} ? ( uses => [ sort( uniq( @{ $edge->{uses} } ) ) ] ) : () ) } );
+    }
+    return @edges;
 }
 
 =head3 $recipe->outside_steps($domain, %opts)

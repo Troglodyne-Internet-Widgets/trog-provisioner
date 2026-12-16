@@ -14,6 +14,10 @@ provisioned, and what such a backend refuses to pretend to
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use Test::More;
 use Test::NoWarnings;
 use Test::Fatal qw{exception};
@@ -23,7 +27,7 @@ use Config::Simple();
 
 use FindBin::libs;
 
-use Trog::HV::Cloud();    ## no critic (ProhibitUnusedImports) -- the parent of the test backend below
+use Trog::HV::Cloud();                                                                               ## no critic (ProhibitUnusedImports) -- the parent of the test backend below
 
 # The least a backend under Trog::HV::Cloud provides, recording what it was
 # asked so that the assertions are about the calls rather than a canned reply.

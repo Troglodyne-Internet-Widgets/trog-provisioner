@@ -13,6 +13,10 @@ vhost serves, and which feeds it reads
 
 =cut
 
+## no critic (CompileTime) -- setting it at compile time is the point:
+## anything that reads it must be loaded after, not before.
+BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
+
 use Test::More;
 use Test::NoWarnings;
 use Test::Fatal      qw{exception};
@@ -89,7 +93,7 @@ subtest 'own_download_location decides whether the download location is given to
         'by default it is made and given to debian-deluged, readable by nginx, after every target, so after a mount'
     );
 
-    my @share = grep { m{/srv/bogus/torrents} } @{ fragment( download_location => '/srv/bogus/torrents', own_download_location => 0 ) };
+    my @share = grep { index( $_, q{/srv/bogus/torrents} ) >= 0 } @{ fragment( download_location => '/srv/bogus/torrents', own_download_location => 0 ) };
     is_deeply( \@share, ["$queue mkdir -p /srv/bogus/torrents"], 'on a share that ignores ownership, it is only made, and never given a chown or a chmod' );
 
     my $fragment = join( "\n", @{ fragment() } );

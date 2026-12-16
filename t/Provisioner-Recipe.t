@@ -723,4 +723,48 @@ subtest 'the compiled templates are kept in the checkout, and not in the home of
     rmdir $cache or die "Could not remove $cache: $!" unless $existed;
 };
 
+subtest 'relies_on: by default, each setting of the recipe that names a guest' => sub {
+    my %conf    = ( 'web.test' => {}, 'logs.test' => {}, 'b.test' => {} );
+    my $shipper = Provisioner::Cookbook->load('logshipper');
+
+    is_deeply(
+        [ $shipper->relies_on( 'web.test', \%conf, host => 'Logs.Test', port => 514 ) ],
+        [ { guest => 'logs.test', setting => 'logshipper.host', why => 'names logs.test in logshipper.host' } ],
+        'the setting, under the name of the recipe, and the guest as the configuration spells it, with weak and uses left to the schema'
+    );
+    is_deeply( [ $shipper->relies_on( 'web.test',  \%conf, host => 'syslog.elsewhere.test' ) ], [], 'a host outside the configuration is no guest' );
+    is_deeply( [ $shipper->relies_on( 'logs.test', \%conf, host => 'logs.test' ) ],             [], 'nor is the domain itself' );
+
+    my $backups = Provisioner::Cookbook->load('backupdestination');
+    is_deeply(
+        [ map { $_->{setting} } $backups->relies_on( 'web.test', \%conf, hosts => [ 'b.test:2222', 'logs.test' ] ) ],
+        [ 'backupdestination.hosts[0]', 'backupdestination.hosts[1]' ],
+        'each member of a list, with a port or without'
+    );
+};
+
+subtest 'reliances: what relies_on returns is held to its contract' => sub {
+    my %conf = ( 'web.test' => { cron => { note => 1 } }, 'logs.test' => {} );
+    my $cron = Test::MockModule->new( Provisioner::Cookbook->load('cron') );
+    my $said = sub (@edges) {
+        $cron->redefine( relies_on => sub { return @edges } );
+        my $died = exception { Provisioner::Cookbook->load('cron')->reliances( 'web.test', \%conf, note => 1 ) };
+        return $died // q{};
+    };
+
+    is( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'] } ), q{}, 'an edge with a guest, a why, weak and uses is taken' );
+    is( $said->( { guest => 'logs.test', setting => 'cron.note' } ), q{}, 'and so is one with a setting, whose schema says the rest' );
+    $cron->redefine( relies_on => sub { return { guest => 'logs.test', why => 'reads it', weak => 1, uses => [qw{service address service}] } } );
+    is_deeply( [ map { $_->{uses} } Provisioner::Cookbook->load('cron')->reliances( 'web.test', \%conf ) ], [ [qw{address service}] ], 'and its uses come back sorted, each once' );
+
+    like( $said->('logs.test'),                                                                             qr/\Arelies_on[ ]of[ ]cron[ ]for[ ]web[.]test[ ].*hash/, 'an edge that is not a hash reference is refused, naming the recipe' );
+    like( $said->( { why => 'reads it', weak => 1, uses => ['address'] } ),                                 qr/names[ ]no[ ]guest/,                                  'and one with no guest' );
+    like( $said->( { guest => 'logs.test', weak => 1, uses => ['address'] } ),                              qr/neither[ ]its[ ]setting[ ]nor[ ]why/,                 'and one that says neither its setting nor why' );
+    like( $said->( { guest => 'logs.test', why => 'reads it' } ),                                           qr/needs[ ]weak[ ]and[ ]uses/,                           'and one without a setting that leaves weak and uses to a schema' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 2, uses => ['address'] } ),           qr/neither[ ]0[ ]nor[ ]1/,                               'and a weak that is not a flag' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => [] } ),                    qr/not[ ]a[ ]list[ ]of[ ]what[ ]it[ ]uses/,              'and uses that is empty' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['logs'] } ),              qr/address,[ ]service,[ ]zone/,                          'and a use that is not in the vocabulary, which it names' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'], use => 1 } ), qr/keys[ ]that[ ]an[ ]edge[ ]does[ ]not[ ]have:[ ]use/,  'and a key that an edge does not have' );
+};
+
 done_testing();

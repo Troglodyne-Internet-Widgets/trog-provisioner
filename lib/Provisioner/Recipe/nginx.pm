@@ -554,6 +554,7 @@ sub args {
             relay => {
                 type        => 'string',
                 format      => 'hostname',
+                'x-uses'    => ['address'],
                 description => 'The guest that runs the nginxrelay recipe, where the public names and the media names of this domain are registered when it is built.  Read only when public_names or media_names has a name.  See "Registration with a relay guest".',
             },
 

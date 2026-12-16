@@ -116,7 +116,7 @@ sub args {
             relay => {
                 type        => 'object',
                 default     => {},
-                properties  => { host => { type => 'string', format => 'hostname', description => 'A guest of this installation that runs mailrelay, which every message of this guest goes out through.' } },
+                properties  => { host => { type => 'string', format => 'hostname', 'x-uses' => ['address'], description => 'A guest of this installation that runs mailrelay, which every message of this guest goes out through.' } },
                 description => 'Where this guest sends its mail.  Without host, postfix delivers each message to the MX of its recipient, on port 25.  See "Straight out, or through a mail relay".',
             },
         },
