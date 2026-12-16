@@ -261,6 +261,36 @@ subtest 'a guest that holds its own zone is delegated as one under another guest
     );
 };
 
+subtest 'the zone above names each secondary of the authority as well' => sub {
+    my $name      = 'web.lab.example.net';
+    my $secondary = 'ns2.example.net';                                ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $inside    = "ns2.$name";                                      ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $conf      = Test::MockModule->new('Provisioner::Cookbook');
+    my $pool      = Test::MockModule->new('Provisioner::IPPool');
+    my %secondaries;
+    authority_conf( $conf, $name, 'ns.example.net' );
+    my $authority = Provisioner::Cookbook->can('domain_config');
+    $conf->redefine( domain_config => sub { my ( $class, $domain ) = @_; return $secondaries{$domain} ? { pdns => { secondary_of => 'ns.example.net' } } : $authority->(@_) } );
+    $conf->redefine( domains       => sub { return ( $name, 'ns.example.net', sort keys %secondaries ) } );
+    $pool->redefine( assignments   => sub { return { 'ns.example.net' => '192.0.2.53', $inside => '192.0.2.54' } } );
+    my %common = ( domain => $name, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/bogus/bin', main_ip => '192.0.2.6', authority => 'ns.example.net', type => 'easydns' );
+
+    %secondaries = ( $secondary => 1 );
+    my $fragment = fresh('registrar')->render( %common, ipmap => { 'ns.example.net' => '192.0.2.53', $secondary => '192.0.2.54' } );
+    my $delegate = "publish_dns_records --delegate --shortcut /opt/lexicon/upstream/$name $name";                                      ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    like( $fragment, qr{\Q$delegate\E[ ]ns[.]example[.]net$}m, 'the authority is a nameserver of the zone' );
+    like( $fragment, qr{\Q$delegate\E[ ]\Q$secondary\E$}m,     'and so is its secondary, with no glue, because its name is outside the zone' );
+    my $undelegate = "/root/bin/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$name $name";
+    is( fresh('registrar')->undelegation($name)->{command}, "$undelegate ns.example.net ; $undelegate $secondary", 'and bin/destroy takes back both' );
+
+    %secondaries = ( $inside => 1 );
+    like( fresh('registrar')->render( %common, ipmap => { 'ns.example.net' => '192.0.2.53', $inside => '192.0.2.54' } ), qr{\Q$delegate\E[ ]\Q$inside\E[ ]192[.]0[.]2[.]54$}m, 'a secondary inside the zone gets its address as glue' );
+    like( exception { fresh('registrar')->validate( %common, ipmap => { 'ns.example.net' => '192.0.2.53' } ) },          qr/secondary[ ]\Q$inside\E[ ].*no[ ]address/,         'and without one it is refused' );
+
+    %secondaries = ( $secondary => 1 );
+    like( exception { fresh('registrar')->validate( %common, authority => $secondary, ipmap => { $secondary => '192.0.2.54' } ) }, qr/is[ ]a[ ]secondary[ ]of[ ]ns[.]example[.]net/, 'and a secondary is no authority, because its zones are written on its primary' );
+};
+
 subtest 'what bin/destroy runs to take a delegation back out of the zone above' => sub {
     my $name = 'web.lab.example.net';                            ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     my $conf = Test::MockModule->new('Provisioner::Cookbook');

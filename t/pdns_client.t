@@ -293,6 +293,133 @@ subtest 'run keeps what a command says to itself' => sub {
     ok( !$ok, 'and a command that failed did not succeed' );
 };
 
+# The files of a primary and of a secondary, here and not in the spool.
+my $spool = File::Temp::tempdir( CLEANUP => 1 );
+{
+    no warnings 'once';
+    $Trog::PdnsClient::SECONDARIES = "$spool/secondaries";
+    $Trog::PdnsClient::TSIG_DIR    = "$spool/tsig";
+}
+
+my $SECONDARY = 'ns2.test.test';                                       ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+my $ADDRESS   = '192.0.2.53';
+my $SECRET    = 'c2VjcmV0LW9mLXRoZS10ZXN0LWtleS1vZi10aGlzLXRlc3Q=';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+
+# A database of one zone, $NAME, with an SOA and the NS of the primary.  The
+# type of the zone follows what the SQL that it is given sets, so that notify
+# sees the zone that serve made.
+sub database {
+    my (%has) = @_;
+    my $kind  = $has{kind} // 'NATIVE';
+    my @ns    = ( $NS, @{ $has{ns} // [] } );
+    return sub {
+        my ( $command, $input ) = @_;
+        return ( "$SECRET\n", 1 ) if $command->[0] eq 'openssl';
+        return ( q{},         1 ) unless $command->[0] eq 'sqlite3';
+        $kind = 'MASTER' if ( $input // q{} ) =~ m/SET[ ]type[ ]=[ ]'MASTER'/;
+        return ( join( q{}, "1|$NAME|$kind|SOA|$NS hostmaster.$NAME 100 300 300 1209600 10800\n", map { "1|$NAME|$kind|NS|$_\n" } @ns ), 1 ) if ( $input // q{} ) =~ m/\ASELECT/;
+        return ( q{}, 1 );
+    };
+}
+
+sub sql_of {
+    my ($ran) = @_;
+    return join( "\n", map { $_->{input} // q{} } grep { $_->{command}[0] eq 'sqlite3' } @{$ran} );
+}
+
+# Whether the SQL that ran holds $text, as it is written.
+sub has_sql { my ( $sql, $text ) = @_; return index( $sql, $text ) >= 0 }
+
+subtest 'secondary makes every zone a primary zone of the secondary, and leaves its key in a file' => sub {
+    unlink "$spool/secondaries";
+    my ( $ran, $rc, $err, $out ) = against( database(), 'secondary', $SECONDARY, $ADDRESS );
+
+    is( $err, undef, 'it succeeds' );
+    is( $rc,  0,     'and exits 0' );
+    is( $out, q{},   'and prints nothing, because the key goes to a file' );
+    is_deeply( [ lines_in("$spool/secondaries") ],         ["$SECONDARY $ADDRESS"], 'it records the name and the address of the secondary' );
+    is_deeply( [ lines_in("$spool/tsig/$SECONDARY.key") ], ["$SECRET,$NAME"],       'and leaves the secret of the key where bin/provision takes it, with the zones that it holds' );
+    is( ( stat "$spool/tsig/$SECONDARY.key" )[2] & oct 77, 0, 'where only its owner can read it' );
+
+    my $sql = sql_of($ran);
+    ok( has_sql( $sql, "INSERT INTO tsigkeys (name, algorithm, secret) VALUES ('$SECONDARY', 'hmac-sha256', '$SECRET')" ), 'the key goes into the database' );    ## SQL safe($SECONDARY, $SECRET)
+    unlike( join( q{ }, map { @{ $_->{command} } } @{$ran} ), qr/\Q$SECRET\E/, 'and the secret is on no command line' );
+    ok( has_sql( $sql, "UPDATE domains SET type = 'MASTER' WHERE id = 1" ), 'the zone becomes a primary zone, which pdns notifies' );
+    foreach my $kind ( [ 'ALSO-NOTIFY', $ADDRESS ], [ 'ALLOW-AXFR-FROM', $ADDRESS ], [ 'TSIG-ALLOW-AXFR', $SECONDARY ] ) {
+        ok( has_sql( $sql, "VALUES (1, '$kind->[0]', '$kind->[1]')" ), "$kind->[0] names $kind->[1]" );
+    }
+    ok( has_sql( $sql, "SELECT 1, 'SOA-EDIT-API', 'INCREASE' WHERE NOT EXISTS" ), 'a change through the API moves the serial, where the zone has no rule of its own' );
+    ok( has_sql( $sql, "VALUES (1, '$NAME', 'NS', '$SECONDARY'" ),                'the secondary joins the NS set, which an autosecondary asks for' );
+    ok( has_sql( $sql, "SET content = '$NS hostmaster.$NAME 101 " ),              'and the serial goes up by one with it' );
+
+    my @notified = grep { is_api($_) && $_->{command}[7] eq 'PUT' } @{$ran};
+    is( scalar @notified, 1, 'one NOTIFY goes out, for the one zone' );
+    like( $notified[0]{command}[-1], qr{/zones/\Q$NAME\E[.]/notify\z}, 'for that zone' );
+};
+
+subtest 'serve leaves the NS set and the serial alone where the secondary is in it' => sub {
+    my ( $ran, undef, $err ) = against( database( ns => [$SECONDARY] ), 'serve' );
+    is( $err, undef, 'it succeeds' );
+    my $sql = sql_of($ran);
+    unlike( $sql, qr/'NS',[ ]'\Q$SECONDARY\E'/, 'no second NS record of the secondary' );
+    unlike( $sql, qr/type[ ]=[ ]'SOA'/,         'and no new serial' );
+};
+
+subtest 'serve with no secondaries only takes their settings away' => sub {
+    unlink "$spool/secondaries";
+    my ( $ran, undef, $err ) = against( database(), 'serve' );
+    is( $err, undef, 'it succeeds' );
+    my $sql = sql_of($ran);
+    ok( has_sql( $sql, 'DELETE FROM domainmetadata WHERE domain_id = 1 AND kind IN' ), 'the settings of a secondary go' );
+    unlike( $sql, qr/INSERT|UPDATE/, 'and nothing else changes' );
+    is( ( against( database(), 'notify' ) )[1], 0, 'notify has nothing to do' );
+};
+
+subtest 'unsecondary takes the secondary out of the NS set, and its key' => sub {
+    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS", "other.test.test 192.0.2.54" );
+    my ( $ran, undef, $err ) = against( database( ns => [$SECONDARY] ), 'unsecondary', $SECONDARY );
+
+    is( $err, undef, 'it succeeds' );
+    is_deeply( [ lines_in("$spool/secondaries") ], ['other.test.test 192.0.2.54'], 'the other secondary stays' );
+    my $sql = sql_of($ran);
+    ok( has_sql( $sql, "DELETE FROM tsigkeys WHERE name = '$SECONDARY'" ),                                                          'its key goes' );             ## SQL safe($SECONDARY)
+    ok( has_sql( $sql, "DELETE FROM records WHERE domain_id = 1 AND name = '$NAME' AND type = 'NS' AND content IN ('$SECONDARY'" ), 'and its NS record' );        ## SQL safe($NAME, $SECONDARY)
+    ok( has_sql( $sql, "SET content = '$NS hostmaster.$NAME 101 " ),                                                                'and the serial goes up' );
+};
+
+subtest 'follow makes the primary an autoprimary, with the key that it issued' => sub {
+    write_file( "$spool/tsig/$SECONDARY.key", "$SECRET,$NAME,not a zone;" );
+    my ( $ran, undef, $err ) = against( database(), 'follow', $ADDRESS, $SECONDARY );
+
+    is( $err, undef, 'it succeeds' );
+    my $sql = sql_of($ran);
+    ok( has_sql( $sql,  "INSERT INTO supermasters (ip, nameserver, account) VALUES ('$ADDRESS', '$SECONDARY', '')" ),      'the primary is an autoprimary of this name' );                                ## SQL safe($ADDRESS, $SECONDARY)
+    ok( has_sql( $sql,  "VALUES ('$SECONDARY', 'hmac-sha256', '$SECRET')" ),                                               'and the key is the one that it issued' );
+    ok( has_sql( $sql,  "INSERT INTO domains (name, master, type) SELECT '$NAME', '$ADDRESS', 'SLAVE' WHERE NOT EXISTS" ), 'each zone of the primary is a secondary zone here, where it is not yet' );    ## SQL safe($NAME, $ADDRESS)
+    ok( has_sql( $sql,  "SELECT id, 'AXFR-MASTER-TSIG', '$SECONDARY' FROM domains WHERE name = '$NAME'" ),                 'transferred with the key' );                                                  ## SQL safe($SECONDARY, $NAME)
+    ok( !has_sql( $sql, 'not a zone' ),                                                                                    'and a line that is not a zone is left out' );
+
+    unlink "$spool/tsig/$SECONDARY.key";
+    like( ( against( database(), 'follow', $ADDRESS, $SECONDARY ) )[2], qr/holds[ ]no[ ]TSIG[ ]key/, 'and without the key it stops' );
+};
+
+subtest 'issue makes a primary zone that names each secondary' => sub {
+    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS" );
+    my ($ran)  = against( sub { my ($command) = @_; return database()->(@_) if $command->[0] eq 'sqlite3'; return ( 'a-token', 1 ) }, 'issue', $NAME, $NS );
+    my ($post) = grep { is_api($_) && $_->{command}[7] eq 'POST' } @{$ran};
+    ok( index( join( q{ }, @{ $post->{command} } ), qq{"kind": "Master", "nameservers": ["$NS.", "$SECONDARY."]} ) >= 0, 'the zone is a primary zone, with both nameservers' );
+    ok( ( grep { $_->{command}[0] eq 'sqlite3' && index( $_->{input} // q{}, 'ALSO-NOTIFY' ) >= 0 } @{$ran} ),           'and it is served to the secondary' );
+    unlink "$spool/secondaries";
+};
+
+subtest 'an address is refused where it is not one' => sub {
+    like( ( against( sub { return ( q{}, 1 ) }, 'secondary', $SECONDARY, '192.0.2.1;reboot' ) )[2], qr/usage/, 'secondary takes an address' );
+    like( ( against( sub { return ( q{}, 1 ) }, 'secondary', $SECONDARY, '192.0.2.256' ) )[2],      qr/usage/, 'and no octet above 255' );
+    like( ( against( sub { return ( q{}, 1 ) }, 'follow',    $SECONDARY, $ADDRESS ) )[2],           qr/usage/, 'follow takes the address first' );
+    is( Trog::PdnsClient::address('2001:db8::53'), 1, 'and an IPv6 address is one' );
+    is( Trog::PdnsClient::address('dead:beef'),    0, 'but hexadecimal digits with a colon are not' );
+};
+
 subtest 'it takes nothing but names of the DNS' => sub {
     like( ( against( sub { return ( q{}, 1 ) }, 'issue', 'web;reboot', $NS ) )[2], qr/usage/, 'a name that is not one is refused' );
     like( ( against( sub { return ( q{}, 1 ) }, 'issue', $NAME ) )[2],             qr/usage/, 'and issue needs the nameserver' );

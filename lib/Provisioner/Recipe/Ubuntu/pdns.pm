@@ -22,8 +22,8 @@ Provisioner::Recipe::Ubuntu::pdns - Ubuntu's C<deps> and archive for L<Provision
 =head2 $recipe->deps()
 
 The authoritative server with its tools and its sqlite3 backend, the recursor,
-C<sqlite3>, and C<libnet-dns-perl>, C<libjson-perl> and
-C<libdata-validate-domain-perl>.
+C<sqlite3>, and C<libnet-dns-perl>, C<libjson-perl>,
+C<libdata-validate-domain-perl> and C<libdata-validate-ip-perl>.
 
 Returns a list of Str, the names of the packages.
 
@@ -32,7 +32,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{pdns-server pdns-recursor pdns-tools pdns-backend-sqlite3 sqlite3 libnet-dns-perl libjson-perl libdata-validate-domain-perl};
+    return qw{pdns-server pdns-recursor pdns-tools pdns-backend-sqlite3 sqlite3 libnet-dns-perl libjson-perl libdata-validate-domain-perl libdata-validate-ip-perl};
 }
 
 =head2 $recipe->package_sources(%opts)

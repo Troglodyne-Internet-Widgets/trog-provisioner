@@ -1,0 +1,12 @@
+[%# On a secondary, the recursor forwards each zone that its primary sent
+    since the last run, as the build does for the zones that it holds.  See
+    "Secondaries" in Provisioner::Recipe::pdns. -%]
+[Unit]
+Description=Forward each zone that pdns holds to it, from the recursor
+After=pdns.service pdns-recursor.service
+
+[Service]
+Type=oneshot
+ExecStart=[% script_dir %]/pdns_client forwards
+ExecStart=/usr/bin/rec_control reload-zones
+ExecStart=/usr/bin/rec_control reload-lua-config

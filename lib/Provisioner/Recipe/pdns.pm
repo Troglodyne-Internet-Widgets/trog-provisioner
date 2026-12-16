@@ -128,6 +128,42 @@ system perl, which has none of the modules.
     sudo -u pdns /opt/perl5/current/bin/perl /opt/perl5/current/bin/pdns-acl \
         token add web1 --zone lab.example.net. --name web1.lab.example.net. --write
 
+=head2 Secondaries
+
+A guest with C<secondary_of> serves every zone of the guest that it names, as
+a secondary.  Configure two guests the same way, and give the second one
+C<secondary_of>:
+
+    ns1.example.net:
+        pdns: {}
+    ns2.example.net:
+        pdns:
+            secondary_of: ns1.example.net
+
+C<bin/provision> builds the primary first.  When it builds the secondary, it
+asks the primary for a TSIG key, with F<scripts/pdns_client> C<secondary>.  See
+C<issue_grant>.  That makes each zone of the primary a primary zone that names
+the secondary in its C<NS> set, notifies it, and lets it transfer the zone with
+that key.  A zone that the primary makes later gets the same settings.  The
+secondary makes the primary its autoprimary, with F<scripts/pdns_client>
+C<follow>, so a C<NOTIFY> of a zone that it does not hold yet makes the zone.
+C<bin/destroy> of the secondary takes all of that back from the primary.
+
+The primary issues the key before the secondary is up, so the first C<NOTIFY>
+of each zone reaches nobody.  So the file of the key also names each zone of
+the primary, and C<follow> makes each one a secondary zone.  pdns transfers
+them when it starts, before the postrun of the build asks for any of them.
+
+The secondary builds no zone of its own and holds none for an account.  It
+writes its records through its registrar, as any other guest does, for example
+to its primary as its C<authority>.
+So no registrar names a secondary as its C<authority>: the API of a secondary
+cannot write a zone.
+
+The recursor of the secondary forwards each zone that it holds to it, as the
+recursor of the primary does.  A timer, F<pdns-forwards.timer>, forwards a zone
+that arrives after the build within a minute.
+
 =cut
 
 use Text::Xslate;
@@ -143,6 +179,7 @@ use Provisioner::IPPool();
 use Provisioner::Recipe::nginx();
 use Provisioner::Utils();
 use Provisioner::Vars();
+use Trog::Utils();
 
 # The API socket as the host sees it.  pdns binds /api.sock inside its chroot,
 # which is this path from outside.
@@ -299,6 +336,13 @@ sub args {
 
             # Zones to forward to another resolver, as zone => address.
             forward_zones => { type => 'object', default => {} },
+
+            secondary_of => {
+                type        => 'string',
+                format      => 'hostname',
+                'x-uses'    => ['address'],
+                description => 'A guest of this installation that runs pdns, whose zones this guest serves as a secondary.  Unset, the default, makes this guest a primary of its own zones.  See "Secondaries".',
+            },
         },
     );
 }
@@ -415,10 +459,104 @@ sub token_path {
     return "/etc/lexicon/$name.token";
 }
 
+=head2 $recipe->grants($domain, %opts)
+
+The TSIG key that the primary issues to C<$domain>, where C<secondary_of>
+names that primary.  See L</Secondaries>.
+
+Returns the grant, as a list of one hash reference with C<recipe>, C<guest>,
+C<client> and C<secondary>, or an empty list.
+
+    my @grants = $recipe->grants( 'ns2.test.test', secondary_of => 'ns1.test.test' );
+
+=cut
+
+sub grants {
+    my ( $self, $domain, %opts ) = @_;
+
+    return unless defined $opts{secondary_of};
+    return { recipe => 'pdns', guest => Provisioner::Utils::dns_name( $opts{secondary_of} ), client => Provisioner::Utils::dns_name($domain), secondary => 1 };
+}
+
+=head2 $recipe->grant_terms($grant, %opts)
+
+For the grant of a secondary, C<address>: the address of the secondary, which
+the primary notifies and lets transfer its zones.  It is the address that the
+address database records for it.
+
+Returns C<address>, as a list of one pair, or an empty list for another grant.
+Dies when the address database has no address of the secondary.
+
+    my %terms = $recipe->grant_terms( { recipe => 'pdns', guest => 'ns1.test.test', client => 'ns2.test.test', secondary => 1 } );
+
+=cut
+
+sub grant_terms {
+    my ( $self, $grant, undef ) = @_;
+
+    return unless $grant->{secondary};
+    my $client  = $grant->{client};
+    my $address = Provisioner::IPPool::assignments()->{$client} // ( Provisioner::IPPool::guest_address($client) )[1];
+    die "$client is a secondary of $grant->{guest}, which notifies it at its address, and it has none yet.  Assign it one with bin/assign_ip.\n" unless defined $address;
+    return ( address => $address );
+}
+
+=head2 tsig_key_path(name)
+
+Where the secret of the TSIG key of the secondary C<$name> is, on the
+secondary.  See L</Secondaries>.
+
+=over 4
+
+=item name - Str - the secondary
+
+=back
+
+Returns Str, the path of the secret.
+
+    my $path = $recipe->tsig_key_path('ns2.test.test');
+
+=cut
+
+sub tsig_key_path {
+    my ( $self, $name ) = @_;
+    return "/etc/powerdns/tsig/$name.key";
+}
+
+=head2 $recipe->secondaries_of($guest, $conf)
+
+The guests whose C<secondary_of> names C<$guest>.  See L</Secondaries>.
+
+=over 4
+
+=item guest - Str - the primary
+
+=item conf - HashRef - optional: the configuration, that of L<Provisioner::Cookbook> by default
+
+=back
+
+Returns a list of Str, the names of the secondaries, sorted.
+
+    my @secondaries = $recipe->secondaries_of('ns1.test.test');
+
+=cut
+
+sub secondaries_of ( $, $guest, $conf = undef ) {
+    my $primary     = Provisioner::Utils::dns_name($guest);
+    my @secondaries = sort grep { local ($_) = $_; Provisioner::Utils::dns_name( Provisioner::Cookbook->domain_config( $_, $conf )->{pdns}{secondary_of} // q{} ) eq $primary } Provisioner::Cookbook->domains($conf);
+    return @secondaries;
+}
+
 =head2 $recipe->issue_grant($grant, %terms)
 
 The tokens that the guest of C<$grant> issues to its client, as C<issue_grant>
-in L<Provisioner::Recipe> says.  A grant to this recipe is one of two kinds.
+in L<Provisioner::Recipe> says.  A grant to this recipe is one of three kinds.
+
+With C<secondary>, the client is a secondary of the guest, and the file is the
+secret of its TSIG key, at C<tsig_key_path> of the client.  C<%terms> has the
+C<address> of the client.  The command is F<scripts/pdns_client> C<secondary>,
+which leaves the secret in that same path on the guest, for C<bin/provision> to
+take.  See L</Secondaries>.
 
 Without C<zones>, the guest holds the zone of the client, and the file is the
 token that writes the client and the names below it, at C<token_path> of the
@@ -455,6 +593,13 @@ sub issue_grant {
     my ( $self, $grant, %terms ) = @_;
     my ( $guest, $client ) = @{$grant}{qw{guest client}};
 
+    if ( $grant->{secondary} ) {
+        $self->checked_names( $guest, $client );
+        die "The address of the secondary $client, '" . ( $terms{address} // q{} ) . "', is not an address\n" unless Trog::Utils::is_ipv4( $terms{address} // q{} );
+        my $path = $self->tsig_key_path($client);
+        return ( $path => { issue => { guest => $guest, command => "$Provisioner::Vars::SCRIPT_DIR/pdns_client secondary $client $terms{address}", file => $path }, owner => 'root:root', mode => '0600' } );
+    }
+
     my %commands;
     if ( !$grant->{zones} ) {
         $self->checked_names( $guest, $client );
@@ -472,7 +617,8 @@ sub issue_grant {
 =head2 $recipe->revoke_grant($grant)
 
 How C<bin/destroy> takes C<$grant> back, as C<revoke_grant> in
-L<Provisioner::Recipe> says.  Without C<zones>, F<scripts/pdns_client>
+L<Provisioner::Recipe> says.  With C<secondary>, F<scripts/pdns_client>
+C<unsecondary> takes the zones back from the client, and its key.  Without C<zones>, F<scripts/pdns_client>
 C<release> deletes the zone of the client and its token.  With C<zones>,
 F<scripts/pdns_client> C<revoke> deletes the token of the client in each zone,
 and the zones stay.  It asks about every zone of the grant, because a token
@@ -499,6 +645,15 @@ sub revoke_grant {
     my ( $guest, $client ) = @{$grant}{qw{guest client}};
 
     my $replaced = "bin/provision replaces them when $client is built again";
+    if ( $grant->{secondary} ) {
+        $self->checked_names( $guest, $client );
+        return (
+            command => "$Provisioner::Vars::SCRIPT_DIR/pdns_client unsecondary $client",
+            doing   => "stop serving the zones to the secondary $client",
+            done    => "Stopped serving the zones to the secondary $client",
+            stays   => "its zones still name $client, notify it and let it transfer them.  Run pdns_client unsecondary $client there",
+        );
+    }
     if ( !$grant->{zones} ) {
         $self->checked_names( $guest, $client );
         return (
@@ -625,13 +780,27 @@ sub enrich {
     $opts{held_zones}      = \@held;
     $opts{held_nameserver} = "ns1.$server";
 
+    return %opts unless defined $opts{secondary_of};
+
+    # A secondary holds no zone of its own.  It takes the zones of its primary,
+    # which notifies it from the address that the address database records.
+    # See "Secondaries".
+    my $primary = Provisioner::Utils::dns_name( $opts{secondary_of} );
+    my ( $kind, $address ) = Provisioner::Utils::fleet_address( $primary, domain => $opts{domain}, ipmap => $opts{ipmap} );
+    die "$opts{domain} is a secondary of $primary, which has no address in the address database, and a secondary takes zones only from the address of its primary\n" unless $kind eq 'address' && Trog::Utils::is_ipv4($address);
+    $self->checked_names( $primary, Provisioner::Utils::dns_name( $opts{domain} ) );
+    $opts{held_zones}      = [];
+    $opts{primary_address} = $address;
+    $opts{secondary_name}  = Provisioner::Utils::dns_name( $opts{domain} );
+
     return %opts;
 }
 
 =head2 template_files()
 
 The zonefile, the configuration of the authoritative server and of the
-recursor, and the files of the API proxy.  It ignores the loaded recipes that
+recursor, the files of the API proxy, and the timer that forwards the new zones
+of a secondary.  It ignores the loaded recipes that
 the caller passes.
 
 Returns a map from each template to the file that it renders, as a list of
@@ -645,20 +814,22 @@ sub template_files {
     my ($self) = @_;
 
     return (
-        'pdns.zone.tt'          => 'zonefile',
-        'pdns.held_zones.tt'    => 'pdns-held-zones.sh',
-        'pdns.domain.tt'        => 'pdns-domain.conf',
-        'pdns.global.tt'        => 'pdns-global.conf',
-        'pdns.recursor.tt'      => 'pdns-recursor-domain.conf',
-        'pdns.recursor.lua.tt'  => 'pdns-recursor-domain.lua',
-        'pdns.rsyslog.tt'       => '10-powerdns.conf',
-        'pdns.api.tt'           => 'pdns-api.conf',
-        'pdns.acl.psgi.tt'      => 'pdns-acl.psgi',
-        'pdns.api_key.tt'       => 'pdns-api-key',
-        'pdns.acl.service.tt'   => 'pdns-acl.service',
-        'pdns.acl.nginx.tt'     => 'pdns-acl.nginx.conf',
-        'pdns.acl.dropin.tt'    => 'pdns-acl.dropin.conf',
-        'pdns.chroot.dropin.tt' => 'pdns-chroot.dropin.conf',
+        'pdns.zone.tt'             => 'zonefile',
+        'pdns.held_zones.tt'       => 'pdns-held-zones.sh',
+        'pdns.domain.tt'           => 'pdns-domain.conf',
+        'pdns.global.tt'           => 'pdns-global.conf',
+        'pdns.recursor.tt'         => 'pdns-recursor-domain.conf',
+        'pdns.recursor.lua.tt'     => 'pdns-recursor-domain.lua',
+        'pdns.rsyslog.tt'          => '10-powerdns.conf',
+        'pdns.api.tt'              => 'pdns-api.conf',
+        'pdns.acl.psgi.tt'         => 'pdns-acl.psgi',
+        'pdns.api_key.tt'          => 'pdns-api-key',
+        'pdns.acl.service.tt'      => 'pdns-acl.service',
+        'pdns.acl.nginx.tt'        => 'pdns-acl.nginx.conf',
+        'pdns.acl.dropin.tt'       => 'pdns-acl.dropin.conf',
+        'pdns.chroot.dropin.tt'    => 'pdns-chroot.dropin.conf',
+        'pdns.forwards.service.tt' => 'pdns-forwards.service',
+        'pdns.forwards.timer.tt'   => 'pdns-forwards.timer',
     );
 }
 

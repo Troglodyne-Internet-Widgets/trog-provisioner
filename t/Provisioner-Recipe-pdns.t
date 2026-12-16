@@ -355,6 +355,68 @@ subtest 'a zone that an account names this guest the authority of is built here,
     is_deeply( { $recipe->()->validate( %opts, domain => "web.$DOMAIN", ipmap => { "web.$DOMAIN" => '192.0.2.50' } ) }->{held_zones}, [], 'and a domain layered onto this guest builds none of them again' );
 };
 
+subtest 'a secondary takes the zones of its primary, with a key that the primary issues' => sub {
+    my $primary   = "ns1.$DOMAIN";
+    my $secondary = "ns2.$DOMAIN";
+    my $recipe    = Provisioner::Cookbook->load('pdns');
+    my $pool      = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( assignments => sub { return { $secondary => '192.0.2.54' } } );
+
+    is_deeply( [ $recipe->grants( $primary, %VARS ) ], [], 'a primary holds no grant of its own' );
+    my ($grant) = $recipe->grants( $secondary, secondary_of => $primary );
+    is_deeply( $grant,                           { recipe  => 'pdns', guest => $primary, client => $secondary, secondary => 1 }, 'a secondary holds one from its primary' );
+    is_deeply( { $recipe->grant_terms($grant) }, { address => '192.0.2.54' },                                                    'at the address that the address database records for it' );
+
+    my %files = $recipe->issue_grant( $grant, address => '192.0.2.54' );
+    my $key   = $files{ $recipe->tsig_key_path($secondary) };
+    ok( $key, 'the grant is the TSIG key of the secondary' ) or return;
+    is( $key->{issue}{command},                       "/root/bin/pdns_client secondary $secondary 192.0.2.54", 'which pdns_client makes on the primary' );
+    is( $key->{issue}{file},                          $recipe->tsig_key_path($secondary),                      'and leaves in a file there, not on its output' );
+    is( $key->{mode},                                 '0600',                                                  'which only root reads on the secondary' );
+    is( { $recipe->revoke_grant($grant) }->{command}, "/root/bin/pdns_client unsecondary $secondary",          'and bin/destroy takes the zones back' );
+    like( Test::Fatal::exception { $recipe->issue_grant( $grant, address => '192.0.2.54;reboot' ) }, qr/not[ ]an[ ]address/, 'an address that is not one never reaches the shell of root' );
+
+    $pool->redefine( assignments   => sub { return {} } );
+    $pool->redefine( guest_address => sub { return } );
+    like( Test::Fatal::exception { $recipe->grant_terms($grant) }, qr/has[ ]none[ ]yet/, 'and a secondary with no address is refused' );
+
+    my $fresh = sub {
+        return Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' )->new(
+            template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+            output_dir    => tempdir( CLEANUP => 1 ),
+            distro        => 'ubuntu',
+        );
+    };
+    my %opts     = ( %VARS, api_key => 'a-key', domain => $secondary, secondary_of => $primary, script_dir => '/root/bin', ipmap => { $primary => '192.0.2.53', $secondary => '192.0.2.54' } );
+    my %enriched = $fresh->()->validate(%opts);
+    is( $enriched{primary_address}, '192.0.2.53', 'it takes zones from the address of its primary' );
+    is_deeply( $enriched{held_zones}, [], 'and holds no zone for an account' );
+    like( Test::Fatal::exception { $fresh->()->validate( %opts, ipmap => {} ) }, qr/no[ ]address/, 'and a primary with no address is refused' );
+
+    my $fragment = $fresh->()->render(%opts);
+    ok( ( grep { $_ eq "/root/bin/pdns_client follow 192.0.2.53 $secondary" } split m/\n/, $fragment ), 'the build makes the primary its autoprimary' );
+    unlike( $fragment, qr/zone2sql/,             'and builds no zone' );
+    unlike( $fragment, qr/pdns_client[ ]own/,    'and makes no token for a zone that it does not write' );
+    unlike( $fragment, qr/pdns_client[ ]notify/, 'and notifies nobody' );
+    like( $fresh->()->render_file( 'files/pdns.global.tt', %opts ), qr/^secondary=yes\nautosecondary=yes$/m, 'pdns takes zones from an autoprimary' );
+
+    # t/recipes.t compiles the guest test of a primary.  This is the other half.
+    my $test = $fresh->()->render_file( 'tests/pdns.tt', %opts );
+    my $err;
+    IPC::Run3::run3( [ $^X, '-c', '-' ], \$test, \undef, \$err );
+    is( $? >> 8, 0, 'and the guest test of a secondary compiles' ) or diag $err;
+
+    my $primary_fragment = $fresh->()->render( %VARS, api_key => 'a-key', script_dir => '/root/bin' );
+    like( $primary_fragment,                                        qr{^/root/bin/pdns_client[ ]serve$}m,                      'a primary gives each zone to its secondaries when it builds' );
+    like( $primary_fragment,                                        qr{queue_postrun_task[ ]/root/bin/pdns_client[ ]notify$}m, 'and notifies them once pdns is up' );
+    like( $fresh->()->render_file( 'files/pdns.global.tt', %VARS ), qr/^primary=yes$/m,                                        'pdns notifies the secondaries of a primary zone' );
+
+    my $conf = Test::MockModule->new('Provisioner::Cookbook');
+    $conf->redefine( domains       => sub { return ( $primary, $secondary, "other.$DOMAIN" ) } );
+    $conf->redefine( domain_config => sub { my ( undef, $domain ) = @_; return $domain eq $secondary ? { pdns => { secondary_of => "\U$primary" } } : {} } );
+    is_deeply( [ $recipe->secondaries_of($primary) ], [$secondary], 'secondaries_of finds the secondary, however it spells its primary' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();

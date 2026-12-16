@@ -42,6 +42,62 @@ like($domain_conf, qr{^gsqlite3-database=/zones\.db$}m,
 my $zonedb = '/var/spool/powerdns/zones.db';
 ok(-s $zonedb, 'which is /var/spool/powerdns/zones.db on the host');
 
+[% IF secondary_of -%]
+# A secondary holds the zones of its primary, and builds none.  See
+# "Secondaries" in Provisioner::Recipe::pdns.
+my $global = do { local (@ARGV, $/) = '/etc/powerdns/pdns.d/00-global.conf'; <> } // '';
+like($global, qr/^secondary=yes$/m,     'pdns is a secondary') or diag $global;
+like($global, qr/^autosecondary=yes$/m, 'and makes a zone that its primary notifies it of') or diag $global;
+
+my $autoprimary = `sqlite3 -batch '$zonedb' "SELECT nameserver FROM supermasters WHERE ip = '[% primary_address %]'" 2>&1`;
+is($autoprimary, "[% secondary_name %]\n", 'its primary at [% primary_address %] is its autoprimary, for the name of this guest') or diag $autoprimary;
+my $keys = `sqlite3 -batch '$zonedb' "SELECT COUNT(*) FROM tsigkeys WHERE name = '[% secondary_name %]'" 2>&1`;
+is($keys, "1\n", 'with the TSIG key that its primary issued') or diag $keys;
+
+# The serial of $zone that $server answers, or nothing.
+sub serial_at {
+    my ($server, $port, $zone) = @_;
+    my $soa = `dig +short +norec +time=3 +tries=1 -p $port \@$server '$zone' SOA 2>/dev/null`;
+    return (split ' ', $soa)[2];
+}
+
+# pdns transfers each zone that the primary named when it issued the key, once
+# it starts.  So wait for the transfers, rather than for a fixed time.
+my ( @copies, @behind );
+for my $try (1 .. 60) {
+    @copies = grep { m/\S/ } split m/\n/, `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type = 'SLAVE'" 2>&1`;
+    @behind = grep { my $here = serial_at('127.0.0.1', 2500, $_); !defined $here || $here ne (serial_at('[% primary_address %]', 53, $_) // '') } @copies;
+    last if @copies && !@behind;
+    sleep 2;
+}
+my $copies = `sqlite3 -batch '$zonedb' "SELECT COUNT(*) FROM domains WHERE type = 'SLAVE'" 2>&1`;
+chomp $copies;
+ok($copies =~ m/^[0-9]+$/ && $copies > 0, "it holds the zones of its primary ($copies)") or diag $copies;
+ok(@copies && !@behind, 'and serves each at the serial that its primary serves') or diag "behind its primary: @behind";
+
+# A zone that arrives after the build is forwarded too.
+my $timer = `systemctl is-active pdns-forwards.timer 2>&1`;
+chomp $timer;
+is($timer, 'active', 'the recursor learns of each new zone from a timer');
+[% ELSE -%]
+# The secondaries that pdns_client secondary added, each "name address".
+my @secondaries;
+if ( open( my $fh, '<', '/var/spool/powerdns/secondaries' ) ) {
+    @secondaries = map { [ split ' ' ] } grep { m/\S/ } <$fh>;
+    close $fh;
+}
+my $global = do { local (@ARGV, $/) = '/etc/powerdns/pdns.d/00-global.conf'; <> } // '';
+like($global, qr/^primary=yes$/m, 'pdns is a primary, which notifies its secondaries') or diag $global;
+SKIP: {
+    skip 'this guest has no secondary', 2 unless @secondaries;
+    my $native = `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type <> 'MASTER'" 2>&1`;
+    is($native, '', 'every zone is a primary zone, which pdns notifies a secondary of') or diag $native;
+    foreach my $secondary (@secondaries) {
+        my $without = `sqlite3 -batch '$zonedb' "SELECT name FROM domains d WHERE NOT EXISTS (SELECT 1 FROM domainmetadata m WHERE m.domain_id = d.id AND m.kind = 'ALSO-NOTIFY' AND m.content = '$secondary->[1]')" 2>&1`;
+        is($without, '', "and notifies $secondary->[0] of each") or diag $without;
+    }
+}
+
 # The database must answer for this domain, whether a first build loaded it
 # from the zonefile or a rebuild restored it.  The guard on the zone load can
 # break the rebuild case.
@@ -68,6 +124,7 @@ SKIP: {
         "the live database kept the $was records the salvage had (it has $now)")
         or diag "salvage at $salvaged was never restored into $zonedb";
 }
+[% END -%]
 
 # The API socket, which lexicon uses.
 my $api = do { local (@ARGV, $/) = '/etc/powerdns/pdns.d/api.conf'; <> } // '';
@@ -121,6 +178,10 @@ my $shortcut = do { local (@ARGV, $/) = '/opt/lexicon/[% domain %]'; <> } // '';
 # the registrar holds the zone, neither the shortcut nor the hook uses this
 # server, though the guest still makes a token for its zone here.
 my $through_here = $shortcut =~ m/^export LEXICON_POWERDNS_/m;
+[% IF secondary_of -%]
+# A secondary writes its own records on its primary, and makes no token here.
+$through_here = 0;
+[% END -%]
 SKIP: {
     skip 'this domain writes its records through another provider', 6 unless $through_here;
 
@@ -153,8 +214,10 @@ like($recursor_conf, qr{^forward-zones-file=\Q$zones_file\E}m,
     'the recursor is pointed at a forward zones file') or diag $recursor_conf;
 ok(-f $zones_file, 'and that file exists');
 
+[% IF !secondary_of -%]
 like($zones, qr/^\Q[% domain %]\E=127\.0\.0\.1:2500$/m,
     'this domain forwards to the authoritative server on 2500') or diag $zones;
+[% END -%]
 
 # Every zone that the authoritative server holds, the zones of other guests
 # among them, is one that the recursor answers for.  Otherwise the CA of this
@@ -258,6 +321,7 @@ foreach my $fragment (qw{00-global.conf sqlite.conf api.conf}) {
 my $ports = `ss -lnup 2>/dev/null`;
 like($ports, qr/127\.0\.0\.1:2500/, 'pdns is on the port the recipe puts it on') or diag $ports;
 
+[% IF !secondary_of -%]
 # The zonefile as pdns loaded it.  $ORIGIN is this domain, so a name written
 # without a trailing dot gets the origin again, and an alias is already the
 # whole name.
@@ -305,6 +369,7 @@ foreach my $name (qw([% FOREACH name IN address_names %][% name %] [% END %])) {
 my $status = `dig \@127.0.0.1 -p 53 '[% domain %]' SOA 2>&1`;
 like($status, qr/status: NOERROR/, 'the recursor answers for our own zone, rather than failing to validate it')
     or diag $status;
+[% END -%]
 
 # The anchor is per zone, so a zone that fails validation still gets SERVFAIL.
 my $bogus = `dig \@127.0.0.1 -p 53 dnssec-failed.org A 2>&1`;
