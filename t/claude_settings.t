@@ -196,6 +196,29 @@ subtest 'instructions: a CLAUDE.md that is missing or has no last newline' => su
     is( read_file("$bare/CLAUDE.md"), "\@RTK.md\n\@OPERATOR.md\n", 'and the import goes on a line of its own after a last line with no newline' );
 };
 
+subtest 'instructions: a name puts the fragment in that file, beside the instructions of the operator' => sub {
+    my $dir = claude_dir("\@RTK.md\n");
+    write_file( "$dir/claude.WORKTREES.md", "# Worktrees\n" );
+    write_file( "$dir/claude.CLAUDE.md",    $RULES );
+
+    is( run( 'instructions', "$dir/claude.WORKTREES.md", "$dir/CLAUDE.md", 'WORKTREES.md' ), 0, 'exits 0' );
+    run( 'instructions', "$dir/claude.CLAUDE.md", "$dir/CLAUDE.md" );
+    run( 'instructions', "$dir/claude.WORKTREES.md", "$dir/CLAUDE.md", 'WORKTREES.md' );
+
+    is( read_file("$dir/WORKTREES.md"), "# Worktrees\n",                             'WORKTREES.md holds its fragment' );
+    is( read_file("$dir/OPERATOR.md"),  $RULES,                                      'OPERATOR.md still holds the other' );
+    is( read_file("$dir/CLAUDE.md"),    "\@RTK.md\n\@WORKTREES.md\n\@OPERATOR.md\n", 'and CLAUDE.md imports each once' );
+};
+
+subtest 'instructions: a name with a directory in it is refused' => sub {
+    my $dir = claude_dir("\@RTK.md\n");
+    write_file( "$dir/claude.CLAUDE.md", $RULES );
+
+    like( exception { run( 'instructions', "$dir/claude.CLAUDE.md", "$dir/CLAUDE.md", '../elsewhere.md' ) }, qr/no[ ]directory/, 'one that climbs out' );
+    like( exception { run( 'instructions', "$dir/claude.CLAUDE.md", "$dir/CLAUDE.md", '..' ) },              qr/no[ ]directory/, 'the parent itself' );
+    is( read_file("$dir/CLAUDE.md"), "\@RTK.md\n", 'and CLAUDE.md stays as it was' );
+};
+
 subtest 'instructions: a rewrite keeps the mode of CLAUDE.md' => sub {
     my $dir = claude_dir("\@RTK.md\n");
     chmod 0640, "$dir/CLAUDE.md" or BAIL_OUT("Cannot chmod: $!");
@@ -221,6 +244,8 @@ subtest 'it wants a command it knows and both paths' => sub {
     like( exception { run( 'auto-mode', 'only-one' ) }, qr/usage:/, 'one path is a usage error' );
     like( exception { run(qw{bogus a b}) },             qr/usage:/, 'so is a command it does not know' );
     like( exception { run( 'add-repos', q{}, 'b' ) },   qr/usage:/, 'and an empty path' );
+    like( exception { run(qw{auto-mode a b c}) },       qr/usage:/, 'and a name for a command that takes none' );
+    like( exception { run(qw{instructions a b c d}) },  qr/usage:/, 'and a second name' );
 };
 
 done_testing();

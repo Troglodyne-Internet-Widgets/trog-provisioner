@@ -230,6 +230,17 @@ F<CLAUDE.md> keeps both.  A domain with no such file gets no F<OPERATOR.md>.
 If you delete the file later, a guest that already has F<OPERATOR.md> keeps it
 until the guest is built again.
 
+=head2 WORKTREES
+
+Every home of an agent also gets F<.claude/WORKTREES.md>, which its
+F<CLAUDE.md> imports as it imports F<OPERATOR.md>.  The recipe ships this file,
+because it follows from the guest and not from the operator.  Every session on
+a guest gets the same checkouts, so two sessions in one checkout edit and commit
+over each other.  The file tells an agent to do all of its work in a git
+worktree of its own, to leave the main checkout alone, and to remove the
+worktree after its branch merges.  A run of App::Clod already starts in a
+worktree, and the file tells the agent to work there.
+
 =head2 RTK
 
 L<rtk|https://github.com/rtk-ai/rtk> filters the output of a shell command
@@ -489,7 +500,8 @@ sub cache_classes {
 =head2 $recipe->template_files()
 
 The settings, the settings of the restricted agent, the two scripts of tmux
-and of the status line, and the configuration of tmux, the same on every guest.
+and of the status line, the configuration of tmux, and the rule about
+worktrees, the same on every guest.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -505,6 +517,7 @@ sub template_files {
         'claude.tmux-state.sh.tt'            => 'claude-tmux-state',
         'claude.statusline.sh.tt'            => 'claude-statusline',
         'claude.tmux.conf.tt'                => 'claude.tmux.conf',
+        'claude.WORKTREES.md.tt'             => 'claude.WORKTREES.md',
     );
 }
 
