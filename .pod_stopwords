@@ -169,6 +169,7 @@ VPN
 VPNs
 WAL
 Whitespace
+WORKTREES
 XFS
 Xslate
 YAML
@@ -552,6 +553,7 @@ webmail
 websocket
 whitespace
 worktree
+worktrees
 www
 yaml
 zonediff

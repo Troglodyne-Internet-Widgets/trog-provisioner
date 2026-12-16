@@ -147,6 +147,27 @@ subtest 'the instructions of the operator go into each home, after rtk and befor
     ok( $at{rinit} < $at{restricted} && $at{restricted} < $at{rchown}, 'and the same in the home of the restricted agent' )     or diag explain \%at;
 };
 
+subtest 'the rule about worktrees goes into each home, whatever the operator gives' => sub {
+    my %files = recipe()->template_files();
+    is( $files{'claude.WORKTREES.md.tt'}, 'claude.WORKTREES.md', 'the recipe renders it into the configuration directory' );
+
+    my $said       = recipe()->render( %G, restricted_user => 'test-agent' );
+    my $domain     = q{/root/bin/claude_settings instructions claude.WORKTREES.md '/opt/domains/agent.test.test/.claude/CLAUDE.md' WORKTREES.md};
+    my $restricted = q{/root/bin/claude_settings instructions claude.WORKTREES.md '/opt/domains/agent.test.test/agents/test-agent/.claude/CLAUDE.md' WORKTREES.md};
+    my %at         = (
+        domain     => index( $said, $domain ),
+        restricted => index( $said, $restricted ),
+        init       => index( $said, q{HOME='/opt/domains/agent.test.test' rtk init} ),
+        chown      => index( $said, q{chown -R 'agent:someadmin'} ),
+        rinit      => index( $said, q{HOME='/opt/domains/agent.test.test/agents/test-agent' rtk init} ),
+        rchown     => index( $said, q{chown -R 'test-agent:test-agent'} ),
+    );
+    ok( $at{domain} >= 0, 'as WORKTREES.md, into the CLAUDE.md of the home of the domain' )           or diag $said;
+    ok( $at{restricted} >= 0, 'and of the restricted agent' )                                         or diag $said;
+    ok( $at{init} < $at{domain} && $at{domain} < $at{chown}, 'after rtk init, and before the chown' ) or diag explain \%at;
+    ok( $at{rinit} < $at{restricted} && $at{restricted} < $at{rchown}, 'in both homes' )              or diag explain \%at;
+};
+
 subtest 'where it fetches from, and what the cache keeps' => sub {
     my @hosts = recipe()->fetch_hosts();
     ok( ( grep { $_ eq 'github.com' } @hosts ), 'the release comes from GitHub' );

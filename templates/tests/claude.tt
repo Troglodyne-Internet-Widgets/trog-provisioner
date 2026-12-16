@@ -123,6 +123,14 @@ SKIP: {
     ok((grep { $_ eq '@RTK.md' } @imports), 'and still imports RTK.md') or diag "imports: @imports";
 }
 
+# The rule about worktrees, which the recipe gives every guest.
+{
+    my $rule    = do { local (@ARGV, $/) = "$home/.claude/WORKTREES.md"; <> } // '';
+    like($rule, qr/\A# Worktrees\n/, 'WORKTREES.md holds the rule about worktrees');
+    my @imports = grep { m/^@/ } split m/\n/, do { local (@ARGV, $/) = "$home/.claude/CLAUDE.md"; <> } // '';
+    is(scalar(grep { $_ eq '@WORKTREES.md' } @imports), 1, 'and CLAUDE.md imports it once') or diag "imports: @imports";
+}
+
 # The status line runs as Claude Code runs it, with JSON on standard input.
 # Two lines say that jq and bash are there and that the script parsed.
 {
@@ -194,6 +202,10 @@ SKIP: {
         my @missing = missing_plugins('[% restricted_user %]', $restricted, $rconf);
         is_deeply(\@missing, [], 'and claude says that each of its plugins is installed');
     }
+
+    my $rworktrees = do { local (@ARGV, $/) = "$restricted/.claude/CLAUDE.md"; <> } // '';
+    ok((grep { $_ eq '@WORKTREES.md' } split m/\n/, $rworktrees), 'its CLAUDE.md imports the rule about worktrees too') or diag $rworktrees;
+    ok(-s "$restricted/.claude/WORKTREES.md", 'which is in its home');
 
     SKIP: {
         skip 'this domain has no instructions of the operator', 1 unless -e $instructions_path;

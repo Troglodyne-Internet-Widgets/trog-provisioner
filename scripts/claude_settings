@@ -17,7 +17,7 @@ use List::Util     ();
 my $USAGE = <<'EOF';
 usage: claude_settings auto-mode FRAGMENT SETTINGS
        claude_settings add-repos BASEDIR SETTINGS
-       claude_settings instructions FRAGMENT CLAUDE_MD
+       claude_settings instructions FRAGMENT CLAUDE_MD [NAME]
 EOF
 
 =head1 NAME
@@ -29,7 +29,7 @@ Code
 
     claude_settings auto-mode FRAGMENT SETTINGS
     claude_settings add-repos BASEDIR SETTINGS
-    claude_settings instructions FRAGMENT CLAUDE_MD
+    claude_settings instructions FRAGMENT CLAUDE_MD [NAME]
 
 C<SETTINGS> is the settings file to change.  Every key that the command does
 not name stays as it was.  The file keeps its owner and its mode.
@@ -44,10 +44,11 @@ agent can read and write each of them, from wherever its session starts.  It
 does not load their skills, which needs C<--add-dir>.  The directories that
 are there already stay.
 
-C<instructions> copies C<FRAGMENT>, instructions in markdown, to
-F<OPERATOR.md> beside C<CLAUDE_MD>, the global F<CLAUDE.md> of a home.  Then
-it adds the line C<@OPERATOR.md> to C<CLAUDE_MD>, which imports the file into
-every session, unless that line is there already.  It makes C<CLAUDE_MD> if
+C<instructions> copies C<FRAGMENT>, instructions in markdown, to C<NAME> beside
+C<CLAUDE_MD>, the global F<CLAUDE.md> of a home.  C<NAME> is a file name, and
+F<OPERATOR.md> when it is not given.  Then it adds the line C<@NAME> to
+C<CLAUDE_MD>, which imports the file into every session, unless that line is
+there already.  It makes C<CLAUDE_MD> if
 there is none, and keeps every other line of it.  If C<FRAGMENT> does not
 exist, it changes nothing and exits 0.
 
@@ -73,7 +74,8 @@ sub main {
     my ( $command, @args ) = @_;
 
     my $run = $COMMANDS{ $command // q{} };
-    die $USAGE if !$run || @args != 2 || List::Util::any { $_ eq q{} } @args;
+    my $max = ( $command          // q{} ) eq 'instructions' ? 3 : 2;
+    die $USAGE if !$run || @args < 2 || @args > $max || List::Util::any { $_ eq q{} } @args;
 
     return $run->(@args);
 }
@@ -132,20 +134,24 @@ sub add_repos {
     return 0;
 }
 
-=head2 $exit = instructions($fragment_file, $claude_md)
+=head2 $exit = instructions($fragment_file, $claude_md, $name)
 
-The C<instructions> command.
+The C<instructions> command.  Dies if C<$name> has a directory in it.
 
 =cut
 
 sub instructions {
-    my ( $fragment_file, $claude_md ) = @_;
+    my ( $fragment_file, $claude_md, $name ) = @_;
+    $name //= $OPERATOR;
+
+    # A name with a directory in it imports a file from somewhere else.
+    die "$name must be the name of a file, with no directory.\n" if basename($name) ne $name || $name eq '..';
 
     return 0 unless -e $fragment_file;
 
-    write_text( dirname($claude_md) . "/$OPERATOR", read_text($fragment_file) );
+    write_text( dirname($claude_md) . "/$name", read_text($fragment_file) );
 
-    my $import = "\@$OPERATOR";
+    my $import = "\@$name";
     my $text   = -e $claude_md ? read_text($claude_md) : q{};
     return 0 if List::Util::any { $_ eq $import } split /\n/, $text;
 
