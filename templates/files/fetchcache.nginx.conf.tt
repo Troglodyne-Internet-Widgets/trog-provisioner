@@ -168,7 +168,7 @@ server {
             set $fetchcache_location "https://$fetchcache_via$fetchcache_location";
         }
         set $fetchcache_next "";
-        if ($fetchcache_location ~ "^https://([A-Za-z0-9.-]+)(?::443)?(?:[/?#]|$)") {
+        if ($fetchcache_location ~ "^https://([[:alnum:].-]+)(?::443)?(?:[/?#]|$)") {
             set $fetchcache_next $1;
         }
         if ($fetchcache_next ~ "^[0-9.]+$") {
