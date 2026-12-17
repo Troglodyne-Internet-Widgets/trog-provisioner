@@ -27,6 +27,8 @@ use Test::Fatal      qw{exception};
 
 # Because Config::Simple is incompatible with Test::MockFile
 use File::Temp;
+use File::Path qw{make_path};
+use IPC::Run3  ();
 
 # None of the modules below are called from this file, and all of them have to be
 # here: anything that opens a file has to be compiled before Test::MockFile
@@ -443,6 +445,29 @@ subtest 'a salvage hides what the recipe keeps on its own' => sub {
         hide        => ['/data/gogs.db'],
     );
     is_deeply( $guest->{fetched}{hide}, ['/data/gogs.db'], 'the fetch hides the database' );
+};
+
+# The question that salvage_path asks the guest, run here as sh, on real trees.
+# A new homeserver holds only its signing key, which the fetch skips, and its
+# database, which it hides.  So the fetch takes nothing, and that is no gap.
+subtest 'the guest is asked for what the fetch would take, not for any file' => sub {
+    my $tree = "$salvage_root/question";
+    make_path("$tree/media");
+    foreach my $name (qw{homeserver.db homeserver.db-wal homeserver.signing.key}) {
+        open( my $fh, '>', "$tree/$name" ) or die "Could not write $tree/$name: $!";
+        close($fh)                         or die "Could not close $tree/$name: $!";
+    }
+    my $ask = sub (@patterns) {
+        IPC::Run3::run3( [ Trog::Provisioner::Config::Generator::salvage_gap_question( $tree, @patterns ) ], \undef, \my $out, \my $err );
+        return $? >> 8;
+    };
+
+    is( $ask->(qw{homeserver.signing.key /homeserver.db /homeserver.db-wal}), 1, 'a tree that holds only what the fetch skips and hides holds nothing to fetch' );
+    is( $ask->(qw{homeserver.signing.key /homeserver.db}),                    0, 'but a file that the fetch would take is there to fetch' );
+    is( $ask->(),                                                             0, 'and so is any file, when the fetch skips nothing' );
+
+    IPC::Run3::run3( [ Trog::Provisioner::Config::Generator::salvage_gap_question("$salvage_root/not-there") ], \undef, \my $out, \my $err );
+    is( $? >> 8, 1, 'a path that is not there holds nothing' );
 };
 
 subtest 'an empty tree of directories is not a salvage' => sub {
