@@ -1,3 +1,8 @@
+[%# The live spool, which this recipe salvaged before it took a copy of
+    zones.db instead.  The data directory still sends it, and it holds the
+    keys of the zones, so it does not stay in the directory of the service
+    user.  See remote_files in Provisioner::Recipe::pdns. -%]
+rm -rf '[% install_dir %]/[% domain %]/pdns'
 [%# One line in forward-zones-file, not a fragment in recursor.d.  The
     recursor refuses a file in recursor.d that uses `forward-zones+=`, and says
     it "could not be parsed". -%]
@@ -45,8 +50,11 @@ rm -f pdns-forwards.service pdns-forwards.timer
     the zones above, and the zones of other guests that a build before this one
     made.  Before the restart of the recursor below.  See pdns_client. -%]
 [% script_dir %]/pdns_client forwards
+[%# u=rwX,g=rwX and not 0775: the X leaves zones.db without an execute bit,
+    and o= keeps the keys of the zones in it from other users.  The pdns group
+    still writes everywhere in the chroot. -%]
 chown -R pdns:pdns /var/spool/powerdns
-chmod -R 0775 /var/spool/powerdns
+chmod -R u=rwX,g=rwX,o= /var/spool/powerdns
 [%# pdns binds its control socket and its API socket as root, before it
     chroots and drops to setuid.  The unit does not grant CAP_DAC_OVERRIDE, so
     root cannot write into a directory that pdns owns with no access for

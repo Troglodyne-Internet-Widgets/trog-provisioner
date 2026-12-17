@@ -198,9 +198,11 @@ When this guest is built again from nothing, it keeps these:
 
 =over 4
 
-=item * The zones, with every record that lexicon or a person wrote.  The
-spool of pdns, with F<zones.db>, comes down whole, and goes back before the
-schema is applied.  See C<remote_files>.
+=item * The zones, with every record that lexicon or a person wrote, in
+F</var/spool/powerdns/zones.db>.  The database goes back before the global
+fragment applies the schema, which it applies only to a database that has
+none.  A zone that the build loads from its zonefile is loaded only into a
+database that does not hold it yet.
 
 =item * The tokens and their grants, in F</var/lib/pdns-acl/acl.db>.  So each
 client keeps writing its records with the token that it has, and a token made
@@ -212,14 +214,18 @@ It does not keep the key of the API, unless C<api_key> sets one.  The guest
 makes a new key, and the proxy presents it.  No client holds the key, so no
 client notices.
 
-C<%KEPT> in this module names each path that is kept besides the spool, with
-its owner and its mode.  To keep another, add one line there.
-C<remote_prepare> copies each of them into F</var/spool/salvage/pdns>, which
-the salvage fetches.  C<restores> puts each back from there, in the C<data>
-target, before this recipe starts the proxy.  A restore does nothing on a guest
-that already has the database.  See C<restores> in L<Provisioner::Recipe>.
+The rest of the spool is not kept, because each build makes it again: the
+zonefile and the SQL of each domain, F<run/>, and the sockets of pdns.
 
-The database holds the tokens, so its copy is private wherever it is:
+C<%KEPT> in this module names each path that is kept, with its owner and its
+mode.  To keep another, add one line there.  C<remote_prepare> copies each of
+them into F</var/spool/salvage/pdns>, which the salvage fetches.  C<restores>
+puts each back from there, in the C<data> target, before this recipe starts
+pdns or the proxy.  A restore does nothing on a guest that already has the
+database.  See C<restores> in L<Provisioner::Recipe>.
+
+Both databases hold secrets: the tokens, and the keys of zones that pdns signs
+or that a transfer uses.  So each copy is private wherever it is:
 
 =over 4
 
@@ -228,13 +234,14 @@ modes C<0700> and C<0600>.
 
 =item * The fetch keeps those modes in the data directory of the domain on this
 machine, and in any backup of the guest.  The backup recipe serves the stage as
-one target, and it is as fresh as the last salvage.
+the target C<pdns1>, and it is as fresh as the last salvage.
 
-=item * On the new guest, the copy passes through the domain directory, as
+=item * On the new guest, each copy passes through the domain directory, as
 every salvage does.  The C<data> target gives that directory to the service
-user, and then at once moves the copy to F</var/lib/pdns-acl>, owned by
-C<pdns> with the mode C<0600>.  If the guest already has a database, the
-C<data> target deletes the copy instead of leaving it there.
+user, and then at once moves each copy to its path, owned by C<pdns>, with the
+mode C<0600> for the tokens and C<0660> for the zones.  If the guest already
+has a database, the C<data> target deletes the copy instead of leaving it
+there.
 
 =back
 
@@ -273,19 +280,18 @@ our $PROXY_SOCKET = '/run/pdns-acl/proxy.sock';
 # file for each, which the vhost of the API includes.  See "The API proxy".
 our $API_CLIENTS_DIR = '/etc/nginx/pdns-api-clients';
 
-# The state of the guest, beside the spool, that survives a rebuild.  See "What
-# survives a rebuild".  Each entry is the name of its copy in the salvage, and
+# The state of the guest that survives a rebuild.  See "What survives a
+# rebuild".  Each entry is the name of its copy in the salvage, and
 # the path, owner and mode of the state.  sqlite says that the path is an SQLite
 # database, which .backup copies.  private says that the copy must not stay
 # behind in the domain directory.  To keep another path, add one line here.
 our %KEPT = (
-    'acl.db' => { path => '/var/lib/pdns-acl/acl.db', owner => 'pdns:pdns', mode => '0600', sqlite => 1, private => 1 },
+    'acl.db'   => { path => '/var/lib/pdns-acl/acl.db',     owner => 'pdns:pdns', mode => '0600', sqlite => 1, private => 1 },
+    'zones.db' => { path => '/var/spool/powerdns/zones.db', owner => 'pdns:pdns', mode => '0660', sqlite => 1, private => 1 },
 );
 
 # Where remote_prepare copies what %KEPT names, and where it lands in the
-# salvage.  Only root can open it.  A path after /var/spool/powerdns, because
-# the backup recipe numbers its targets in the sorted order of remote_files.
-# So the target of the spool keeps its name, and its history.
+# salvage.  Only root can open it.
 our $STAGE_DIR = '/var/spool/salvage/pdns';
 our $SALVAGED  = 'pdns-salvage';
 
@@ -1003,8 +1009,8 @@ sub template_files {
 
 =head2 $recipe->restores(%opts)
 
-The spool of pdns, and each path of C<%KEPT> from its copy in the salvage.
-See L</What survives a rebuild>.
+Each path of C<%KEPT>, from its copy in the salvage.  See L</What survives a
+rebuild>.
 
 =over 4
 
@@ -1032,12 +1038,7 @@ sub restores {
         };
     }
 
-    return (
-        # The whole spool, because pdns opens everything relative to its
-        # chroot.  0775, because the pdns group needs to write in the chroot.
-        '/var/spool/powerdns' => { from => "$install_dir/$domain/pdns", owner => 'pdns:pdns', mode => '0775' },
-        %kept,
-    );
+    return %kept;
 }
 
 =head2 $recipe->remote_prepare()
@@ -1103,7 +1104,8 @@ sub remote_prepare {
 
 =head2 $recipe->remote_files()
 
-The spool of pdns, and C<$STAGE_DIR>, which C<remote_prepare> fills.
+C<$STAGE_DIR>, which C<remote_prepare> fills.  See L</What survives a
+rebuild>.
 
 Returns a list of pairs, from each directory on the guest to where it lands
 in the salvage.
@@ -1114,24 +1116,11 @@ in the salvage.
 
 sub remote_files {
     my ( $self, undef, undef ) = @_;
-    return (
-        # The copies that remote_prepare makes.  See "What survives a rebuild".
-        "$STAGE_DIR/" => "$SALVAGED/",
 
-        # The sqlite database that holds every zone record of the guest.  After
-        # a provision it differs from the zonefile, because lexicon writes the
-        # DCV records into it, and people add records by hand.  A rebuild that
-        # starts from the zonefile loses them.
-        #
-        # The whole spool comes down, because pdns opens everything relative to
-        # its chroot.  The data target puts it back through restores, before
-        # the global fragment applies the schema.
-        #
-        # One zones.db serves every domain on the guest, so only one salvage
-        # can go back.  The salvages of the other domains stay in their domain
-        # directories, and the guest test reports it.
-        '/var/spool/powerdns/' => 'pdns/',
-    );
+    # Not the spool, which pdns writes while rsync reads it, so zones.db and its
+    # log come down from different moments.  remote_prepare copies zones.db
+    # into the stage, and each build makes the rest of the spool again.
+    return ( "$STAGE_DIR/" => "$SALVAGED/" );
 }
 
 sub formatters {
