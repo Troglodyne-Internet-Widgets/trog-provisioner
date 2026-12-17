@@ -62,7 +62,7 @@ sub teardown {
 
     my @asked;
     my $script = Test::MockModule->new( 'Trog::Skill::Teardown', no_auto => 1 );
-    $script->redefine( destroy_guest => sub { push @asked, [@_]; return 0 } );
+    $script->redefine( destroy_guest => sub { my ( $domain, %how ) = @_; push @asked, { domain => $domain, %how }; return 0 } );
     $script->redefine( remove_config => sub { return 0 } );
 
     my ($said) = says( sub { Trog::Skill::Teardown::main(@args) } );
@@ -72,30 +72,49 @@ sub teardown {
 subtest 'the data directory goes with a throwaway guest, and only with one' => sub {
     scratch_marker(1);
     my ( undef, $asked ) = teardown('vm.test');
-    ok( $asked->[4], 'a scratch configuration asks bin/destroy for --purge-data' );
+    ok( $asked->{purge_data}, 'a scratch configuration asks bin/destroy for --purge-data' );
 
     ( undef, $asked ) = teardown( '--keep-data', 'vm.test' );
-    ok( !$asked->[4], 'unless --keep-data says to leave it' );
+    ok( !$asked->{purge_data}, 'unless --keep-data says to leave it' );
 
     scratch_marker(0);
     my $said;
     ( $said, $asked ) = teardown('vm.test');
-    ok( !$asked->[4], 'and a real configuration never does' );
+    ok( !$asked->{purge_data}, 'and a real configuration never does' );
     like( $said, qr/not[ ]a[ ]scratch[ ]configuration/, 'saying why' );
 };
 
 subtest 'what bin/destroy is asked for' => sub {
-    my @ran;
+    local $ENV{TROG_SCRATCH_PASS};
+    my ( @ran, @input );
     my $run3 = Test::MockModule->new('IPC::Run3');
-    $run3->redefine( run3 => sub { push @ran, $_[0]; $? = 0; return 1 } );    ## no critic (Variables::RequireLocalizedPunctuationVars) -- the caller reads it afterwards, as it would from the real run3
+    $run3->redefine( run3 => sub { push @ran, $_[0]; push @input, $_[1]; $? = 0; return 1 } );    ## no critic (Variables::RequireLocalizedPunctuationVars) -- the caller reads it afterwards, as it would from the real run3
 
-    says( sub { Trog::Skill::Teardown::destroy_guest( 'vm.test', 'hv1', undef, 1, 1 ) } );
+    says( sub { Trog::Skill::Teardown::destroy_guest( 'vm.test', hypervisor => 'hv1', dryrun => 1, purge_data => 1 ) } );
     my @cmd = @{ $ran[0] }[ 2 .. $#{ $ran[0] } ];
     is_deeply( \@cmd, [qw{--purge --purge-data --hypervisor hv1 --dryrun vm.test}], 'the domain directory, the data directory, and what was passed through' );
 
     @ran = ();
-    says( sub { Trog::Skill::Teardown::destroy_guest( 'vm.test', undef, undef, 0, 0 ) } );
-    is_deeply( [ @{ $ran[0] }[ 2 .. $#{ $ran[0] } ] ], [qw{--purge vm.test}], 'and no --purge-data when it was not decided on' );
+    says( sub { Trog::Skill::Teardown::destroy_guest('vm.test') } );
+    is_deeply( [ @{ $ran[0] }[ 2 .. $#{ $ran[0] } ] ], [qw{--purge vm.test}], 'and no --purge-data when it was not decided on, and no credentials without TROG_SCRATCH_PASS' );
+
+    # bin/destroy needs the key in the store to take back a grant on another
+    # guest.
+    @ran   = ();
+    @input = ();
+    says( sub { Trog::Skill::Teardown::destroy_guest( 'vm.test', stdin => 1 ) } );
+    is_deeply( [ @{ $ran[0] }[ 2 .. $#{ $ran[0] } ] ], [qw{--purge --credentials vm.test}], 'with --credentials, bin/destroy reads the block' );
+    is( $input[0], \*STDIN, 'from the stdin of teardown' );
+
+    local $ENV{TROG_SCRATCH_PASS} = 'throwaway';
+    @ran   = ();
+    @input = ();
+    says( sub { Trog::Skill::Teardown::destroy_guest('vm.test') } );
+    is_deeply( [ @{ $ran[0] }[ 2 .. $#{ $ran[0] } ] ], [qw{--purge --credentials vm.test}], 'and with TROG_SCRATCH_PASS' );
+    is( ${ $input[0] }, "keepass: throwaway\n\n", 'which it is given as the block' );
+
+    my ( undef, $asked ) = teardown( '--credentials', 'vm.test' );
+    ok( $asked->{stdin}, 'teardown --credentials says so' );
 };
 
 subtest 'tearing one guest down keeps the configuration the others are built from' => sub {
@@ -210,8 +229,9 @@ subtest 'the configuration can come from --config' => sub {
 subtest 'the POD documents the interface' => sub {
     my $text = File::Slurper::read_text("$FindBin::Bin/../.claude/skills/provisioning-recipes/scripts/teardown");
 
-    like( $text, qr/=item[ ]B<--keep-data>/,  'POD documents --keep-data' );
-    like( $text, qr{bin/destroy[ ]--orphans}, 'and points at the sweep, which is bin/destroy' );
+    like( $text, qr/=item[ ]B<--keep-data>/,   'POD documents --keep-data' );
+    like( $text, qr/=item[ ]B<--credentials>/, 'and --credentials' );
+    like( $text, qr{bin/destroy[ ]--orphans},  'and points at the sweep, which is bin/destroy' );
 };
 
 done_testing();

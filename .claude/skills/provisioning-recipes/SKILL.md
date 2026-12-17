@@ -101,7 +101,7 @@ Give `--config DIR` to each script in `scripts/`, as its first argument:
 
 ```
 printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/provision --config DIR --credentials DOMAIN
-.claude/skills/provisioning-recipes/scripts/teardown --config DIR DOMAIN
+printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/teardown --config DIR --credentials DOMAIN
 ```
 
 Without `--config`, and without `TROG_PROVISIONER_CONFIG`, every tool falls
@@ -837,7 +837,7 @@ is a regression test you are guessing about.
 ## Clean up
 
 ```
-.claude/skills/provisioning-recipes/scripts/teardown --config DIR DOMAIN
+printf 'keepass: %s\n\n' 'PASSWORD' | .claude/skills/provisioning-recipes/scripts/teardown --config DIR --credentials DOMAIN
 ```
 
 **Always, including after a failure.** A half-built guest still holds an address
@@ -845,6 +845,11 @@ out of the pool, a disk in the storage pool and a definition in libvirt, and the
 next run collides with all three. Collect the artifacts first — they are gone
 after this, and after the teardown of the last domain, so are the artifacts
 that collect_artifacts wrote.  Copy out anything that you want to keep.
+
+**Give it the credentials block.** `bin/destroy` logs in to each guest that
+granted this one something -- a pdns guest, for the token and the allowed
+address of its client -- and the key of that guest is in the store.  Without
+the block it cannot log in, says so, and the grant stays on that guest.
 
 Tearing down is also what gives the address back: `bin/destroy` releases it, and
 nothing else does. A guest abandoned without one keeps its address reserved
