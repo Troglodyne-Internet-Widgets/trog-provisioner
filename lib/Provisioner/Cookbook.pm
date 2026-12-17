@@ -821,7 +821,8 @@ generated file pin fields that nobody meant to pin.
 C<output_dir> goes to C<spec>.
 
 The configuration is undef for a recipe that needs nothing.  The configuration
-files spell that as a bare C<nosnap:> with nothing under it.
+files spell that as a bare C<nosnap:> with nothing under it.  The domain still
+gets what C<_base> says about the recipe.  See C<domain_config>.
 
 =over 4
 
@@ -1522,6 +1523,12 @@ Lists concatenate and do not replace.  A domain that adds to a list in
 C<_base> gets both lists.  Every C<Hash::Merge> behavior does this, so know it
 before you put a list in C<_base>.
 
+A recipe that a domain names with nothing under it, as C<registrar:> or
+C<registrar: ~>, gets what C<_base> says about that recipe.  It is the same as
+C<registrar: {}>.  The configuration files spell a recipe with no settings
+that way, and F<bin/new_guest> writes it so.  Where C<_base> says nothing about
+the recipe, its value stays undef.
+
 C<_global> is not in the result.  It says what the guest is, not what a recipe
 takes.  See C<global_config>.
 
@@ -1544,10 +1551,15 @@ sub domain_config {
 
     my $own = clone( ( exists $conf->{$domain} ? $conf->{$domain} : {} ) || {} );
     delete $own->{_global};
+    my $base = $class->base_config($conf);
+
+    # RIGHT_PRECEDENT puts an undef in place of the hash of _base, so a recipe
+    # named with nothing under it becomes {}, as the POD above says.
+    $own->{$_} = {} for grep { !defined $own->{$_} && ref $base->{$_} eq 'HASH' } keys %$own;
 
     # An object, so that a Hash::Merge behavior set elsewhere cannot change it.
     state $merger = Hash::Merge->new('RIGHT_PRECEDENT');
-    return $merger->merge( $class->base_config($conf), $own );
+    return $merger->merge( $base, $own );
 }
 
 =head2 base_config($conf)

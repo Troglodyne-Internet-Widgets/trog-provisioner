@@ -264,6 +264,40 @@ subtest 'writing a guest' => sub {
     );
 };
 
+subtest 'a guest it writes keeps what _base configures its recipes with' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    local $ENV{TROG_PROVISIONER_CONFIG} = $dir;
+
+    # registrar needs nothing of its own here, so the guest gets a bare
+    # registrar block.  The account in _base must still reach it, or the
+    # domain behaves as if no account listed its zone.
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", <<"YAML" );
+---
+_base:
+  _global:
+$SETTINGS
+  registrar:
+    accounts:
+      probe:
+        authority: scratch.test.test
+        zones: [ scratch.test.test ]
+YAML
+    Provisioner::Cookbook->forget();
+
+    is( quietly( sub { Trog::Bin::NewGuest::main(qw{--hostname scratch.test.test registrar}) } ), 0, 'runs' );
+
+    my $written = YAML::XS::Load( File::Slurper::read_text("$dir/recipes.d/scratch.test.test.yaml") );
+    ok( exists $written->{'scratch.test.test'}{registrar}, 'the guest names the recipe' );
+
+    # Asked of the configuration as new_config reads it, file and _base
+    # together, and not of the file alone.
+    Provisioner::Cookbook->forget();
+    my $registrar = Provisioner::Cookbook->domain_config('scratch.test.test')->{registrar} // {};
+    is_deeply( [ sort keys %{ $registrar->{accounts} // {} } ], ['probe'], 'and sees the account that _base lists' )
+      or diag explain $registrar;
+    Provisioner::Cookbook->forget();
+};
+
 subtest 'it checks every recipe name before writing any of the file' => sub {
     my $dir = tempdir( CLEANUP => 1 );
     local $ENV{TROG_PROVISIONER_CONFIG} = $dir;
