@@ -208,6 +208,11 @@ database that does not hold it yet.
 client keeps writing its records with the token that it has, and a token made
 by hand with C<pdns-acl> keeps working.  No client must be built again.
 
+=item * The secondaries of a primary, in F</var/spool/powerdns/secondaries>,
+which C<pdns_client secondary> writes.  So the build gives each zone to them
+again, and each secondary keeps taking the zones with the key that it has.  The
+keys are in F<zones.db>.  No secondary must be built again.
+
 =back
 
 It does not keep the key of the API, unless C<api_key> sets one.  The guest
@@ -288,6 +293,10 @@ our $API_CLIENTS_DIR = '/etc/nginx/pdns-api-clients';
 our %KEPT = (
     'acl.db'   => { path => '/var/lib/pdns-acl/acl.db',     owner => 'pdns:pdns', mode => '0600', sqlite => 1, private => 1 },
     'zones.db' => { path => '/var/spool/powerdns/zones.db', owner => 'pdns:pdns', mode => '0660', sqlite => 1, private => 1 },
+
+    # A plain file, written whole through a rename.  So a copy is never half of
+    # it, and no .backup is needed.
+    'secondaries' => { path => '/var/spool/powerdns/secondaries', owner => 'root:root', mode => '0644' },
 );
 
 # Where remote_prepare copies what %KEPT names, and where it lands in the

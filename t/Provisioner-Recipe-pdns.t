@@ -5,6 +5,7 @@ use strict;
 use warnings FATAL => 'all';
 
 use re '/aasx';
+no autovivification;
 
 =head1 NAME
 
@@ -636,11 +637,18 @@ sub kept_under {
 subtest 'a rebuilt guest serves the tokens and the zones of the guest before it' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
     my $path = fake_runuser($tmp);
-    my %real = %Provisioner::Recipe::pdns::KEPT;
-    is_deeply( [ sort keys %real ], [qw{acl.db zones.db}], 'the recipe keeps the tokens and the zones' );
+    my %all  = %Provisioner::Recipe::pdns::KEPT;
+    my %real = map { local ($_) = $_; $_ => $all{$_} } grep { $all{$_}{sqlite} } keys %all;
+    is_deeply( [ sort keys %all ],  [qw{acl.db secondaries zones.db}], 'the recipe keeps the tokens, the secondaries and the zones' );
+    is_deeply( [ sort keys %real ], [qw{acl.db zones.db}],             'and the tokens and the zones are databases' );
 
     local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/old/stage";
     local %Provisioner::Recipe::pdns::KEPT      = kept_under("$tmp/old");
+
+    # The secondaries of a primary, as pdns_client secondary writes them.
+    make_path("$tmp/old/secondaries");
+    File::Slurper::Temp::write_text( "$tmp/old/secondaries/secondaries", "ns2.$DOMAIN 192.0.2.54\n" );
+    chmod 0644, "$tmp/old/secondaries/secondaries" or die "chmod: $!";
 
     # Each database with rows still in its log, as when pdns or the proxy holds
     # it open.
@@ -666,6 +674,12 @@ subtest 'a rebuilt guest serves the tokens and the zones of the guest before it'
         is( ( stat $db )[4], $<,                 'and the owner' );
         ok( !-e "$tmp/new/opt/$DOMAIN/pdns-salvage/$name", 'and the copy is gone from the domain directory' );
     }
+
+    # Without them, the build gives no zone to a secondary, which then serves
+    # each zone until it expires.
+    my $secondaries = "$tmp/new/secondaries/secondaries";
+    is( ( -e $secondaries ? File::Slurper::read_text($secondaries) : 'nothing' ), "ns2.$DOMAIN 192.0.2.54\n", 'a rebuilt primary has the secondaries of the primary before it' );
+    is( ( -e $secondaries ? mode_of($secondaries)                  : 'nothing' ), $all{secondaries}{mode},    'with the mode that the recipe names' );
 };
 
 # rsync reads a file that pdns writes at any time from one end to the other,
