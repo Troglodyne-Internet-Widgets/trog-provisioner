@@ -381,6 +381,22 @@ keystrokes, which is holding ESC by hand and about as reliable.
 `--console`, `--hold` and `--single` all change something.  `--restore` puts the
 serial port, the boot menu and the kernel command line all back.
 
+### Which guests built, and which are out of date
+
+`bin/health` logs in to each guest and prints one line for it: whether its last
+build finished, when it was provisioned, and whether it may need to be
+provisioned again, with the reason.
+
+```
+bin/health
+bin/health --json vm.example.test
+```
+
+Each build leaves a record on the guest, `/var/log/$domain.build.json`, of the
+commit, the configuration and the recipes that it was made from.  A guest built
+before there were records gets a guess from the dates instead, which the line
+marks as approximate.  `perldoc bin/health` says how each answer is reached.
+
 ## RUNNING THIS WITHOUT A TERMINAL
 
 Two passwords get asked for: the passphrase to `secrets.kdbx`, and the sudo

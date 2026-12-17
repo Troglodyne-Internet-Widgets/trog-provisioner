@@ -81,6 +81,10 @@ cd /var/tmp/domainsetup_[% domain %]
 # keep the order that matters.  -Otarget writes the output of each target in
 # one piece when it finishes, so the log still reads target by target.
 rm -f /var/log/[% domain %].setup.status
+
+# What this build is made from, beside the status that says how it ended.
+# bin/new_config wrote it into the payload.  See Provisioner::BuildRecord.
+install -m 0644 build.json /var/log/[% domain %].build.json
 { make -j"$(nproc)" -Otarget 2>&1; echo $? > /var/log/[% domain %].setup.status; } | tee /var/log/[% domain %].setup.log
 
 cd /

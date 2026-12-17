@@ -12,6 +12,7 @@ no autovivification;
 use Clone qw{clone};
 use Cpanel::JSON::XS();
 use Cwd();
+use Digest::SHA();
 use File::Basename();
 use File::Find();
 use List::Util qw{any uniq};
@@ -713,6 +714,107 @@ sub spec {
     $opts{output_dir} //= ( $scratch //= File::Temp::tempdir( CLEANUP => 1 ) );
 
     return bless( \%opts, $module )->args();
+}
+
+=head2 recipe_files($name, $distro)
+
+The files that the recipe C<$name> is made of, for the distribution
+C<$distro>.  A change to one of them changes what the recipe does to a guest.
+
+=over 4
+
+=item * C<modules>: the module of the recipe, and the module of its
+specialization for C<$distro>, when there is one.
+
+=item * C<templates>: in each directory of C<template_dirs>, its fragment and
+its global fragment, and each key of its C<template_files> under F<files/>.
+The guest tests of C<tests> under F<tests/> of C<template_dir>.  For a distro
+recipe, also each F<files/$distro.*.tt>, which it renders in C<enrich> and does
+not name in C<template_files>.  Then each template that one of those includes
+with C<INCLUDE>, and what that one includes in turn.
+
+=back
+
+A template is a place where the renderer looks, and not only a file that is
+there.  So a list holds the path in each directory of the search, whether or
+not a file is there now.  A file that moves from F<templates/> to
+F<templates/ubuntu/> is the same template.
+
+C<template_files> is asked with no recipes and with every recipe, because
+C<ufw> names the profile of each recipe that is on the guest, and the profile
+that it drops when none is.
+
+F<.tests-covering-map.pl> turns these around, to find the recipe that a
+template stands for.  F<bin/health> asks which of them changed since a guest
+was built.  It asks once for each recipe, distribution and set of
+C<use_libdirs>, and remembers the answer.
+
+=over 4
+
+=item name - Str - the name of the recipe
+
+=item distro - Str - the name of a distro recipe
+
+=back
+
+Returns HashRef, of C<modules> and C<templates>, each an ArrayRef[Str] of
+paths.  Dies as C<load> does.
+
+    my $files = Provisioner::Cookbook->recipe_files( 'nginx', 'ubuntu' );
+
+=cut
+
+sub recipe_files {
+    my ( $class, $name, $distro ) = @_;
+
+    state %files;
+    my $memo = join( "\0", $name, $distro, @LIBDIRS );
+    return $files{$memo} if $files{$memo};
+
+    my $recipe_class = $class->load( $name, distro => $distro );
+    my $dirs         = $class->template_dirs( $distro, @LIBDIRS );
+
+    # One scratch directory for the process, as in spec().  ufw clears a
+    # directory under it in template_files.
+    state $scratch;
+    my $recipe = $recipe_class->new(
+        distro          => $distro,
+        target_packager => $class->load($distro)->packager,
+        template_dirs   => $dirs,
+        output_dir      => ( $scratch //= File::Temp::tempdir( CLEANUP => 1 ) ),
+    );
+
+    my %template_files = ( $recipe->template_files(), $recipe->template_files( $class->names, $class->directors ) );
+    my @in_dirs        = ( @{$recipe}{qw{template global_template}}, map { "files/$_" } sort keys %template_files );
+
+    my @templates = map {
+        my $dir = $_;
+        map { "$dir/$_" } @in_dirs
+    } @{$dirs};
+    my $tests = $class->template_dir . '/tests';
+    push @templates, map { "$tests/$_" } $recipe->tests;
+    if ( any { $_ eq $name } $class->distros ) {
+        foreach my $dir ( @{$dirs} ) { push @templates, glob "$dir/files/$name.*.tt" }
+    }
+
+    # What each template includes, and what that includes, until nothing new.
+    my %seen;
+    my @todo = @templates;
+    while ( defined( my $includer = shift @todo ) ) {
+        next if $seen{$includer}++;
+        open( my $fh, '<', $includer ) or next;
+        my $text = do { local $/; <$fh> };
+        close($fh) or die "Could not close $includer: $!\n";
+        foreach my $included ( $text =~ m{\[%\s*INCLUDE\s+["']([^"']+)["']}g ) {
+            my @found = grep { -e } map { "$_/$included" } @{$dirs};
+            push @templates, @found;
+            push @todo,      @found;
+        }
+    }
+
+    my @modules = grep { defined } map { local ($_) = $_; $class->recipe_file($_) } ( ( ucfirst lc $distro ) . "/$name.pm", "$name.pm" );
+
+    return $files{$memo} = { modules => \@modules, templates => [ uniq @templates ] };
 }
 
 =head2 properties($spec)
@@ -1422,23 +1524,19 @@ my sub libdirs_in ($conf) {
     return map { @{ Provisioner::Utils::coerce_arrayref( $_->{libdir} ) } } @globals;
 }
 
-sub configuration {
-    my ( $class, $path ) = @_;
-    $path //= Trog::Config->path('recipes.yaml');
+# Each configuration as its files say it, by the same key, which remember does
+# not replace.  See as_written.
+my %AS_WRITTEN;
 
-    ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
-    return {} unless -f $path;
-
-    my $key = Cwd::abs_path($path);
-    return $CONFIGURATION{$key} if $CONFIGURATION{$key};
-
+# The configuration in the files at $path, merged as configuration says.
+my sub read_configuration ($path) {
     my $conf = YAML::XS::Load( File::Slurper::read_binary($path) );
 
     # An object, so that a Hash::Merge behavior set elsewhere cannot change it.
     # It keeps the left, because the file of a domain adds to recipes.yaml and
     # does not override it.
     state $merger = Hash::Merge->new('STORAGE_PRECEDENT');
-    my $extra = File::Basename::dirname($key) . '/recipes.d';
+    my $extra = File::Basename::dirname($path) . '/recipes.d';
     File::Find::find(
         {
             wanted => sub {
@@ -1457,8 +1555,100 @@ sub configuration {
         $extra
     ) if -d $extra;
 
+    return $conf;
+}
+
+sub configuration {
+    my ( $class, $path ) = @_;
+    $path //= Trog::Config->path('recipes.yaml');
+
+    ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
+    return {} unless -f $path;
+
+    my $key = Cwd::abs_path($path);
+    return $CONFIGURATION{$key} if $CONFIGURATION{$key};
+
+    my $conf = read_configuration($key);
+    $AS_WRITTEN{$key} //= clone($conf);
+
     $class->use_libdirs( libdirs_in($conf) );
     return $CONFIGURATION{$key} = $conf;
+}
+
+=head2 as_written($path)
+
+Returns the configuration as its files say it, as C<configuration> read it the
+first time.  C<remember> does not change it.  So every C<secret:> reference is
+still a reference here, also after F<bin/new_config> resolved the secrets of a
+domain and remembered the copy that holds them.  C<$path> defaults as in
+C<configuration>.  Do not change the result: every caller shares it.
+
+=over 4
+
+=item path - Str - optional: the path of F<recipes.yaml>
+
+=back
+
+Returns HashRef, the configuration.  Dies as C<configuration> does.
+
+    my $conf = Provisioner::Cookbook->as_written;
+
+=cut
+
+sub as_written {
+    my ( $class, $path ) = @_;
+    $path //= Trog::Config->path('recipes.yaml');
+
+    ## no critic (ValuesAndExpressions::ProhibitFiletest_f)
+    return {} unless -f $path;
+
+    my $key = Cwd::abs_path($path);
+    return $AS_WRITTEN{$key} //= read_configuration($key);
+}
+
+=head2 configuration_digest($domain, $path)
+
+Returns the SHA-256, in hex, of what the configuration says about C<$domain>:
+C<domain_config> and C<global_config> of the domain, from C<as_written>, as
+canonical JSON.  F<bin/new_config> writes it into the build record of the
+guest, and F<bin/health> compares it with the digest of the configuration
+now.  See L<Provisioner::BuildRecord>.
+
+It reads C<as_written>, and not the copy that C<remember> holds, so a value of
+the secret store never goes into the digest.  The digest of the same files is
+the same before and after F<bin/new_config> resolves their secrets.
+
+C<global_config> and not C<globals>, because C<globals> fills in the defaults
+of the code.  A change to a default is a change to the code, which the record
+finds through its commit, and not a change to the configuration.
+
+=over 4
+
+=item domain - Str - the domain
+
+=item path - Str - optional: the path of F<recipes.yaml>
+
+=back
+
+Returns Str, 64 hex digits.
+
+    my $digest = Provisioner::Cookbook->configuration_digest('web.test.test');
+
+=cut
+
+sub configuration_digest {
+    my ( $class, $domain, $path ) = @_;
+    my $conf = $class->as_written($path);
+
+    state $json = Cpanel::JSON::XS->new->canonical->utf8;
+    return Digest::SHA::sha256_hex(
+        $json->encode(
+            {
+                recipes => $class->domain_config( $domain, $conf ),
+                globals => $class->global_config( $domain, $conf ),
+            }
+        )
+    );
 }
 
 =head2 remember($path, $conf)
@@ -2923,7 +3113,7 @@ sub data_dir {
 
 =head2 forget()
 
-Clears what C<configuration> and C<remember> hold, and returns 1.  A test uses it
+Clears what C<configuration>, C<as_written> and C<remember> hold, and returns 1.  A test uses it
 to write a configuration, read it, and write it again.
 
 Takes no arguments.
@@ -2934,7 +3124,7 @@ Returns Int, 1.
 
 =cut
 
-sub forget { %CONFIGURATION = (); return 1 }
+sub forget { %CONFIGURATION = (); %AS_WRITTEN = (); return 1 }
 
 =head1 SEE ALSO
 

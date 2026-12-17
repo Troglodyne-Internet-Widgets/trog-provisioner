@@ -1,0 +1,601 @@
+#!/usr/bin/env perl
+
+package Trog::Bin::Health;
+
+#ABSTRACT: Say whether each guest built, when, and whether it may need to be provisioned again.
+
+use 5.041;
+
+use strict;
+use warnings FATAL => 'all';
+use re '/aasx';
+no autovivification;
+
+use FindBin::libs;
+
+use Cpanel::JSON::XS();
+use Cwd();
+use File::Basename();
+use File::Spec();
+use File::Temp();
+use Getopt::Long qw{GetOptionsFromArray};
+use IPC::Run3();
+use List::Util qw{any uniq};
+use POSIX();
+use Pod::Usage qw{pod2usage};
+
+use File::Slurper();
+use File::Slurper::Temp();
+
+use Provisioner::BuildRecord();
+use Provisioner::Cookbook();
+use Provisioner::IPPool();
+use Trog::Config();
+use Trog::KnownHosts();
+use Trog::Utils();
+
+=head1 NAME
+
+health - a quick report on each guest of the configuration
+
+=head1 SYNOPSIS
+
+    bin/health
+    bin/health --json web.test.test mail.test.test
+    bin/health --workers 4 --connect-timeout 3 --against origin/master
+
+=head1 OPTIONS
+
+=over 4
+
+=item B<--recipes> FILE
+
+The recipe configuration to read.  The default is F<recipes.yaml> in the
+directory of L<Trog::Config>, with the files of F<recipes.d> beside it.
+
+=item B<--json>
+
+Print a JSON array, one object for each domain, in place of the lines.
+
+=item B<--workers> N
+
+How many guests to ask at once.  The default is 8.
+
+=item B<--connect-timeout> SECONDS
+
+How long ssh waits for a guest to answer.  The default is 5.  A guest that
+answers and then goes silent is given up after three times as long.
+
+=item B<--against> REF
+
+The commit to compare the recipes of each guest with.  The default is C<HEAD>
+of this checkout: what a build from here would use.
+
+=back
+
+Each other argument is a domain.  Without one, every domain of the
+configuration is asked.
+
+=head1 DESCRIPTION
+
+Logs in to the guest of each domain over ssh, reads the status file of its
+last build, F</var/log/$domain.setup.status>, and prints one line:
+
+    web.test.test OK, provisioned 2026-12-01 10:00 UTC
+    mail.test.test NOT OK (status 2), provisioned 2026-12-01 10:00 UTC
+    old.test.test OK (no status file: built before there was one, and its setup.log shows make finished), provisioned 2025-01-01 10:00 UTC
+    dead.test.test UNREACHABLE (ssh: connect to host 192.0.2.10 port 22: Connection timed out)
+
+A missing status file is a build that did not finish, a build that is still
+running, or a guest built before F<setup.sh> wrote the file.  The line says
+which: F<setup.sh> writes F</var/log/$domain.setup.log> as make runs, and the
+makefile prints C<touch /root/install_complete> into it only when every target
+succeeded.
+
+The date is the mtime of the status file, which F<setup.sh> writes as make
+exits.  Not its ctime, which a C<chmod>, a C<chown> or a restore moves.
+
+When the guest has the build record of L<Provisioner::BuildRecord>, the line
+also says whether the guest may need to be provisioned again, and why:
+
+=over 4
+
+=item * The files of a recipe of the guest differ between the commit that built
+it and C<--against>.  The files are what C<recipe_files> of
+L<Provisioner::Cookbook> says each recipe of the record is made of.  A guest
+built from a work tree with changes that were not committed is said to be.
+
+=item * The digest of the configuration of the domain is not the one in the
+record.  See C<configuration_digest> of L<Provisioner::Cookbook>.
+
+=back
+
+A guest without a record was built before there were records.  For it, the
+time of its build is compared with the commit date of each change to the files
+of its recipes as the configuration names them now, and with the mtime of
+F<recipes.d/$domain.yaml>.  That guess is marked approximate: a commit date is
+not the date of its merge, and the guest may have been built from a branch.
+
+=head2 Reaching a guest
+
+The address is the one that the address databases give the guest that runs the
+domain, as for F<bin/new_config>: C<assignments> of L<Provisioner::IPPool>,
+for C<machine_of> the domain.  Not DNS, because the name of a guest with a
+private address may not resolve here.  A guest with no address there, such as
+one with only a lease on a NAT network, is unreachable.
+
+ssh connects to that address as the C<admin_user> of the guest, with the keys
+of your agent or of your ssh configuration.  Every guest trusts the keys of
+F<admin_authorized_keys>.  It checks the host key against the pin that
+F<bin/new_config> wrote under the name of the guest in F<known_hosts> of the
+configuration directory, with C<HostKeyAlias>, and refuses a guest whose key
+does not match.  The status file is read with C<sudo -n>, which the
+administrator has on every guest.
+
+The guests are asked in parallel, by C<--workers> processes, so a dead guest
+costs one connect timeout and stops nothing.
+
+Exits 0 when every guest is OK, and 1 otherwise.  A guest that may need to be
+provisioned again is OK.
+
+=cut
+
+# The checkout that this runs from, whose history the records name.
+sub checkout { return Cwd::abs_path( File::Basename::dirname(__FILE__) . '/..' ) }
+
+sub main {
+    my @args = @_;
+
+    my %opt = ( workers => 8, 'connect-timeout' => 5, against => 'HEAD' );
+    GetOptionsFromArray( \@args, \%opt, qw{recipes=s json workers=i connect-timeout=i against=s help} )
+      or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
+    pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $opt{help};
+    pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => '--workers takes a number above 0' ) if $opt{workers} < 1;
+
+    my $conf    = Provisioner::Cookbook->configuration( $opt{recipes} );
+    my @domains = @args ? @args : Provisioner::Cookbook->domains($conf);
+    foreach my $domain (@domains) {
+        die "The configuration names no domain $domain.  bin/domains lists the ones it names.\n" unless Provisioner::Cookbook->configures( $domain, $conf );
+    }
+
+    my ($code) = Provisioner::BuildRecord::git( checkout(), 'rev-parse', '--verify', "$opt{against}^{commit}" );
+    die "This checkout has no commit $opt{against} to compare the guests with.\n" if $code;
+
+    my $ipmap = Provisioner::IPPool::assignments();
+    my $pins  = -e Trog::KnownHosts->path() ? File::Slurper::read_binary( Trog::KnownHosts->path() ) : q{};
+    my @asks  = map { local ($_) = $_; ask_for( $_, $conf, $ipmap, $pins ) } @domains;
+
+    my @found = in_parallel(
+        $opt{workers},
+        sub ($ask) {
+            return $ask->{unreachable} ? { reachable => 0, reason => $ask->{unreachable} } : remote_state( $ask, $opt{'connect-timeout'} );
+        },
+        @asks
+    );
+
+    my @reports = map { report( $domains[$_], $found[$_], %opt ) } 0 .. $#domains;
+
+    if ( $opt{json} ) {
+        my $json = Cpanel::JSON::XS->new->canonical->pretty;
+        print $json->encode( \@reports );
+    }
+    else {
+        print map { line($_) . "\n" } @reports;
+    }
+
+    return ( any { $_->{state} ne 'OK' } @reports ) ? 1 : 0;
+}
+
+=head1 SUBROUTINES
+
+=head2 ask_for($domain, $conf, $ipmap, $pins)
+
+Where to ask about C<$domain>: C<domain>, C<machine>, the guest that runs it,
+C<address>, the address of that guest in C<$ipmap>, and C<user>, the
+C<admin_user> of that guest.  C<unreachable> says why there is nothing to ask,
+when there is not: no address, no user, or no host key of the machine in
+C<$pins>, which ssh would refuse with the same words as a key that does not
+match.
+
+=over 4
+
+=item domain - Str - the domain
+
+=item conf - HashRef - the configuration
+
+=item ipmap - HashRef[Str] - C<assignments> of L<Provisioner::IPPool>
+
+=item pins - Str - the text of F<known_hosts> of the configuration
+
+=back
+
+Returns HashRef.
+
+    my $ask = ask_for( 'web.test.test', $conf, $ipmap, $pins );
+
+=cut
+
+sub ask_for ( $domain, $conf, $ipmap, $pins ) {
+    my $machine = Provisioner::Cookbook->machine_of( $domain, $conf );
+    my $user    = Provisioner::Cookbook->global_config( $machine, $conf )->{admin_user};
+    my $address = $ipmap->{$machine};
+    $address =~ s{/\N*\z}{} if defined $address;
+
+    my %ask = ( domain => $domain, machine => $machine, address => $address, user => $user );
+    $ask{unreachable} = "$machine has no address in the address databases" unless defined $address;
+    $ask{unreachable} //= "the configuration names no admin_user for $machine"                                                  unless defined $user;
+    $ask{unreachable} //= "no host key of $machine is pinned in " . Trog::KnownHosts->path() . ', which bin/known_hosts writes' unless Trog::KnownHosts->pins( $pins, $machine );
+    return \%ask;
+}
+
+=head2 in_parallel($workers, $code, @items)
+
+Runs C<$code> on each of C<@items>, in at most C<$workers> processes at once,
+and returns what each returned, in the order of C<@items>.  C<$code> returns a
+hash reference, which comes back through JSON.  A worker that dies or returns
+nothing gives C<< { reachable => 0, reason => ... } >> for its item.
+
+=over 4
+
+=item workers - Int - how many processes at once
+
+=item code - CodeRef - what to run on an item
+
+=item items - the items
+
+=back
+
+Returns a list of HashRef.
+
+    my @found = in_parallel( 8, sub ($ask) { ... }, @asks );
+
+=cut
+
+sub in_parallel ( $workers, $code, @items ) {
+    my @results;
+    my %running;
+    my @queue = 0 .. $#items;
+    state $json = Cpanel::JSON::XS->new->canonical->utf8;
+
+    while ( @queue || %running ) {
+        while ( @queue && keys %running < $workers ) {
+            my $i   = shift @queue;
+            my $out = File::Temp->new;
+            my $pid = fork() // die "Could not fork a worker: $!\n";
+            if ( !$pid ) {
+                my $result = eval { $code->( $items[$i] ) } // { reachable => 0, reason => "the worker died: " . ( $@ =~ s/\s+\z//r ) };
+                File::Slurper::Temp::write_binary( $out->filename, $json->encode($result) );
+                POSIX::_exit(0);
+            }
+            $running{$pid} = [ $i, $out ];
+        }
+
+        my $pid = waitpid( -1, 0 );
+        last if $pid < 0;
+        my $done = delete $running{$pid} or next;
+        my ( $i, $out ) = @$done;
+        $results[$i] = eval { $json->decode( File::Slurper::read_binary( $out->filename ) ) } // { reachable => 0, reason => 'the worker returned nothing' };
+    }
+
+    return @results;
+}
+
+=head2 ssh_command($ask, $timeout, @command)
+
+The ssh command that runs C<@command> on the guest of C<$ask>, from
+C<ask_for>.  It connects to the address, checks the host key against the pin of
+the machine in F<known_hosts>, and never asks anything.
+
+It is plain ssh, and not the connection of L<Trog::Machine>, because
+L<Net::OpenSSH::More> under it turns off the check of the host key.
+
+=over 4
+
+=item ask - HashRef - from C<ask_for>
+
+=item timeout - Int - the seconds of the connect timeout
+
+=item command - Str - the command, as words for the shell of the guest
+
+=back
+
+Returns a list of Str, the command.
+
+    my @argv = ssh_command( $ask, 5, 'true' );
+
+=cut
+
+sub ssh_command ( $ask, $timeout, @command ) {
+    return (
+        'ssh',
+        -o => 'BatchMode=yes',
+        -o => "ConnectTimeout=$timeout",
+        -o => 'ServerAliveInterval=' . $timeout,
+        -o => 'ServerAliveCountMax=3',
+        -o => 'StrictHostKeyChecking=yes',
+        -o => "HostKeyAlias=$ask->{machine}",
+        -o => 'UserKnownHostsFile=' . Trog::KnownHosts->path(),
+        -l => $ask->{user},
+        $ask->{address},
+        '--', @command,
+    );
+}
+
+=head2 run_ssh(@argv)
+
+Runs C<@argv>, and returns its exit code, its standard output and its standard
+error.  The one place that this program runs ssh, so that a test can answer
+for the guests.
+
+Returns a list: Int, Str, Str.
+
+    my ( $code, $out, $err ) = run_ssh( ssh_command( $ask, 5, 'true' ) );
+
+=cut
+
+sub run_ssh (@argv) {
+    my ( $out, $err ) = ( q{}, q{} );
+    my $ran = eval { IPC::Run3::run3( \@argv, \undef, \$out, \$err ); 1 };
+    return ( -1,      q{},         "could not run ssh: $@" ) unless $ran;
+    return ( $? >> 8, $out // q{}, $err // q{} );
+}
+
+# What the guest says about the last build of the domain in DOMAIN, one fact to
+# a line, then the record.  POSIX sh, as root.  The bracket keeps pgrep from
+# matching this command line.
+my $REMOTE = <<'SH';
+d=DOMAIN
+s=/var/log/$d.setup.status
+l=/var/log/$d.setup.log
+r=/var/log/$d.build.json
+if [ -e "$s" ]; then printf 'status\t%s\t%s\n' "$(stat -c %Y "$s")" "$(head -c 64 "$s" | tr -d '\n')"; fi
+if [ -e "$l" ]; then f=0; grep -q 'touch /root/install_complete' "$l" && f=1; printf 'log\t%s\t%s\n' "$(stat -c %Y "$l")" "$f"; fi
+if pgrep -f '/root/setu[p]' > /dev/null; then echo running; fi
+if [ -e "$r" ]; then echo record; cat "$r"; fi
+SH
+
+=head2 remote_state($ask, $timeout)
+
+Asks the guest of C<$ask> about the last build of its domain.
+
+=over 4
+
+=item ask - HashRef - from C<ask_for>
+
+=item timeout - Int - the seconds of the connect timeout
+
+=back
+
+Returns HashRef: C<reachable>, and C<reason> when it is 0.  Otherwise
+C<status>, what the status file holds, and C<status_mtime>, when there is one;
+C<log_mtime> and C<log_finished> when there is a setup log; C<running> when a
+F<setup.sh> runs; and C<record>, the text of the build record, when there is
+one.
+
+    my $state = remote_state( $ask, 5 );
+
+=cut
+
+sub remote_state ( $ask, $timeout ) {
+    my $script = $REMOTE =~ s/DOMAIN/Trog::Utils::shell_quote( $ask->{domain} )/er;
+    my ( $code, $out, $err ) = run_ssh( ssh_command( $ask, $timeout, qw{sudo -n sh -c}, Trog::Utils::shell_quote($script) ) );
+
+    # 255 is ssh itself: no connection, or a host key that does not match.
+    if ( $code == 255 || $code < 0 ) {
+        my ($why) = reverse grep { $_ ne q{} } split m/\n/, $err;
+        return { reachable => 0, reason => $why // "ssh exited $code" };
+    }
+    if ($code) {
+        my ($why) = reverse grep { $_ ne q{} } split m/\n/, $err;
+        return { reachable => 0, reason => "the check exited $code on the guest" . ( defined $why ? ": $why" : q{} ) };
+    }
+
+    my %state = ( reachable => 1 );
+    my ( $facts, $record ) = split m/^record\n/m, $out, 2;
+    foreach my $line ( split m/\n/, $facts // q{} ) {
+        my ( $what, @values ) = split m/\t/, $line;
+        @state{qw{status_mtime status}}    = @values if $what eq 'status';
+        @state{qw{log_mtime log_finished}} = @values if $what eq 'log';
+        $state{running}                    = 1       if $what eq 'running';
+    }
+    $state{record} = $record if defined $record;
+    return \%state;
+}
+
+=head2 report($domain, $state, %opt)
+
+What to say about C<$domain>, from C<$state> that C<remote_state> returned and
+the options of C<main>, whose C<against> is C<HEAD> here too when it is not
+given.
+
+Returns HashRef: C<domain>; C<state>, one of C<OK>, C<NOT OK> and
+C<UNREACHABLE>; C<detail>, the reason in brackets, or undef; C<provisioned>,
+the time of the build in seconds since the epoch, or undef; C<reprovision>, an
+ArrayRef of the reasons why the guest may need to be provisioned again;
+C<approximate>, true when they are a guess for a guest without a build record;
+and C<record>, the build record, when the guest has one.
+
+    my $report = report( 'web.test.test', $state, against => 'HEAD' );
+
+=cut
+
+sub report ( $domain, $state, %opt ) {
+    $opt{against} //= 'HEAD';
+    return { domain => $domain, state => 'UNREACHABLE', detail => $state->{reason}, reprovision => [] } unless $state->{reachable};
+
+    my %report = ( domain => $domain, reprovision => [] );
+    if ( defined $state->{status} ) {
+        my $status = $state->{status} =~ s/\s+//gr;
+        @report{qw{state detail}} = $status eq '0' ? ('OK') : ( 'NOT OK', "status $status" );
+        $report{provisioned} = $state->{status_mtime};
+    }
+    elsif ( $state->{running} ) {
+        @report{qw{state detail}} = ( 'NOT OK', 'no status file: a build is running' );
+    }
+    elsif ( defined $state->{log_mtime} && $state->{log_finished} ) {
+        @report{qw{state detail}} = ( 'OK', 'no status file: built before there was one, and its setup.log shows make finished' );
+        $report{provisioned} = $state->{log_mtime};
+    }
+    elsif ( defined $state->{log_mtime} ) {
+        @report{qw{state detail}} = ( 'NOT OK', 'no status file: the build did not finish' );
+        $report{provisioned} = $state->{log_mtime};
+    }
+    else {
+        @report{qw{state detail}} = ( 'NOT OK', 'no status file and no setup.log: no build ever ran' );
+    }
+
+    if ( defined $state->{record} ) {
+        my $record = eval { Provisioner::BuildRecord::parse( $state->{record} ) };
+        if ($record) {
+            $report{record}      = $record;
+            $report{reprovision} = [ drift( $domain, $record, %opt ) ];
+            return \%report;
+        }
+        push @{ $report{reprovision} }, "its build record cannot be read: " . ( $@ =~ s/\s+\z//r =~ s/\s+/ /gr );
+    }
+
+    return \%report unless defined $report{provisioned};
+    $report{approximate} = 1;
+    push @{ $report{reprovision} }, approximate_drift( $domain, $report{provisioned}, %opt );
+    return \%report;
+}
+
+=head2 recipe_paths($distro, @recipes)
+
+The files of each of C<@recipes>, from C<recipe_files> of
+L<Provisioner::Cookbook>, for the distribution C<$distro>.  Each path is
+relative to the root of the checkout, and a file outside it, of a vendor
+F<libdir>, is left out, because the history of this checkout does not have
+it.  A recipe that there is no longer a module for is in the second list.
+
+Returns a list of two: HashRef of each path to an ArrayRef of the recipes that
+it is a file of, and ArrayRef[Str] of the recipes that are gone.
+
+    my ( $of, $gone ) = recipe_paths( 'ubuntu', qw{nginx ufw} );
+
+=cut
+
+sub recipe_paths ( $distro, @recipes ) {
+    my $root = checkout();
+
+    my ( %of, @gone );
+    foreach my $recipe ( uniq @recipes ) {
+        if ( !Provisioner::Cookbook->has($recipe) ) {
+            push @gone, $recipe;
+            next;
+        }
+        my $files = Provisioner::Cookbook->recipe_files( $recipe, $distro );
+        foreach my $path ( @{ $files->{modules} }, @{ $files->{templates} } ) {
+            my $relative = File::Spec->abs2rel( File::Spec->rel2abs($path), $root );
+            next if index( $relative, '..' ) == 0;
+            push @{ $of{$relative} }, $recipe;
+        }
+    }
+    return ( \%of, \@gone );
+}
+
+# The recipes that @changed paths are files of, as recipe_paths gave them in
+# $of, each once and sorted.
+my sub recipes_of ( $of, @changed ) {
+    my @recipes = sort( uniq( map { @{ $of->{$_} // [] } } @changed ) );
+    return @recipes;
+}
+
+=head2 drift($domain, $record, %opt)
+
+Why the guest of C<$domain>, which C<$record> built, may need to be provisioned
+again: its recipes changed between the commit of the record and
+C<$opt{against}>, or the configuration of the domain changed since.
+
+Returns a list of Str, the reasons.  Empty when nothing changed.
+
+    my @why = drift( 'web.test.test', $record, against => 'HEAD' );
+
+=cut
+
+sub drift ( $domain, $record, %opt ) {
+    my @why;
+    my $root   = checkout();
+    my $commit = $record->{commit};
+
+    if ( !defined $commit ) {
+        push @why, 'its build record names no commit, so its recipes cannot be compared';
+    }
+    elsif ( !Provisioner::BuildRecord::knows_commit( $root, $commit ) ) {
+        push @why, 'it was built from ' . substr( $commit, 0, 12 ) . ', which this checkout does not have';
+    }
+    else {
+        my $distro = Provisioner::Cookbook->global_config( $domain, Provisioner::Cookbook->configuration( $opt{recipes} ) )->{distro} // 'ubuntu';
+        my ( $of, $gone ) = recipe_paths( $distro, @{ $record->{recipes} } );
+        my @changed = recipes_of( $of, Provisioner::BuildRecord::changed_between( $root, $commit, $opt{against}, sort keys %$of ) );
+        push @why, 'recipes changed since ' . substr( $commit, 0, 12 ) . ': ' . join( ', ', @changed ) if @changed;
+        push @why, 'recipes no longer exist: ' . join( ', ', @$gone )                                  if @$gone;
+    }
+    push @why, 'it was built from a work tree with changes that were not committed' if $record->{dirty};
+
+    push @why, 'the configuration changed' if $record->{configuration} ne Provisioner::Cookbook->configuration_digest( $domain, $opt{recipes} );
+
+    return @why;
+}
+
+=head2 approximate_drift($domain, $built, %opt)
+
+The guess of C<drift> for a guest with no build record, built at C<$built>:
+whether a commit reachable from C<$opt{against}> changed a file of a recipe of
+the domain after then, and whether F<recipes.d/$domain.yaml> did.  The recipes
+are those that the configuration names now, with what they require, as
+C<recipes_with> of L<Provisioner::Cookbook> resolves them, and the distro
+recipe and C<vm>.  When that cannot resolve, the recipes that the configuration
+names.
+
+Returns a list of Str, the reasons.  Empty when nothing changed.
+
+    my @why = approximate_drift( 'web.test.test', $mtime, against => 'HEAD' );
+
+=cut
+
+sub approximate_drift ( $domain, $built, %opt ) {
+    my $conf   = Provisioner::Cookbook->configuration( $opt{recipes} );
+    my $config = Provisioner::Cookbook->domain_config( $domain, $conf );
+    my $global = Provisioner::Cookbook->global_config( $domain, $conf );
+    my @named  = grep { local ($_) = $_; Provisioner::Cookbook->has($_) } sort keys %$config;
+
+    my @recipes = eval { Provisioner::Cookbook->recipes_with( \@named, domain => $domain, base => $config, global_config => $global ) };
+    @recipes = @named unless @recipes;
+    my $distro = $global->{distro} // 'ubuntu';
+    push @recipes, $distro, 'vm';
+
+    my @why;
+    my ( $of, undef ) = recipe_paths( $distro, @recipes );
+    my @changed = recipes_of( $of, Provisioner::BuildRecord::changed_after( checkout(), $built, $opt{against}, sort keys %$of ) );
+    push @why, 'recipes changed after it was built, by commit date: ' . join( ', ', @changed ) if @changed;
+
+    my $recipes_yaml = Cwd::abs_path( $opt{recipes} // Trog::Config->path('recipes.yaml') ) // q{};
+    my $own          = File::Basename::dirname($recipes_yaml) . "/recipes.d/$domain.yaml";
+    my $mtime        = ( stat $own )[9];
+    push @why, "recipes.d/$domain.yaml changed after it was built" if defined $mtime && $mtime > $built;
+
+    return @why;
+}
+
+=head2 line($report)
+
+The line of C<report>, without its line break.
+
+    print line($report), "\n";
+
+=cut
+
+sub line ($report) {
+    my $line = "$report->{domain} $report->{state}";
+    $line .= " ($report->{detail})"                                                                    if defined $report->{detail};
+    $line .= ', provisioned ' . POSIX::strftime( '%Y-%m-%d %H:%M UTC', gmtime $report->{provisioned} ) if defined $report->{provisioned};
+    return $line unless @{ $report->{reprovision} };
+
+    my $kind = $report->{approximate} ? 'may need reprovision (approximate, no build record)' : 'may need reprovision';
+    return "$line; $kind: " . join( '; ', @{ $report->{reprovision} } );
+}
+
+exit main(@ARGV) unless caller;
+
+1;
