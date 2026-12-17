@@ -402,8 +402,8 @@ subtest 'a domain in a zone of an account relies on the authority of the account
 
     is_deeply(
         [ $registrar->relies_on( 'www.customer.example', \%ACCOUNT_CONF, $opts->('www.customer.example') ) ],
-        [ { guest => 'ns.ours.example', weak => 0, uses => [qw{service zone}], why => $ACCOUNT_WHY } ],
-        'strongly, for the zone and the API, and not for an address that it does not write down'
+        [ { guest => 'ns.ours.example', weak => 0, uses => [qw{address service zone}], why => $ACCOUNT_WHY } ],
+        'strongly, for the zone, the API, and the address that its resolver asks'
     );
     is_deeply(
         [ $registrar->relies_on( 'web.sub.ours.example', \%ACCOUNT_CONF, $opts->('web.sub.ours.example') ) ],
@@ -422,7 +422,7 @@ subtest 'a domain in a zone of an account relies on the authority of the account
 
     is_deeply(
         [ map { "$_->{domain} @{ $_->{uses} }" } Provisioner::Cookbook->relying_on( 'ns.ours.example', \%ACCOUNT_CONF ) ],
-        [ 'web.sub.ours.example address service zone', 'www.customer.example service zone' ],
+        [ 'web.sub.ours.example address service zone', 'www.customer.example address service zone' ],
         'so the authority holds a zone for both'
     );
     is_deeply( [ Provisioner::Cookbook->upstream_domains( 'www.customer.example', \%ACCOUNT_CONF ) ], ['ns.ours.example'], 'and bin/provision builds the authority first' );
@@ -1006,6 +1006,49 @@ subtest 'a domain in a zone that an authority holds writes its own names there, 
     my %secrets = fresh('registrar')->granted_secrets( $name, %served );
     is_deeply( [ keys %secrets ], ["/etc/lexicon/$name.token"], 'the token goes where its wrapper reads it' );
     is( $secrets{"/etc/lexicon/$name.token"}{issue}{command}, "/root/bin/pdns_client allow $name 192.0.2.21 && /root/bin/pdns_client grant $zone $name @names", 'and the authority allows its address, then issues it for those names' );
+};
+
+subtest 'a zone of an account wins over the default of a reserved TLD, and the domain reaches its authority' => sub {
+    my $zone      = 'customer.test';                                             ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $name      = "web.$zone";
+    my $authority = 'ns.zone.test';                                              ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my %accounts  = ( ours => { authority => $authority, zones => [$zone] } );
+
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { my ( undef, $domain ) = @_; return { ( $domain eq $authority ? ( pdns => {} ) : () ), registrar => { accounts => \%accounts } } } );
+    $cookbook->redefine( host_of       => sub { return } );
+    $cookbook->redefine( globals       => sub { return { internal_name => "internal.$name" } } );
+
+    my $registrar = fresh('registrar');
+    is( $registrar->authority_of($name),      undef,      'no server holds the zone of the domain itself, though it is under a reserved TLD' );
+    is( $registrar->delegated_to($name),      undef,      'so it is delegated to none' );
+    is( $registrar->serves_itself($name),     0,          'and does not hold its own zone' );
+    is( $registrar->authority_of($authority), $authority, 'while the authority, in no zone of an account, holds its own' );
+    is( $registrar->unmanaged($name),         0,          'the zone of the domain is written' );
+
+    my %creds = $registrar->credentials_for( domain => $name );
+    is( $creds{key_file}, "/etc/lexicon/$name.token", 'with a token of the domain' );
+    is( $creds{zone},     $zone,                      'in the zone of the account' );
+    is_deeply( [ $registrar->grants($name) ],                                                          [ { recipe => 'pdns', guest => $authority, client => $name, zones => [$zone] } ], 'which the authority grants it' );
+    is_deeply( [ map { "$_->{guest} @{ $_->{uses} }" } $registrar->account_reliance( $name, undef ) ], ["$authority address service zone"],                                              'and the domain relies on the authority' );
+
+    my $shortcut = fresh('lexicon')->render_file( 'files/lexicon.shortcut.sh.tt', domain => $name, install_dir => '/bogus', admin_user => 'someadmin' );
+    my $lexicon  = qr{^lexicon[ ]--resolve-zone-name[ ]powerdns[ ]}m;
+    like( $shortcut, qr{$lexicon\$COMMAND[ ]\Q$zone\E[ ]}m, 'the shortcut writes into the zone of the account, and not one that lexicon guesses from the name' );
+
+    my %common = ( domain => $name, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/bogus/bin', main_ip => '192.0.2.6', ipmap => { $authority => '192.0.2.53' }, accounts => \%accounts );
+    my %opts   = fresh('registrar')->validate(%common);
+    is( $opts{authority},         $authority,           'the guest knows the authority' );
+    is( $opts{authority_address}, '192.0.2.53',         'and asks it at its address' );
+    is( $opts{routing_domains},   "~$zone ~$authority", 'for the zone of the account, and the zone of the authority, where the API is' );
+    is( $opts{fleet_anchor},      1,                    'and trusts the CA of an authority under a reserved TLD' );
+    ok( !$opts{upstream}, 'and delegates nothing, because the zone of the account is not its own' );
+    is_deeply( { fresh('registrar')->resolver_files(%common) }, { 'registrar-resolved.conf' => 'trog-authority.conf' }, 'the resolver target installs the drop-in' );
+    like( fresh('registrar')->render_file( 'files/registrar.resolved.tt', %common ), qr/^Domains=~\Q$zone\E[ ]~\Q$authority\E$/m, 'which routes those zones to the authority' );
+
+    like( exception { fresh('registrar')->validate( %common, ipmap => {} ) }, qr/no[ ]address[ ]to[ ]ask[ ]it[ ]at/, 'an authority with no address is refused' );
+    my %twice = ( %accounts, theirs => { type => 'easydns', zones => [$zone] } );
+    like( exception { fresh('registrar')->validate( %common, accounts => \%twice ) }, qr/both[ ]list[ ]the[ ]zone/, 'and so are accounts that list one zone twice, which stop a build' );
 };
 
 Test::NoWarnings::had_no_warnings();

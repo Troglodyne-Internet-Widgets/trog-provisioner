@@ -25,4 +25,7 @@ export LEXICON_[% lexicon.type.upper() %]_[% lv.key %]="[% lv.value %]"
 COMMAND=$1;
 shift;
 
-lexicon [% IF lexicon.opts %][% lexicon.opts %] [% END %][% lexicon.type %] $COMMAND [% domain %] "$@"
+[%# The zone, where the registrar knows it, as the hook does: the zone of an
+    account holds the domain, and lexicon would otherwise look for the zone of
+    the name. -%]
+lexicon [% IF lexicon.opts %][% lexicon.opts %] [% END %][% lexicon.type %] $COMMAND [% lexicon.zone || domain %] "$@"

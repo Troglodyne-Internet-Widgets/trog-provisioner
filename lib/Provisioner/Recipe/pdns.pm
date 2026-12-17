@@ -805,7 +805,7 @@ to be built again.  But the address in C<api_allowed> stays until this guest
 is built again.  See L</The API proxy>.
 
 A domain that writes its records in a zone that an account names this guest
-the authority of calls the API too, as C<account_reliance()> of
+the authority of calls the API too, as C<account_authority()> of
 L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance,
 and C<api_allowed> holds its address as well.
 
@@ -820,8 +820,7 @@ sub relies_on ( $self, $domain, $conf, %opts ) {
     my $name      = Provisioner::Utils::dns_name($domain);
     my @clients   = grep { local ($_) = $_; $_ ne $domain && ( $registrar->delegated_to( $_, $conf ) // q{} ) eq $name } Provisioner::Cookbook->domains($conf);
     foreach my $client ( Provisioner::Cookbook->domains($conf) ) {
-        my %registrar = %{ Provisioner::Cookbook->domain_config( $client, $conf )->{registrar} // {} };
-        push( @clients, $client ) if $client ne $domain && any { $_->{guest} eq $name } $registrar->account_reliance( $client, $conf, %registrar );
+        push( @clients, $client ) if $client ne $domain && ( ( $registrar->account_authority( $client, $conf ) )[0] // q{} ) eq $name;
     }
     return (
         $self->SUPER::relies_on( $domain, $conf, %opts ),

@@ -49,7 +49,8 @@ One of three servers holds the zone.  C<authority_of> decides which:
 =over 4
 
 =item * The C<pdns> of the guest itself, where C<authority> names the guest, or
-where the guest is under a reserved TLD and names no C<authority>.  No public
+where the guest is under a reserved TLD, names no C<authority>, and is in no
+zone that an account lists.  No public
 registrar holds a zone for C<.test>.  The guest must then run C<pdns>, as
 another guest must that C<authority> names.
 
@@ -190,6 +191,17 @@ C<bin/provision> builds the authority first, and C<bin/destroy> refuses to
 destroy the authority while a domain writes in one of its zones, and names
 that domain.  A domain whose own C<authority> names a guest writes there and
 not in the zone of the account.
+
+The domain reaches the authority as a domain that names it as its
+C<authority> does.  Its drop-in of systemd-resolved routes the zone of the
+account, and the zone of the authority where the authority holds its own, to
+the address of the authority.  So lexicon finds the API of the authority, and
+the zone, before any public resolver knows of them.  Its lexicon shortcut
+names the zone of the account, so lexicon writes there.  An authority under a
+reserved TLD gives its trust anchor as well.  See C<reach>.
+
+This holds under a reserved TLD too.  A zone that an account lists comes
+before the default that a guest under a reserved TLD holds its own zone.
 
 The owner delegates the zone before its names are built, because the CA asks
 the delegated nameservers for each challenge.  F<bin/check_delegation> says
@@ -390,7 +402,7 @@ place of C<key>.
 string.  Usually it is empty.
 
 =item * C<zone>: optional.  The zone that the challenge of every name of this
-domain goes into.  The hook gives it to lexicon in place of the name, so that
+domain goes into.  The hook and the shortcut give it to lexicon in place of the name, so that
 lexicon finds the zone without a query for a name that has no record yet.
 Without it, lexicon finds the zone of each name itself.
 
@@ -794,6 +806,10 @@ these:
 
 =item * The C<authority> of this recipe for C<$domain>, or else for its server.
 
+=item * undef, if a zone that an account lists holds C<$domain>, as
+C<account_zone_of> finds it.  The account says who holds that zone, so the
+default below does not apply.  See L</Zones that a pdns guest holds>.
+
 =item * The server, if C<$domain> is under a reserved TLD.
 
 =item * undef.
@@ -820,8 +836,69 @@ sub authority_of {
         return Provisioner::Utils::dns_name($authority) if defined $authority;
     }
 
+    # A zone that an account lists names who holds it, so the default of a
+    # reserved TLD is only for a domain that nothing names an authority for.
+    return         if $self->account_zone_of( $domain, $conf );
     return $server if Provisioner::Utils::reserved_tld($domain);
     return;
+}
+
+=head2 $recipe->account_zone_of($domain, $conf)
+
+What C<account_for> finds for C<$domain>, with the C<accounts> of the
+configuration of this recipe that the domain has, or else that its server
+has, as C<configuration_of> chooses.  C<$conf> is as for C<authority_of>.
+
+C<bin/destroy> reads this through C<relies_on> before it changes anything.  So
+where C<account_zones> dies on C<accounts>, this warns once with the reason,
+and returns an empty list.  C<enrich> asks C<account_zones> itself, so a build
+still stops on such accounts.
+
+Returns the zone and the hash reference of its account, as a list of two, or
+an empty list.
+
+    my ( $zone, $account ) = $recipe->account_zone_of( 'www.customer.test', $conf );
+
+=cut
+
+sub account_zone_of ( $self, $domain, $conf = undef ) {
+    my $name   = $self->recipe_name;
+    my $server = Provisioner::Cookbook->machine_of( $domain, $conf );
+    my $own    = Provisioner::Cookbook->domain_config( $domain, $conf )->{$name} // Provisioner::Cookbook->domain_config( $server, $conf )->{$name} // {};
+
+    my @found = eval { $self->account_for( $domain, $own ) };
+    if ( my $error = $@ ) {
+        state %warned;
+        warn "registrar relies on no authority of an account until its accounts are fixed: $error" unless $warned{$error}++;
+        return;
+    }
+    return @found;
+}
+
+=head2 $recipe->account_authority($domain, $conf)
+
+The guest that holds the zone of an account that C<$domain> writes its
+records in, and that zone: where no server of this installation holds the
+zone of the domain itself, as C<authority_of> says, and C<account_zone_of>
+finds a zone whose account names an C<authority> that is another guest than
+the server of the domain.  C<lexicon_credentials> and C<grants> decide in the
+same order, so an C<authority> of the domain itself wins over an account.
+C<$conf> is as for C<authority_of>.
+
+Returns the guest and the zone, as a list of two, or an empty list.
+
+    my ( $guest, $zone ) = $recipe->account_authority('www.customer.test');
+
+=cut
+
+sub account_authority ( $self, $domain, $conf = undef ) {
+    return if defined $self->authority_of( $domain, $conf );
+    my ( $zone, $account ) = $self->account_zone_of( $domain, $conf );
+    return unless defined $zone && defined $account->{authority};
+
+    my $guest = Provisioner::Utils::dns_name( $account->{authority} );
+    return if $guest eq Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of( $domain, $conf ) );
+    return ( $guest, $zone );
 }
 
 =head2 $recipe->serves_itself($domain)
@@ -889,54 +966,35 @@ sub delegated_to {
     return ( defined $holder && $holder ne $server ) ? $holder : undef;
 }
 
-=head2 $recipe->account_reliance($domain, $conf, %opts)
+=head2 $recipe->account_reliance($domain, $conf)
 
 The reliance of C<$domain> on the authority of an account, where the domain
-writes its records in a zone of that account.  See L</Zones that a pdns guest
-holds>.  That is so where no server of this installation holds the zone of the
-domain itself, as C<authority_of> says, and C<account_for> finds a zone of
-C<$opts{accounts}> whose account names an C<authority> that is another guest
-than the server of the domain.  C<lexicon_credentials> and C<grants> decide
-in the same order, so an C<authority> of the domain itself wins over an
-account.  C<$conf> is as for C<authority_of>, and C<%opts> is the
-configuration of this recipe on C<$domain>.
+writes its records in a zone of that account, as C<account_authority> finds
+it.  See L</Zones that a pdns guest holds>.  C<$conf> is as for
+C<authority_of>.
 
-The reliance is strong, and uses the C<zone> and the C<service> of the
-authority.  The guest writes its records and the challenges of its names in
-that zone through the API of the authority.  The authority issues the token of
-the guest while the guest builds, so it is built first.  The owner of the zone
-delegates it to the authority, so the authority is not destroyed while a
-domain writes there.  The reliance does not use the C<address> of the
-authority: without an C<authority> of its own, the guest gets no glue and no
-drop-in of the resolver, and finds the API by its name.
-
-C<bin/destroy> reads this through C<relies_on> before it changes anything.  So
-where C<account_zones> dies on C<accounts>, this warns once with the reason,
-returns no reliance, and the run goes on.
+The reliance is strong.  It uses the C<zone>, the C<service> and the
+C<address> of the authority, as the reliance on an C<authority> of the domain
+itself does.  The guest writes its records and the challenges of its names in
+that zone through the API of the authority, and the authority issues the token
+of the guest while the guest builds.  So the authority is built first.  The
+owner of the zone delegates it to the authority, so the authority is not
+destroyed while a domain writes there.  The drop-in of the resolver holds the
+address of the authority, because the guest asks the authority for the names
+of the zone, and lexicon finds the zone and the API that way.  See C<enrich>.
 
 Returns a list of HashRef, the reliance, or an empty list.
 
-    my @reliances = $recipe->account_reliance( 'www.customer.test', $conf, %opts );
+    my @reliances = $recipe->account_reliance( 'www.customer.test', $conf );
 
 =cut
 
-sub account_reliance ( $self, $domain, $conf, %opts ) {
-    return if defined $self->authority_of( $domain, $conf );
-
-    my ( $zone, $account ) = eval { $self->account_for( $domain, \%opts ) };
-    if ( my $error = $@ ) {
-        state %warned;
-        warn "registrar relies on no authority of an account until its accounts are fixed: $error" unless $warned{$error}++;
-        return;
-    }
-    return unless defined $zone && defined $account->{authority};
-
-    my $guest = Provisioner::Utils::dns_name( $account->{authority} );
-    return if $guest eq Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of( $domain, $conf ) );
+sub account_reliance ( $self, $domain, $conf ) {
+    my ( $guest, $zone ) = $self->account_authority( $domain, $conf ) or return;
     return {
         guest => $guest,
         weak  => 0,
-        uses  => [qw{service zone}],
+        uses  => [qw{address service zone}],
         why   => "writes its records in the zone $zone, which an account of its registrar names $guest the authority of",
     };
 }
@@ -965,7 +1023,7 @@ Returns a list of HashRef, the reliances.
 
 sub relies_on ( $self, $domain, $conf, %opts ) {
     my @reliances = grep { $_->{setting} !~ m/\A registrar[.] (?: accounts[.] .+ [.] )? authority \z/ } $self->SUPER::relies_on( $domain, $conf, %opts );
-    push( @reliances, $self->account_reliance( $domain, $conf, %opts ) );
+    push( @reliances, $self->account_reliance( $domain, $conf ) );
     my $holder = $self->delegated_to( $domain, $conf ) // return @reliances;
     my $where  = defined $opts{authority} ? 'its registrar' : 'the registrar of its host';
     return (
@@ -1137,11 +1195,10 @@ sub publication {
 
 Adds what C<publication> says this recipe publishes.
 
-With an C<authority> on another guest, adds C<authority>, C<authority_address>,
-its address, C<routing_domains>, the zones that the guest asks it for, as
-systemd-resolved spells them, and C<fleet_anchor>, which is true where the
-authority is under a reserved TLD.  An C<authority> that names the guest itself
-is dropped.
+With an C<authority> on another guest, or a zone of an account whose
+C<authority> is another guest, adds what C<reach> returns for that guest.  An
+C<authority> that names the guest itself is dropped.  Dies on C<accounts> that
+C<account_zones> refuses.
 
 Where a server of this installation holds the zone, the guest itself or
 another guest, and the domain is not under a reserved TLD, also adds what the
@@ -1173,9 +1230,19 @@ sub enrich {
     my $server = Provisioner::Cookbook->machine_of($domain);
     my $holder = defined $opts{authority} ? Provisioner::Utils::dns_name( $opts{authority} ) : $self->authority_of($domain);
     delete $opts{authority};
+
+    # authority_of warns and goes on where account_zones dies, so that
+    # bin/destroy can read the reliances.  A build stops.
+    $self->account_zones(%opts);
     unless ( defined $holder ) {
         $opts{unmanaged} = $self->zone_unmanaged(%opts);
         $self->domain_credentials(%opts) unless $opts{unmanaged};
+        my ( $zone, $account ) = $self->account_for( $domain, \%opts );
+        my $guest = defined $zone && defined $account->{authority} ? Provisioner::Utils::dns_name( $account->{authority} ) : undef;
+        if ( defined $guest && $guest ne $server && !$opts{unmanaged} ) {
+            Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $zone" );
+            %opts = ( %opts, $self->reach( $domain, $guest, $zone, %opts ) );
+        }
         return ( %opts, $self->publication(%opts) );
     }
     die "$domain sets unmanaged in its registrar block, but $holder holds its zone, and writes it.  Remove one of the two.\n" if $opts{unmanaged};
@@ -1187,16 +1254,7 @@ sub enrich {
     my $primary = Provisioner::Cookbook->domain_config($holder)->{pdns}{secondary_of};
     die "$domain names $holder as the authority of its registrar, but $holder is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
 
-    my $address = ( $opts{ipmap} // {} )->{$holder};
-    if ( $holder ne $server ) {
-        die "$domain names $holder as the authority of its registrar, and the installation gave $holder no address to ask it at.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
-          unless $address;
-
-        $opts{authority}         = $holder;
-        $opts{authority_address} = $address;
-        $opts{routing_domains}   = join( q{ }, map { "~$_" } $domain, ( $self->serves_itself($holder) ? $holder : () ) );
-        $opts{fleet_anchor}      = Provisioner::Utils::reserved_tld($holder) ? 1 : 0;
-    }
+    %opts = ( %opts, $self->reach( $domain, $holder, $domain, %opts ) ) if $holder ne $server;
     my %publication = $self->publication( %opts, own_zone => $holder eq $domain );
     return ( %opts, %publication ) unless $delegated;
 
@@ -1210,6 +1268,38 @@ sub enrich {
 
     $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };
     return ( %opts, %delegation, %publication );
+}
+
+=head2 $recipe->reach($domain, $holder, $zone, %opts)
+
+How the guest of C<$domain> reaches C<$holder>, the other guest whose pdns
+holds C<$zone>, in which the domain writes its records.  C<$zone> is the
+domain itself where the domain names C<$holder> as its C<authority>, and the
+zone of an account where the account names it.  C<%opts> are the options of
+C<enrich>, with C<ipmap>.
+
+Returns C<authority>, C<$holder>; C<authority_address>, its address in
+C<ipmap>; C<routing_domains>, the zones that the guest asks it for, as
+systemd-resolved spells them, which are C<$zone>, and the zone of C<$holder>
+where it holds its own; and C<fleet_anchor>, which is true where C<$holder> is
+under a reserved TLD.  As a list of key and value pairs.  Dies where C<ipmap>
+has no address of C<$holder>.
+
+    my %reach = $recipe->reach( 'www.customer.test', 'ns.test.test', 'customer.test', ipmap => { 'ns.test.test' => '192.0.2.53' } );
+
+=cut
+
+sub reach ( $self, $domain, $holder, $zone, %opts ) {
+    my $address = ( $opts{ipmap} // {} )->{$holder};
+    die "$domain writes its records on $holder, and the installation gave $holder no address to ask it at.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
+      unless $address;
+
+    return (
+        authority         => $holder,
+        authority_address => $address,
+        routing_domains   => join( q{ }, map { "~$_" } $zone, ( $self->serves_itself($holder) ? $holder : () ) ),
+        fleet_anchor      => Provisioner::Utils::reserved_tld($holder) ? 1 : 0,
+    );
 }
 
 =head2 $recipe->delegation($domain, %opts)
