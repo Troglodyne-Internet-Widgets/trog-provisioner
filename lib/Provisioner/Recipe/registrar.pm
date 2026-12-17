@@ -185,6 +185,12 @@ challenges of those names, and nothing else.  So several guests can have
 domains in one zone, and none of them can change the names of another.
 F<bin/destroy> removes the token of a domain, and leaves the zone.
 
+Such a domain relies on the authority, as C<account_reliance> says.  So
+C<bin/provision> builds the authority first, and C<bin/destroy> refuses to
+destroy the authority while a domain writes in one of its zones, and names
+that domain.  A domain whose own C<authority> names a guest writes there and
+not in the zone of the account.
+
 The owner delegates the zone before its names are built, because the CA asks
 the delegated nameservers for each challenge.  F<bin/check_delegation> says
 whether the delegation is in place.  F<docs/PUBLIC_NAMES.md> has the whole
@@ -883,6 +889,58 @@ sub delegated_to {
     return ( defined $holder && $holder ne $server ) ? $holder : undef;
 }
 
+=head2 $recipe->account_reliance($domain, $conf, %opts)
+
+The reliance of C<$domain> on the authority of an account, where the domain
+writes its records in a zone of that account.  See L</Zones that a pdns guest
+holds>.  That is so where no server of this installation holds the zone of the
+domain itself, as C<authority_of> says, and C<account_for> finds a zone of
+C<$opts{accounts}> whose account names an C<authority> that is another guest
+than the server of the domain.  C<lexicon_credentials> and C<grants> decide
+in the same order, so an C<authority> of the domain itself wins over an
+account.  C<$conf> is as for C<authority_of>, and C<%opts> is the
+configuration of this recipe on C<$domain>.
+
+The reliance is strong, and uses the C<zone> and the C<service> of the
+authority.  The guest writes its records and the challenges of its names in
+that zone through the API of the authority.  The authority issues the token of
+the guest while the guest builds, so it is built first.  The owner of the zone
+delegates it to the authority, so the authority is not destroyed while a
+domain writes there.  The reliance does not use the C<address> of the
+authority: without an C<authority> of its own, the guest gets no glue and no
+drop-in of the resolver, and finds the API by its name.
+
+C<bin/destroy> reads this through C<relies_on> before it changes anything.  So
+where C<account_zones> dies on C<accounts>, this warns once with the reason,
+returns no reliance, and the run goes on.
+
+Returns a list of HashRef, the reliance, or an empty list.
+
+    my @reliances = $recipe->account_reliance( 'www.customer.test', $conf, %opts );
+
+=cut
+
+sub account_reliance ( $self, $domain, $conf, %opts ) {
+    return if defined $self->authority_of( $domain, $conf );
+
+    my ( $zone, $account ) = eval { $self->account_for( $domain, \%opts ) };
+    if ( my $error = $@ ) {
+        state %warned;
+        warn "registrar relies on no authority of an account until its accounts are fixed: $error" unless $warned{$error}++;
+        return;
+    }
+    return unless defined $zone && defined $account->{authority};
+
+    my $guest = Provisioner::Utils::dns_name( $account->{authority} );
+    return if $guest eq Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of( $domain, $conf ) );
+    return {
+        guest => $guest,
+        weak  => 0,
+        uses  => [qw{service zone}],
+        why   => "writes its records in the zone $zone, which an account of its registrar names $guest the authority of",
+    };
+}
+
 =head2 $recipe->relies_on($domain, $conf, %opts)
 
 The edges of C<relies_on> in L<Provisioner::Recipe>, with the one of
@@ -894,6 +952,11 @@ C<delegated_to> and not from the setting alone, because the C<authority> of
 the server counts too where the domain names none, and an authority that is
 the server of the domain is no other guest.
 
+Otherwise, the reliance of C<account_reliance>, where the domain writes its
+records in a zone of an account.  The C<authority> of an account in
+C<accounts> is no reliance of its own.  Every domain gets C<accounts> from
+C<_base>, and only a domain in a zone of that account relies on its authority.
+
 Returns a list of HashRef, the edges.
 
     my @edges = $recipe->relies_on( 'web.test.test', $conf, authority => 'ns.test.test' );
@@ -901,7 +964,8 @@ Returns a list of HashRef, the edges.
 =cut
 
 sub relies_on ( $self, $domain, $conf, %opts ) {
-    my @edges  = grep { $_->{setting} ne 'registrar.authority' } $self->SUPER::relies_on( $domain, $conf, %opts );
+    my @edges = grep { $_->{setting} !~ m/\A registrar[.] (?: accounts[.] .+ [.] )? authority \z/ } $self->SUPER::relies_on( $domain, $conf, %opts );
+    push( @edges, $self->account_reliance( $domain, $conf, %opts ) );
     my $holder = $self->delegated_to( $domain, $conf ) // return @edges;
     my $where  = defined $opts{authority} ? 'its registrar' : 'the registrar of its host';
     return (

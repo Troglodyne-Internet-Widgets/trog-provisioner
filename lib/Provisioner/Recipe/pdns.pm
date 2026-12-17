@@ -561,6 +561,10 @@ the address that it had when this guest was built, and no other.  It holds
 every address of C<ipmap>, but only those domains call the API, so only their
 addresses matter.
 
+A domain that writes its records in a zone that an account names this guest
+the authority of calls the API too, as C<account_reliance()> of
+L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance.
+
 Returns a list of HashRef, the edges.
 
     my @edges = $recipe->relies_on( 'ns.test.test', $conf );
@@ -571,6 +575,10 @@ sub relies_on ( $self, $domain, $conf, %opts ) {
     my $registrar = Provisioner::Cookbook->load('registrar');
     my $name      = Provisioner::Utils::dns_name($domain);
     my @clients   = grep { local ($_) = $_; $_ ne $domain && ( $registrar->delegated_to( $_, $conf ) // q{} ) eq $name } Provisioner::Cookbook->domains($conf);
+    foreach my $client ( Provisioner::Cookbook->domains($conf) ) {
+        my %registrar = %{ Provisioner::Cookbook->domain_config( $client, $conf )->{registrar} // {} };
+        push( @clients, $client ) if $client ne $domain && any { $_->{guest} eq $name } $registrar->account_reliance( $client, $conf, %registrar );
+    }
     return (
         $self->SUPER::relies_on( $domain, $conf, %opts ),
         map { +{ guest => $_, weak => 1, uses => ['address'], why => "holds the zone of $_, and takes the API calls of $_ only from the address that it was built with" } } @clients,

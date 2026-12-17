@@ -353,6 +353,74 @@ subtest 'the authority is built first, as any guest that a setting names is' => 
     is_deeply( [ Provisioner::Cookbook->upstream_domains( 'web.lab.test.test', \%conf ) ], ['ns.test.test'], 'so bin/provision builds the authority first' );
 };
 
+# The authority of an account holds the zones that the account lists, and a
+# domain in one of them writes its records there with a token of that guest.
+# No reserved TLD here, because the guest of a domain under one holds its zone.
+my %ACCOUNT_CONF = (
+    _base                  => { registrar => { accounts => { ours => { authority => 'NS.ours.example.', zones => ['customer.example'] } } } },
+    'ns.ours.example'      => { pdns      => {}, registrar => { type => 'easydns' } },
+    'web.sub.ours.example' => { registrar => { authority => 'ns.ours.example' } },
+    'www.customer.example' => { registrar => {} },
+    'mail.other.example'   => { registrar => { type => 'easydns' } },
+);
+my $ACCOUNT_WHY = 'writes its records in the zone customer.example, which an account of its registrar names ns.ours.example the authority of';
+
+subtest 'a domain in a zone of an account relies on the authority of the account' => sub {
+    local @Provisioner::Utils::RESERVED_TLDS = qw{invalid};
+    my $registrar = Provisioner::Cookbook->load('registrar');
+    my $opts      = sub ($domain) { return %{ Provisioner::Cookbook->domain_config( $domain, \%ACCOUNT_CONF )->{registrar} } };
+
+    is_deeply(
+        [ $registrar->relies_on( 'www.customer.example', \%ACCOUNT_CONF, $opts->('www.customer.example') ) ],
+        [ { guest => 'ns.ours.example', weak => 0, uses => [qw{service zone}], why => $ACCOUNT_WHY } ],
+        'strongly, for the zone and the API, and not for an address that it does not write down'
+    );
+    is_deeply(
+        [ $registrar->relies_on( 'web.sub.ours.example', \%ACCOUNT_CONF, $opts->('web.sub.ours.example') ) ],
+        [ { guest => 'ns.ours.example', setting => 'registrar.authority', weak => 0, uses => [qw{address service zone}], why => 'names ns.ours.example as the authority of its registrar, which holds its zone' } ],
+        'a domain with an authority of its own keeps that one reliance'
+    );
+    is_deeply( [ $registrar->relies_on( 'mail.other.example', \%ACCOUNT_CONF, $opts->('mail.other.example') ) ], [], 'a domain in no zone of the account does not rely on its authority, though it sees the account' );
+    is_deeply( [ $registrar->relies_on( 'ns.ours.example',    \%ACCOUNT_CONF, $opts->('ns.ours.example') ) ],    [], 'nor does the authority itself' );
+
+    my %own = ( %ACCOUNT_CONF, 'www.customer.example' => { registrar => { authority => 'web.sub.ours.example' } } );
+    is_deeply(
+        [ map { "$_->{guest} @{ $_->{uses} // [] }" } $registrar->relies_on( 'www.customer.example', \%own, %{ Provisioner::Cookbook->domain_config( 'www.customer.example', \%own )->{registrar} } ) ],
+        ['web.sub.ours.example address service zone'],
+        'and an authority of the domain itself wins over the account, as its credentials do'
+    );
+
+    is_deeply(
+        [ map { "$_->{domain} @{ $_->{uses} }" } Provisioner::Cookbook->relying_on( 'ns.ours.example', \%ACCOUNT_CONF ) ],
+        [ 'web.sub.ours.example address service zone', 'www.customer.example service zone' ],
+        'so the authority holds a zone for both'
+    );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'www.customer.example', \%ACCOUNT_CONF ) ], ['ns.ours.example'], 'and bin/provision builds the authority first' );
+    is_deeply( [ Provisioner::Cookbook->upstream_domains( 'mail.other.example',   \%ACCOUNT_CONF ) ], [],                  'and not before a domain that does not write there' );
+
+    is_deeply(
+        [ map { "$_->{guest} $_->{weak} @{ $_->{uses} }" } Provisioner::Cookbook->load('pdns')->relies_on( 'ns.ours.example', \%ACCOUNT_CONF ) ],
+        [ 'web.sub.ours.example 1 address', 'www.customer.example 1 address' ],
+        'the authority relies, weakly, on the address of each, which calls its API'
+    );
+};
+
+subtest 'accounts that account_zones refuses warn once, and stop no reading of the reliances' => sub {
+    local @Provisioner::Utils::RESERVED_TLDS = qw{invalid};
+    my %bad = ( %ACCOUNT_CONF, _base => { registrar => { accounts => { ours => { authority => 'ns.ours.example', zones => ['customer.example'] }, theirs => { type => 'easydns', zones => ['customer.example'] } } } } );
+
+    my @warned;
+    local $SIG{__WARN__} = sub { push( @warned, @_ ) };
+    my @relying;
+    is( exception { @relying = Provisioner::Cookbook->relying_on( 'ns.ours.example', \%bad ) }, undef, 'relying_on does not die' );
+    is_deeply( [ map { $_->{domain} } @relying ], ['web.sub.ours.example'], 'and still finds the domain whose own authority it is' );
+    is( exception { Provisioner::Cookbook->load('pdns')->relies_on( 'ns.ours.example', \%bad ) }, undef, 'nor does relies_on of the authority' );
+    is( scalar(@warned),                                                                          1,     'it warns once' ) or diag explain \@warned;
+    my $what = qr/no[ ]authority[ ]of[ ]an[ ]account/;
+    my $why  = qr/both[ ]list[ ]the[ ]zone[ ]customer[.]example/;
+    like( $warned[0] // q{}, qr/$what .* $why/s, 'with the reason' );
+};
+
 subtest 'a zone that has the name of a domain does not name its guest' => sub {
 
     # The guest of the apex names the edge, the edge names the vpn, and the vpn
