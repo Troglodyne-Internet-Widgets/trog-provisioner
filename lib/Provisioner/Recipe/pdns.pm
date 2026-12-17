@@ -795,23 +795,23 @@ sub api_clients ( $, $domain ) {
 
 =head2 $recipe->relies_on($domain, $conf, %opts)
 
-The edges of C<relies_on> in L<Provisioner::Recipe>, and a weak one that uses
-the C<address> of each other domain of C<$conf> whose zone this guest holds:
-each that C<delegated_to()> of L<Provisioner::Recipe::registrar> says is
-delegated to C<$domain>.  C<api_allowed> holds the address that each of them
-had when this guest was built.  The grant of the client allows the address
-that it has when it is built, so the client does not need this guest to be
-built again.  But the address in C<api_allowed> stays until this guest is
-built again.  See L</The API proxy>.
+The reliances of C<relies_on> in L<Provisioner::Recipe>, and a weak one that
+uses the C<address> of each other domain of C<$conf> whose zone this guest
+holds: each that C<delegated_to()> of L<Provisioner::Recipe::registrar> says
+is delegated to C<$domain>.  C<api_allowed> holds the address that each of
+them had when this guest was built.  The grant of the client allows the
+address that it has when it is built, so the client does not need this guest
+to be built again.  But the address in C<api_allowed> stays until this guest
+is built again.  See L</The API proxy>.
 
 A domain that writes its records in a zone that an account names this guest
 the authority of calls the API too, as C<account_reliance()> of
 L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance,
 and C<api_allowed> holds its address as well.
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = $recipe->relies_on( 'ns.test.test', $conf );
+    my @reliances = $recipe->relies_on( 'ns.test.test', $conf );
 
 =cut
 

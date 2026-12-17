@@ -2175,7 +2175,7 @@ domain.
 
 =back
 
-Each edge is a hash reference:
+Each reliance is a hash reference:
 
     {
         guest   => 'logs.example.test',   # the guest relied on
@@ -2190,8 +2190,9 @@ that follows the name of the domain, as in C<web.example.test names
 logs.example.test in logshipper.host>.  With a C<setting>, C<why> can be left
 out, and so can C<weak> and C<uses>: then the schema of the field that holds
 the setting says them, through C<x-weak> and C<x-uses>, see C<args>.  Without a
-C<setting>, the edge needs C<why>, C<weak> and C<uses>.  An edge to a guest
-that the configuration does not have, or to C<$domain>, counts for nothing.
+C<setting>, the reliance needs C<why>, C<weak> and C<uses>.  A reliance on a
+guest that the configuration does not have, or on C<$domain>, counts for
+nothing.
 
 C<uses> is a list of these words, and C<reliances> refuses any other:
 
@@ -2203,21 +2204,21 @@ guest has to reach it.
 
 =item C<address> - this guest writes the address of the other one into its own
 configuration, and keeps it until it is built again.  So a new address of the
-other one asks first.  An edge that uses the address alone orders no build,
+other one asks first.  A reliance that uses the address alone orders no build,
 because the address is known before the guest is built.
 
 =item C<zone> - the other guest holds the DNS zone of this domain, and the zone
 above delegates it there.  So the other one is built first, and it is not
 destroyed while it holds the zone.  A domain on the guest of another does not
-take this edge from that guest, because the zone is the zone of one domain.
+take this reliance from that guest, because the zone is the zone of one domain.
 
 =back
 
 C<%opts> is the configuration of this recipe on C<$domain>, as the file holds
 it.  C<$conf> is the whole configuration, as C<configuration()> of
-L<Provisioner::Cookbook> returns it.  As for C<grants>, the edges must follow
-from what the operator wrote, and this must have no side effects, because
-C<bin/destroy> calls it.
+L<Provisioner::Cookbook> returns it.  As for C<grants>, the reliances must
+follow from what the operator wrote, and this must have no side effects,
+because C<bin/destroy> calls it.
 
 By default it is C<guests_named_in()> of L<Provisioner::Cookbook>: each setting
 of this recipe whose value names a guest of the installation.  So most recipes
@@ -2235,13 +2236,13 @@ C<ipmap>, and return what this returns as well.
 
 =back
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = $recipe->relies_on( 'web.test.test', $conf, host => 'logs.test.test' );
+    my @reliances = $recipe->relies_on( 'web.test.test', $conf, host => 'logs.test.test' );
 
 =cut
 
-# What an edge can use.  See relies_on.
+# What a reliance can use.  See relies_on.
 our @USES = qw{address service zone};
 
 sub relies_on ( $self, $domain, $conf, %opts ) {
@@ -2250,49 +2251,50 @@ sub relies_on ( $self, $domain, $conf, %opts ) {
 
 =head3 $recipe->reliances($domain, $conf, %opts)
 
-What C<relies_on> returns, each edge held to its contract, with C<uses>
+What C<relies_on> returns, each reliance held to its contract, with C<uses>
 sorted and once each.  L<Provisioner::Cookbook> asks this and not
 C<relies_on>, so that an override that breaks the contract stops the run and
 is named, rather than putting a guest in the wrong order or leaving it out of
 a question.  The arguments are as for C<relies_on>.
 
-Dies on an edge that is not a hash reference, that has a key that an edge does
-not have, that names no guest, that says neither its C<setting> nor C<why>,
-that has no C<setting> and leaves out C<weak> or C<uses>, whose C<weak> is not
-0 or 1, or whose C<uses> is not a list of the words of C<relies_on>.
+Dies on a reliance that is not a hash reference, that has a key that a reliance
+does not have, that names no guest, that says neither its C<setting> nor
+C<why>, that has no C<setting> and leaves out C<weak> or C<uses>, whose
+C<weak> is not 0 or 1, or whose C<uses> is not a list of the words of
+C<relies_on>.
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = $recipe->reliances( 'web.test.test', $conf, %config );
+    my @reliances = $recipe->reliances( 'web.test.test', $conf, %config );
 
 =cut
 
-# The keys that an edge can have.  See relies_on.
-my %EDGE_KEYS = map { $_ => 1 } qw{guest setting why weak uses};
+# The keys that a reliance can have.  See relies_on.
+my %RELIANCE_KEYS = map { $_ => 1 } qw{guest setting why weak uses};
 
 sub reliances ( $self, $domain, $conf, %opts ) {
     my %known = map { $_ => 1 } @USES;
 
-    my @edges;
-    foreach my $edge ( $self->relies_on( $domain, $conf, %opts ) ) {
-        my $said   = ref $edge eq 'HASH' ? join( ', ', map { "$_ => " . ( $edge->{$_} // 'undef' ) } sort keys %$edge ) : $edge // 'undef';
+    my @reliances;
+    foreach my $reliance ( $self->relies_on( $domain, $conf, %opts ) ) {
+        my $said   = ref $reliance eq 'HASH' ? join( ', ', map { "$_ => " . ( $reliance->{$_} // 'undef' ) } sort keys %$reliance ) : $reliance // 'undef';
         my $refuse = sub ($what) {
-            die 'relies_on of ' . $self->recipe_name . " for $domain returned an edge that $what: $said\n";
+            die 'relies_on of ' . $self->recipe_name . " for $domain returned a reliance that $what: $said\n";
         };
-        $refuse->('is not a hash reference') if ref $edge ne 'HASH';
+        $refuse->('is not a hash reference') if ref $reliance ne 'HASH';
 
-        my @unknown = sort grep { !$EDGE_KEYS{$_} } keys %$edge;
-        $refuse->( 'has keys that an edge does not have: ' . join( ', ', @unknown ) ) if @unknown;
-        $refuse->('names no guest')                                                   if !defined $edge->{guest} || ref $edge->{guest} || $edge->{guest} eq q{};
-        $refuse->('says neither its setting nor why')                                 if !defined $edge->{setting} && !defined $edge->{why};
-        $refuse->('has no setting, and so needs weak and uses')                       if !defined $edge->{setting} && ( !defined $edge->{weak} || !defined $edge->{uses} );
-        $refuse->('has a weak that is neither 0 nor 1')                               if defined $edge->{weak}     && $edge->{weak} !~ m/\A[01]\z/;
-        $refuse->('has uses that is not a list of what it uses')                      if defined $edge->{uses}     && ( ref $edge->{uses} ne 'ARRAY' || !@{ $edge->{uses} } );
-        $refuse->( 'uses what no edge can use, not one of ' . join( ', ', @USES ) )   if defined $edge->{uses}     && any { !defined || !$known{$_} } @{ $edge->{uses} };
+        my @unknown = sort grep { !$RELIANCE_KEYS{$_} } keys %$reliance;
+        $refuse->( 'has keys that a reliance does not have: ' . join( ', ', @unknown ) ) if @unknown;
+        $refuse->('names no guest')                                                      if !defined $reliance->{guest} || ref $reliance->{guest} || $reliance->{guest} eq q{};
+        $refuse->('says neither its setting nor why')                                    if !defined $reliance->{setting} && !defined $reliance->{why};
+        $refuse->('has no setting, and so needs weak and uses')                          if !defined $reliance->{setting} && ( !defined $reliance->{weak} || !defined $reliance->{uses} );
+        $refuse->('has a weak that is neither 0 nor 1')                                  if defined $reliance->{weak}     && $reliance->{weak} !~ m/\A[01]\z/;
+        $refuse->('has uses that is not a list of what it uses')                         if defined $reliance->{uses}     && ( ref $reliance->{uses} ne 'ARRAY' || !@{ $reliance->{uses} } );
+        $refuse->( 'uses what no reliance can use, not one of ' . join( ', ', @USES ) )  if defined $reliance->{uses}     && any { !defined || !$known{$_} } @{ $reliance->{uses} };
 
-        push( @edges, { %$edge, ( defined $edge->{uses} ? ( uses => [ sort( uniq( @{ $edge->{uses} } ) ) ] ) : () ) } );
+        push( @reliances, { %$reliance, ( defined $reliance->{uses} ? ( uses => [ sort( uniq( @{ $reliance->{uses} } ) ) ] ) : () ) } );
     }
-    return @edges;
+    return @reliances;
 }
 
 =head3 $recipe->outside_steps($domain, %opts)

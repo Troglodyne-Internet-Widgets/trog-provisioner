@@ -460,7 +460,7 @@ sub revoke_grants {
 
 What the other guests rely on the guest of C<$domain> for, as
 C<relying_on()> of L<Provisioner::Cookbook> finds it in the configuration,
-decides whether destroy goes on.  Each edge counts by what it C<uses>:
+decides whether destroy goes on.  Each reliance counts by what it C<uses>:
 
 =over 4
 
@@ -500,11 +500,11 @@ sub held_zones {
     my ( $domain, $undelegate_zones ) = @_;
 
     my ( @held, @using, @why );
-    foreach my $edge ( Provisioner::Cookbook->relying_on($domain) ) {
-        my %uses = map { $_ => 1 } @{ $edge->{uses} };
-        push( @held,  $edge->{domain} )                    if $uses{zone};
-        push( @why,   "  $edge->{domain} $edge->{why}\n" ) if $uses{zone};
-        push( @using, $edge )                              if $uses{service} && !$uses{zone};
+    foreach my $reliance ( Provisioner::Cookbook->relying_on($domain) ) {
+        my %uses = map { $_ => 1 } @{ $reliance->{uses} };
+        push( @held,  $reliance->{domain} )                        if $uses{zone};
+        push( @why,   "  $reliance->{domain} $reliance->{why}\n" ) if $uses{zone};
+        push( @using, $reliance )                                  if $uses{service} && !$uses{zone};
     }
     print "These guests use $domain.  The configuration still names it, so a build of each one builds it again first, or uses it again once it is up:\n" . join( q{}, map { "  $_->{domain} $_->{why}\n" } @using )
       if @using;

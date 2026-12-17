@@ -943,11 +943,11 @@ sub account_reliance ( $self, $domain, $conf, %opts ) {
 
 =head2 $recipe->relies_on($domain, $conf, %opts)
 
-The edges of C<relies_on> in L<Provisioner::Recipe>, with the one of
+The reliances of C<relies_on> in L<Provisioner::Recipe>, with the one of
 C<authority> said in full: where C<delegated_to> names a guest, C<$domain>
 relies on it for its C<zone>, for the C<service> of its API, and for its
 C<address>, which the glue of the delegation and the drop-in of the resolver
-hold.  That edge is strong, so the authority is built first.  It comes from
+hold.  That reliance is strong, so the authority is built first.  It comes from
 C<delegated_to> and not from the setting alone, because the C<authority> of
 the server counts too where the domain names none, and an authority that is
 the server of the domain is no other guest.
@@ -957,19 +957,19 @@ records in a zone of an account.  The C<authority> of an account in
 C<accounts> is no reliance of its own.  Every domain gets C<accounts> from
 C<_base>, and only a domain in a zone of that account relies on its authority.
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = $recipe->relies_on( 'web.test.test', $conf, authority => 'ns.test.test' );
+    my @reliances = $recipe->relies_on( 'web.test.test', $conf, authority => 'ns.test.test' );
 
 =cut
 
 sub relies_on ( $self, $domain, $conf, %opts ) {
-    my @edges = grep { $_->{setting} !~ m/\A registrar[.] (?: accounts[.] .+ [.] )? authority \z/ } $self->SUPER::relies_on( $domain, $conf, %opts );
-    push( @edges, $self->account_reliance( $domain, $conf, %opts ) );
-    my $holder = $self->delegated_to( $domain, $conf ) // return @edges;
+    my @reliances = grep { $_->{setting} !~ m/\A registrar[.] (?: accounts[.] .+ [.] )? authority \z/ } $self->SUPER::relies_on( $domain, $conf, %opts );
+    push( @reliances, $self->account_reliance( $domain, $conf, %opts ) );
+    my $holder = $self->delegated_to( $domain, $conf ) // return @reliances;
     my $where  = defined $opts{authority} ? 'its registrar' : 'the registrar of its host';
     return (
-        @edges,
+        @reliances,
         {
             guest => $holder,
             ( defined $opts{authority} ? ( setting => 'registrar.authority' ) : () ),

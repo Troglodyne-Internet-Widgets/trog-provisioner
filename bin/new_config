@@ -236,7 +236,7 @@ the old one would make each later read of the address databases fail.
 
 Other guests can be built with the address of a guest, and they keep it until
 each one is built again.  C<relying_on()> of L<Provisioner::Cookbook> says
-which guests do, and why: each of its edges that uses the C<address>.  A
+which guests do, and why: each of its reliances that uses the C<address>.  A
 guest that only names this one, and finds it through DNS, follows the new
 address on its own once this guest publishes it.  So before new_config
 gives a guest a new address, it asks C<address_change()> of
@@ -866,10 +866,11 @@ my sub salvage_guest ( $address, $admin_user, $cfg_dir ) {
 Stops the run before the address of C<$fqdn> changes, while other guests rely
 on that address, see L</A NEW ADDRESS FOR A GUEST THAT OTHER GUESTS USE>.
 C<$change> is what C<address_change()> of L<Provisioner::IPPool> returned, and
-C<@relying> is each edge of C<relying_on()> of L<Provisioner::Cookbook> that
-uses the address.  It prints each guest that relies on the address, and why.
-It returns on a dry run, with C<--address-change-ok>, and when the operator
-answers yes.  It dies otherwise, and when there is no terminal to ask on.
+C<@relying> is each reliance of C<relying_on()> of L<Provisioner::Cookbook>
+that uses the address.  It prints each guest that relies on the address, and
+why.  It returns on a dry run, with C<--address-change-ok>, and when the
+operator answers yes.  It dies otherwise, and when there is no terminal to ask
+on.
 
     confirm_address_change( 'web.test.test', $change, @relying );
 
