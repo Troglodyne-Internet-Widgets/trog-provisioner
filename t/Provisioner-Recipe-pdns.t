@@ -5,6 +5,7 @@ use strict;
 use warnings FATAL => 'all';
 
 use re '/aasx';
+no autovivification;
 
 =head1 NAME
 
@@ -21,6 +22,10 @@ use IPC::Run3();
 use Capture::Tiny();
 use List::Util();
 use File::Temp qw{tempdir};
+use File::Path qw{make_path};
+use File::Slurper();
+use File::Slurper::Temp();
+use DBI();
 
 use FindBin;
 use FindBin::libs;
@@ -38,6 +43,7 @@ use Crypt::PK::RSA();
 use Net::DNS::ZoneFile();
 use Net::IP();
 use Provisioner::Recipe::pdns();
+use Provisioner::Recipe::backup();
 
 # These patterns quotemeta a literal on purpose: a fixture domain full of dots
 # that would otherwise need escaping one at a time.
@@ -498,6 +504,274 @@ subtest 'a zone that an account names this guest the authority of is built here,
 
     $mock->redefine( host_of => sub { return $DOMAIN } );
     is_deeply( { $recipe->()->validate( %opts, domain => "web.$DOMAIN", ipmap => { "web.$DOMAIN" => '192.0.2.50' } ) }->{held_zones}, [], 'and a domain layered onto this guest builds none of them again' );
+};
+
+# What survives a rebuild: the salvage, the fetch and the data target, run here
+# on directories that stand in for the old guest, this machine and the new
+# guest.  The account of the test stands in for pdns, because only root can
+# give a file to pdns, and a runuser on the PATH that runs the command as the
+# account of the test stands in for runuser, which only root can run.
+my $ME = join( q{:}, scalar getpwuid $<, scalar getgrgid( ( split q{ }, $( )[0] ) );
+
+# $run is what the fake does in place of the command, such as a failure.
+sub fake_runuser {
+    my ( $dir, $run ) = @_;
+    my $bin = "$dir/bin";
+    make_path($bin);
+    $run //= 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"';
+    File::Slurper::Temp::write_text( "$bin/runuser", "#!/bin/sh\n$run\n" );
+    chmod 0755, "$bin/runuser" or die "chmod $bin/runuser: $!";
+    return "$bin:$ENV{PATH}";
+}
+
+# A database of tokens as the proxy keeps it: in WAL mode, and with the last
+# tokens still in the log, as when the proxy is running.  The handle stays
+# open, so nothing checkpoints the log.
+sub live_tokens {
+    my ( $path, @labels ) = @_;
+    make_path( $path =~ s{/[^/]+\z}{}r );
+    my $dbh = DBI->connect( "dbi:SQLite:dbname=$path", q{}, q{}, { RaiseError => 1, PrintError => 0, AutoCommit => 1 } );
+    $dbh->do('PRAGMA journal_mode = WAL');
+    $dbh->do('PRAGMA wal_autocheckpoint = 0');
+    $dbh->do('CREATE TABLE tokens (id INTEGER PRIMARY KEY, label TEXT NOT NULL UNIQUE)');
+    foreach my $label (@labels) {
+        $dbh->do( 'INSERT INTO tokens (label) VALUES (?)', undef, $label );
+    }
+    return $dbh;
+}
+
+# The labels in a database, read the way the proxy reads it: a new connection
+# that asks for WAL mode.
+# What is wrong, in place of the labels, when the database is not there or
+# holds no tokens, so that the assertion fails and says why.
+sub labels_in {
+    my ($path) = @_;
+    return { error => "there is no $path" } unless -f $path;    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- a path in a temporary directory of this test
+    my $dbh = DBI->connect( "dbi:SQLite:dbname=$path", q{}, q{}, { RaiseError => 1, PrintError => 0, AutoCommit => 1 } );
+    my ( $mode, $labels );
+    my $error = do {
+        local $@;
+        eval {
+            ($mode) = $dbh->selectrow_array('PRAGMA journal_mode = WAL');
+            $labels = $dbh->selectcol_arrayref('SELECT label FROM tokens ORDER BY label');
+            1;
+        } ? undef : $@;
+    };
+    $dbh->disconnect;
+    return defined $error ? { error => $error } : { mode => $mode, labels => $labels };
+}
+
+sub mode_of {
+    my ($path) = @_;
+    return sprintf( '%04o', ( stat $path )[2] & oct 7777 );
+}
+
+sub salvage_recipe {
+    return Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => tempdir( CLEANUP => 1 ),
+        distro        => 'ubuntu',
+    );
+}
+
+# remote_prepare, as bin/new_config runs it on the old guest: through sh, as
+# root, which here is the account of the test.
+sub stage {
+    my ($path) = @_;
+    my $command = join( ' && ', salvage_recipe()->remote_prepare() );
+    local $ENV{PATH} = $path;
+    IPC::Run3::run3( [ '/bin/sh', '-c', $command ], \undef, \my $out, \my $err );
+    return { rc => $? >> 8, said => ( $out // q{} ) . ( $err // q{} ) };
+}
+
+# The fetch into the data directory, which rsync -a makes as get_dir does in
+# Trog::Machine, and the rsync of the data target onto the new guest.
+sub fetch_and_send {
+    my ( $data, $guest_dir ) = @_;
+    my $from   = "$Provisioner::Recipe::pdns::STAGE_DIR/";
+    my %remote = salvage_recipe()->remote_files( '/bogus', $DOMAIN );
+    make_path("$data/$remote{$from}");
+    IPC::Run3::run3( [ 'rsync', '-a', $from, "$data/$remote{$from}" ], \undef, \my $sent, \my $refused );
+    die "rsync $from: $refused" if $?;
+    make_path($guest_dir);
+    IPC::Run3::run3( [ 'rsync', '-a', "$data/", "$guest_dir/" ], \undef, \my $out, \my $err );
+    die "rsync $data: $err" if $?;
+    return;
+}
+
+# The restores of the data target, as templates/ubuntu/data.tt renders them for
+# the restores of this recipe, run with the scripts of this checkout.
+sub restore {
+    my ($install_dir) = @_;
+    my %restores      = salvage_recipe()->restores( install_dir => $install_dir, domain => $DOMAIN );
+    my $data          = Provisioner::Cookbook->load( 'data', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => tempdir( CLEANUP => 1 ),
+        distro        => 'ubuntu',
+    );
+    my $fragment = $data->render_file(
+        'ubuntu/data.tt',
+        domain        => $DOMAIN,
+        install_dir   => $install_dir,
+        script_dir    => "$FindBin::Bin/../scripts",
+        user          => 'bogus',
+        admin_user    => 'bogus',
+        transfer_port => 22,
+        transfer_user => 'bogus',
+        transfer_ip   => '192.0.2.1',
+        restores      => \%restores,
+    );
+    my @lines = grep { m{/restore_state[ ]} } split m/\n/, $fragment;
+    IPC::Run3::run3( [ qw{/bin/bash -e -c}, join( "\n", @lines ) ], \undef, \my $out, \my $err );
+    return { rc => $? >> 8, said => ( $out // q{} ) . ( $err // q{} ), lines => \@lines };
+}
+
+# Each database of %KEPT, as the recipe names it, with its paths moved into
+# $root and the account of the test as its owner.
+sub kept_under {
+    my ($root) = @_;
+    my %real = %Provisioner::Recipe::pdns::KEPT;
+    return map { local ($_) = $_; $_ => { %{ $real{$_} }, path => "$root/$_/$_", owner => $ME } } keys %real;
+}
+
+subtest 'a rebuilt guest serves the tokens and the zones of the guest before it' => sub {
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $path = fake_runuser($tmp);
+    my %all  = %Provisioner::Recipe::pdns::KEPT;
+    my %real = map { local ($_) = $_; $_ => $all{$_} } grep { $all{$_}{sqlite} } keys %all;
+    is_deeply( [ sort keys %all ],  [qw{acl.db pdns-api-clients secondaries zones.db}], 'the recipe keeps the tokens, the clients of the API, the secondaries and the zones' );
+    is_deeply( [ sort keys %real ], [qw{acl.db zones.db}],                              'and the tokens and the zones are databases' );
+
+    local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/old/stage";
+    local %Provisioner::Recipe::pdns::KEPT      = kept_under("$tmp/old");
+
+    # The secondaries of a primary, as pdns_client secondary writes them.
+    make_path("$tmp/old/secondaries");
+    File::Slurper::Temp::write_text( "$tmp/old/secondaries/secondaries", "ns2.$DOMAIN 192.0.2.54\n" );
+    chmod 0644, "$tmp/old/secondaries/secondaries" or die "chmod: $!";
+
+    # The file of a client of the API, as pdns_client allow writes it.
+    make_path("$tmp/old/pdns-api-clients/pdns-api-clients");
+    File::Slurper::Temp::write_text( "$tmp/old/pdns-api-clients/pdns-api-clients/client.$DOMAIN.conf", "allow 192.0.2.7;\n" );
+    chmod 0644, "$tmp/old/pdns-api-clients/pdns-api-clients/client.$DOMAIN.conf" or die "chmod: $!";
+
+    # Each database with rows still in its log, as when pdns or the proxy holds
+    # it open.
+    my %live   = map { local ($_) = $_; $_ => live_tokens( "$tmp/old/$_/$_", "first-$_", "second-$_" ) } keys %real;
+    my $staged = stage($path);
+    is( $staged->{rc}, 0, 'the salvage copies each database while it is open' ) or diag $staged->{said};
+    foreach my $handle ( values %live ) { $handle->disconnect }
+    is( mode_of("$tmp/old/stage"), '0700', 'the stage is for root only' );
+
+    fetch_and_send( "$tmp/data", "$tmp/new/opt/$DOMAIN" );
+    local %Provisioner::Recipe::pdns::KEPT = kept_under("$tmp/new");
+    my $restored = restore("$tmp/new/opt");
+    is( $restored->{rc}, 0, 'the data target restores them' ) or diag $restored->{said};
+
+    foreach my $name ( sort keys %real ) {
+        is( mode_of("$tmp/old/stage/$name"),         '0600', "the copy of $name is for root only" );
+        is( mode_of("$tmp/data/pdns-salvage/$name"), '0600', 'and so it is in the data directory' );
+        ok( !-e "$tmp/old/$name/.$name.salvage", 'and nothing of the copy stays beside the database' );
+
+        my $db = "$tmp/new/$name/$name";
+        is_deeply( labels_in($db), { mode => 'wal', labels => [ "first-$name", "second-$name" ] }, "the new guest has every row of $name, also those that were still in the log" );
+        is( mode_of($db),    $real{$name}{mode}, 'with the mode that the recipe names' );
+        is( ( stat $db )[4], $<,                 'and the owner' );
+        ok( !-e "$tmp/new/opt/$DOMAIN/pdns-salvage/$name", 'and the copy is gone from the domain directory' );
+    }
+
+    # Without them, the build gives no zone to a secondary, which then serves
+    # each zone until it expires.
+    my $secondaries = "$tmp/new/secondaries/secondaries";
+    is( ( -e $secondaries ? File::Slurper::read_text($secondaries) : 'nothing' ), "ns2.$DOMAIN 192.0.2.54\n", 'a rebuilt primary has the secondaries of the primary before it' );
+    is( ( -e $secondaries ? mode_of($secondaries)                  : 'nothing' ), $all{secondaries}{mode},    'with the mode that the recipe names' );
+
+    # Without it, nginx refuses a client that was allowed after the build of
+    # the guest before, until the client is built again.
+    my $clients = "$tmp/new/pdns-api-clients/pdns-api-clients";
+    my $allowed = "$clients/client.$DOMAIN.conf";
+    is( ( -e $allowed ? File::Slurper::read_text($allowed) : 'nothing' ), "allow 192.0.2.7;\n", 'a rebuilt guest allows each client that the guest before it allowed' );
+    is( ( -e $allowed ? mode_of($allowed)                  : 'nothing' ), '0644',               'and nginx can read the file of the client, which nobody else can write' );
+    is( ( -d $clients ? mode_of($clients)                  : 'nothing' ), '0755',               'or the directory' );
+};
+
+# rsync reads a file that pdns writes at any time from one end to the other,
+# and a database from another moment than its log.  So only the copies that
+# remote_prepare makes come down.
+subtest 'the salvage fetches no database that pdns or the proxy holds open' => sub {
+    my %remote = salvage_recipe()->remote_files( '/bogus', $DOMAIN );
+    foreach my $kept ( map { local ($_) = $_; $_->{path} } values %Provisioner::Recipe::pdns::KEPT ) {
+        my @fetching = grep { local ($_) = $_; index( $kept, $_ ) == 0 } keys %remote;
+        is_deeply( \@fetching, [], "nothing fetches $kept itself" );
+    }
+    is_deeply( [ values %remote ], ["$Provisioner::Recipe::pdns::SALVAGED/"], 'only the stage comes down' );
+};
+
+subtest 'a guest that has its tokens keeps them, and the copy does not stay behind' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+
+    local %Provisioner::Recipe::pdns::KEPT = ( 'acl.db' => { %{ $Provisioner::Recipe::pdns::KEPT{'acl.db'} }, path => "$tmp/guest/pdns-acl/acl.db", owner => $ME } );
+    live_tokens( "$tmp/guest/pdns-acl/acl.db", qw{made-since} )->disconnect;
+    make_path("$tmp/opt/$DOMAIN/pdns-salvage");
+    live_tokens( "$tmp/opt/$DOMAIN/pdns-salvage/acl.db", qw{older} )->disconnect;
+
+    my $restored = restore("$tmp/opt");
+    is( $restored->{rc}, 0, 'not an error' ) or diag $restored->{said};
+    is_deeply( labels_in("$tmp/guest/pdns-acl/acl.db")->{labels}, ['made-since'], 'the database of the guest is the one it had' );
+    ok( !-e "$tmp/opt/$DOMAIN/pdns-salvage/acl.db", 'and the copy is not left in the directory of the service user' );
+};
+
+subtest 'a salvage that fails keeps the copy that it had' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+
+    local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/stage";
+    local %Provisioner::Recipe::pdns::KEPT      = ( 'acl.db' => { %{ $Provisioner::Recipe::pdns::KEPT{'acl.db'} }, path => "$tmp/pdns-acl/acl.db", owner => $ME } );
+    live_tokens( "$tmp/pdns-acl/acl.db", qw{first} )->disconnect;
+    is( stage( fake_runuser($tmp) )->{rc}, 0, 'a first salvage' );
+
+    my $dbh = DBI->connect( "dbi:SQLite:dbname=$tmp/pdns-acl/acl.db", q{}, q{}, { RaiseError => 1, PrintError => 0, AutoCommit => 1 } );
+    $dbh->do( 'INSERT INTO tokens (label) VALUES (?)', undef, 'second' );
+    $dbh->disconnect;
+    my $failed = stage( fake_runuser( "$tmp/failing", 'exit 1' ) );
+    isnt( $failed->{rc}, 0, 'a salvage whose backup fails fails, so bin/new_config warns' );
+    is_deeply( labels_in("$tmp/stage/acl.db")->{labels}, ['first'], 'and the stage keeps the last good copy' );
+};
+
+# The owner of the database writes the backup, so it can put anything there.
+# Root must not copy what a link points at into the salvage, which goes back
+# to the owner on the next guest.
+subtest 'the salvage takes no link that the owner put in place of the backup' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+
+    local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/stage";
+    local %Provisioner::Recipe::pdns::KEPT      = ( 'acl.db' => { %{ $Provisioner::Recipe::pdns::KEPT{'acl.db'} }, path => "$tmp/pdns-acl/acl.db", owner => $ME } );
+    live_tokens( "$tmp/pdns-acl/acl.db", qw{first} )->disconnect;
+    File::Slurper::Temp::write_text( "$tmp/root-only", "not the owner's\n" );
+
+    my $linked = stage( fake_runuser( $tmp, "ln -s '$tmp/root-only' '$tmp/pdns-acl/.acl.db.salvage'" ) );
+    isnt( $linked->{rc}, 0, 'the salvage fails' );
+    ok( !-e "$tmp/stage/acl.db", 'and the stage has no copy of what the link named' );
+};
+
+subtest 'another path is kept with one line' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+
+    local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/old/stage";
+    local %Provisioner::Recipe::pdns::KEPT      = ( 'clients' => { path => "$tmp/old/clients", owner => $ME } );
+    make_path("$tmp/old/clients");
+    File::Slurper::Temp::write_text( "$tmp/old/clients/www.zone.test", "allow 192.0.2.7;\n" );
+
+    is( stage( fake_runuser($tmp) )->{rc}, 0, 'the salvage copies a directory' );
+    fetch_and_send( "$tmp/data", "$tmp/new/opt/$DOMAIN" );
+    local $Provisioner::Recipe::pdns::KEPT{clients}{path} = "$tmp/new/clients";
+    my $restored = restore("$tmp/new/opt");
+    is( $restored->{rc},                                            0,                    'and the data target restores it' ) or diag $restored->{said};
+    is( File::Slurper::read_text("$tmp/new/clients/www.zone.test"), "allow 192.0.2.7;\n", 'with what it held' );
+};
+
+subtest 'a backup copies the stage, and not the live spool' => sub {
+    my %targets = map { $_->{name} => $_->{path} } Provisioner::Recipe::backup::->default_targets( modules => ['pdns'], install_dir => '/bogus', domain => $DOMAIN );
+    is_deeply( \%targets, { pdns1 => "$Provisioner::Recipe::pdns::STAGE_DIR/" }, 'pdns1, the name that the spool had, is the stage' );
 };
 
 subtest 'a secondary takes the zones of its primary, with a key that the primary issues' => sub {

@@ -109,21 +109,18 @@ my $record_rows = `sqlite3 '$zonedb' "SELECT COUNT(*) FROM records r JOIN domain
 chomp $record_rows;
 ok($record_rows =~ m/^[0-9]+$/ && $record_rows > 0, "and has records for it ($record_rows)") or diag $record_rows;
 
-# restore_state removes the salvage when it restores it, so a salvage still in
-# the domain directory means that it declined.  That is correct for a guest that
-# already had its zones.  It is wrong when the salvage holds records that this
-# database does not have.  The rebuild then lost every zone edit since the last
-# provision.
-my $salvaged = '[% install_dir %]/[% domain %]/pdns/zones.db';
-SKIP: {
-    skip 'no previous guest was salvaged from', 1 unless -s $salvaged;
-    my $was = `sqlite3 '$salvaged' 'SELECT COUNT(*) FROM records' 2>/dev/null` // '';
-    my $now = `sqlite3 '$zonedb' 'SELECT COUNT(*) FROM records' 2>/dev/null` // '';
-    chomp($was, $now);
-    ok($was =~ m/^[0-9]+$/ && $now =~ m/^[0-9]+$/ && $now >= $was,
-        "the live database kept the $was records the salvage had (it has $now)")
-        or diag "salvage at $salvaged was never restored into $zonedb";
-}
+# The database holds the keys of the zones, so only pdns and root may read it,
+# also after a rebuild restored it.  See "What survives a rebuild" in
+# Provisioner::Recipe::pdns.
+my @zonestat = stat $zonedb;
+is( join( ':', scalar getpwuid( $zonestat[4] // 0 ), scalar getgrgid( $zonestat[5] // 0 ) ), 'pdns:pdns', 'the zone database belongs to pdns' );
+is( sprintf( '%04o', ( $zonestat[2] // 0 ) & 07777 ), '0660', 'and other users cannot read it' );
+
+# No copy of it stays in the domain directory, which the service user owns:
+# neither the one that the data target restores, nor the live spool that
+# this recipe used to salvage.
+ok( !-e '[% install_dir %]/[% domain %]/[% salvaged %]/zones.db', 'no copy of the zones is in the domain directory' );
+ok( !-e '[% install_dir %]/[% domain %]/pdns', 'nor the spool that older builds salvaged' );
 [% END -%]
 
 # The API socket, which lexicon uses.

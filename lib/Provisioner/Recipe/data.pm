@@ -99,7 +99,8 @@ until somebody removes it.  The next build of the guest does not remove it.
 =head2 $recipe->args()
 
 The schema of the options: C<restores>, an object from each destination on the
-guest to an object of C<from>, which is required, C<owner> and C<mode>.  The
+guest to an object of C<from>, which is required, C<owner>, C<mode> and
+C<private>.  The
 C<restores> of each recipe fill it in.
 
 Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
@@ -125,6 +126,10 @@ sub args {
                         from  => { type => 'string' },
                         owner => { type => 'string' },
                         mode  => { type => 'string' },
+
+                        # The salvage holds a secret, so it does not stay in
+                        # the domain directory.  See scripts/restore_state.
+                        private => { type => 'boolean' },
                     },
                 },
             },

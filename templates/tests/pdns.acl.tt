@@ -87,7 +87,31 @@ my ($list) = call( 'GET', '/api/v1/servers/localhost/zones', $secret );
 is( $list, 403, 'and so is the list of zones' );
 
 call( 'PATCH', $zone, $secret, $txt->( $probe, 'DELETE' ) );
+
+# The salvage before a rebuild, as bin/new_config runs it.  Its copy must hold
+# the token that was just made, which the proxy may still have in its log, and
+# only root may read it.  Only the label is asked for, never the digest.
+my $salvage = <<'SALVAGE';
+[% salvage_command | raw %]
+SALVAGE
+my $stage = '[% stage_dir %]';
+my $copy  = "$stage/acl.db";
+sub salvaged { return system( '/bin/sh', '-c', $salvage ) == 0 }
+ok( salvaged(), 'the salvage copies the database of tokens' );
+my @kept = stat $copy;
+is( sprintf( '%04o', ( $kept[2] // 0 ) & 07777 ), '0600', 'the copy is for its owner only' );
+is( $kept[4] // -1, 0, 'who is root' );
+is( sprintf( '%04o', ( ( stat $stage )[2] // 0 ) & 07777 ), '0700', 'and so is the stage' );
+sub labeled { return ( `sqlite3 -batch '$copy' "SELECT COUNT(*) FROM tokens WHERE label = 'test-$$'" 2>&1` // q{} ) =~ s/\s+\z//r }
+is( labeled(), '1', 'the copy holds the token that was just made' );
+
 system( @pdns_acl, qw{token remove}, "test-$$" );
+ok( salvaged(), 'a salvage after the token is removed' );
+is( labeled(), '0', 'leaves it out of the copy' );
+
+# The data target removes a copy of the tokens from the domain directory, also
+# when it does not restore it.
+ok( !-e '[% install_dir %]/[% domain %]/[% salvaged %]/acl.db', 'no copy of the tokens is in the domain directory' );
 [% END -%]
 
 [% IF acme_port -%]

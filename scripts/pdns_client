@@ -87,7 +87,7 @@ of the API stays with pdns and the proxy.
 
 C<secondary> makes NAME, a guest at ADDRESS, a secondary of every zone on this
 guest.  It records NAME and ADDRESS in F</var/spool/powerdns/secondaries>, which
-the salvage of the spool keeps.  It replaces the TSIG key of NAME with a new
+a rebuild keeps: see C<%KEPT> in L<Provisioner::Recipe::pdns>.  It replaces the TSIG key of NAME with a new
 one, then runs C<serve> and C<notify>.  It writes the secret of the key to
 F</etc/powerdns/tsig/NAME.key>, and after it the name of each zone, each after
 a comma on the same line, last and only after all of that worked.  It prints
@@ -162,8 +162,8 @@ our $FORWARDS   = '/etc/powerdns/forward-zones';
 our $ANCHORS    = '/etc/powerdns/recursor.lua';
 our $AUTH       = '127.0.0.1:2500';
 
-# The secondaries of this guest, one "NAME ADDRESS" a line, in the spool so
-# that the salvage keeps it.  See secondary.
+# The secondaries of this guest, one "NAME ADDRESS" a line.  %KEPT in
+# Provisioner::Recipe::pdns keeps it across a rebuild.  See secondary.
 our $SECONDARIES = '/var/spool/powerdns/secondaries';
 
 # Where the secret of the TSIG key of a secondary is: on the primary, until

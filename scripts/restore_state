@@ -9,7 +9,12 @@
 # service reads it.  The fragment of the recipe calls this script before it
 # starts the service.
 #
-#     restore_state <salvaged> <destination> [owner[:group]] [mode]
+#     restore_state [--private] <salvaged> <destination> [owner[:group]] [mode]
+#
+# --private says that the salvage holds a secret, such as tokens.  The salvage
+# is in the domain directory, which the service user owns.  So when this
+# declines because the destination has content, it deletes the salvage instead
+# of leaving it there.  The data directory where the fetch put it keeps a copy.
 #
 # It declines (does nothing and exits 0) in three cases.  Each case is normal
 # and is not an error:
@@ -35,8 +40,14 @@
 
 set -euo pipefail
 
-SALVAGED="${1:?usage: restore_state <salvaged> <destination> [owner[:group]] [mode]}"
-DESTINATION="${2:?usage: restore_state <salvaged> <destination> [owner[:group]] [mode]}"
+PRIVATE=''
+if [ "${1:-}" = '--private' ]; then
+    PRIVATE=1
+    shift
+fi
+
+SALVAGED="${1:?usage: restore_state [--private] <salvaged> <destination> [owner[:group]] [mode]}"
+DESTINATION="${2:?usage: restore_state [--private] <salvaged> <destination> [owner[:group]] [mode]}"
 OWNER="${3:-}"
 MODE="${4:-}"
 
@@ -57,6 +68,12 @@ fi
 
 if ! has_content "$SALVAGED"; then
     echo "restore_state: $SALVAGED is empty -- the fetch found nothing it could read; leaving $DESTINATION alone" >&2
+    exit 0
+fi
+
+if has_content "$DESTINATION" && [ -n "$PRIVATE" ]; then
+    rm -rf "${SALVAGED:?}"
+    echo "restore_state: $DESTINATION already has state in it, keeping it; deleted $SALVAGED, which holds a secret"
     exit 0
 fi
 
