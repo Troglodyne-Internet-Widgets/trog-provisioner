@@ -213,6 +213,57 @@ subtest 'a list in _base is added to rather than replaced' => sub {
     );
 };
 
+subtest 'a recipe that a domain names with nothing under it gets what _base says' => sub {
+    my %accounts = ( probe => { authority => 'ns.test.test', zones => ['one.test.test'] } );
+    my $conf     = {
+        _base           => { registrar => { accounts => \%accounts }, ntp => { pool => 'base.pool' } },
+        'one.test.test' => { registrar => undef,                      ntp => {} },
+        'two.test.test' => { nginx     => undef },
+    };
+
+    # A bare `registrar:` and `registrar: ~` are both undef, and the docs spell
+    # a recipe with no settings that way.  It names the recipe and says nothing
+    # about its settings, as {} does, so it must not replace what _base says.
+    my $one = Provisioner::Cookbook->domain_config( 'one.test.test', $conf );
+    is_deeply( $one->{registrar}, { accounts => \%accounts }, 'a null block inherits the _base block, accounts and all' )
+      or diag explain $one->{registrar};
+    my $empty = Provisioner::Cookbook->domain_config( 'one.test.test', { %$conf, 'one.test.test' => { registrar => {} } } );
+    is_deeply( $one->{registrar}, $empty->{registrar}, 'the same as an empty block' );
+    is( $one->{ntp}{pool}, 'base.pool', 'and an empty block still inherits, as it did' );
+
+    # Where _base says nothing about the recipe, there is nothing to inherit.
+    # The domain still names it, and readers already take undef as no settings.
+    my $two = Provisioner::Cookbook->domain_config( 'two.test.test', $conf );
+    ok( exists $two->{nginx}, 'a null block that _base does not configure still names the recipe' );
+    is( $two->{nginx}, undef, 'with nothing under it' );
+
+    is( $conf->{'one.test.test'}{registrar}, undef, 'the configuration it was handed is not written into' );
+};
+
+subtest 'a null block in a file of recipes.d inherits _base as well' => sub {
+    my $dir = File::Temp::tempdir( CLEANUP => 1 );
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", <<'YAML' );
+_base:
+    registrar:
+        accounts:
+            probe:
+                authority: ns.test.test
+                zones: [ one.test.test ]
+YAML
+    mkdir "$dir/recipes.d";
+
+    # What bin/new_guest writes for a recipe that needs nothing.
+    File::Slurper::Temp::write_text( "$dir/recipes.d/one.test.test.yaml", "one.test.test:\n    registrar: ~\n" );
+
+    Provisioner::Cookbook->forget();
+    my $conf = Provisioner::Cookbook->configuration("$dir/recipes.yaml");
+    is_deeply(
+        [ sort keys %{ Provisioner::Cookbook->domain_config( 'one.test.test', $conf )->{registrar}{accounts} // {} } ],
+        ['probe'], 'the domain sees the account that _base lists'
+    );
+    Provisioner::Cookbook->forget();
+};
+
 subtest 'host_of names the guest a domain is layered onto' => sub {
     my $dir = File::Temp::tempdir( CLEANUP => 1 );
     local $ENV{TROG_PROVISIONER_CONFIG} = $dir;

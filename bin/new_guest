@@ -100,6 +100,12 @@ default, and a later change to that default also applies.
 
 =item *
 
+A recipe with no field to write is a bare key, written as C<ntp: ~>.  The
+guest still gets what C<_base> says about that recipe.  See C<domain_config> in
+L<Provisioner::Cookbook>.
+
+=item *
+
 A guest that holds its own zone gets C<pdns>, which the registrar of a guest
 does not add.  Under a reserved TLD, as the default hostname is, a guest holds
 its own zone unless C<_base> names an authority.  See
