@@ -1487,6 +1487,7 @@ sub handle_domain {
             my $salvage_dir = salvage_dir($global_config);
             my %tg          = $builder->remote_files( $salvage_dir, $fqdn );
             my @skip        = $builder->remote_skip();
+            my %hide        = $builder->kept_hide( $salvage_dir, $fqdn );
 
             # What lives on a remote mount is backed up where it lives.
             foreach my $remote ( sort keys %tg ) {
@@ -1518,6 +1519,7 @@ sub handle_domain {
                     destination => "$data_dir/$tg{$to_fetch}",
                     deleted_to  => "$deleted_to/$tg{$to_fetch}",
                     exclude     => [ @skip, @inner ],
+                    hide        => $hide{$to_fetch} // [],
                 );
                 next unless $gap;
 
@@ -2114,7 +2116,9 @@ sub pack_scripts {
 
 Fetches C<remote> from C<guest>, a L<Trog::Guest>, into C<destination>, as
 root, and says whether the salvage lost state.  C<exclude> lists what stays on
-the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<recipe>, C<host>
+the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<hide> lists what
+does not come down, and what our copy then no longer has: see C<kept_hide> in
+L<Provisioner::Recipe>.  C<recipe>, C<host>
 and C<user> name the recipe, the guest and the user for the message.
 
 C<destination> mirrors the path on the guest.  A file that the guest no longer
@@ -2160,6 +2164,9 @@ sub salvage_path (%args) {
 
         # Left on the live guest, not fetched and then deleted.
         exclude => $args{exclude} // [],
+
+        # Not fetched, and our copy moves out as if the guest had dropped it.
+        ( @{ $args{hide} // [] } ? ( hide => $args{hide} ) : () ),
 
         deleted_to => $args{deleted_to},
 

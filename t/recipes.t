@@ -1542,6 +1542,45 @@ subtest 'what a recipe asks the guest to run before a salvage is something it in
     }
 };
 
+# kept in Provisioner::Recipe gives the default remote_prepare, remote_files
+# and restores.  A recipe that overrides one of them must still return what
+# the kept_ methods give, or it keeps a database that never comes down, or
+# never goes back.  And sqlite3, which takes the copy, must be on the guest.
+subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
+    my $install = '/opt/domains';
+    my $domain  = 'vm.test';
+
+    foreach my $recipe ( sort @available ) {
+        my $class = eval { Provisioner::Cookbook->load( $recipe, distro => $DISTRO ) } or next;
+        my %kept  = $class->kept( install_dir => $install, domain => $domain );
+        next unless %kept;
+
+        my %prepare = map { $_ => 1 } $class->remote_prepare( $install, $domain );
+        foreach my $command ( $class->kept_prepare( $install, $domain ) ) {
+            ok( $prepare{$command}, "$recipe: remote_prepare copies what kept names" ) or diag $command;
+        }
+
+        my %files = $class->remote_files( $install, $domain );
+        my %stage = $class->kept_files( $install, $domain );
+        foreach my $from ( sort keys %stage ) {
+            is( $files{$from}, $stage{$from}, "$recipe: remote_files fetches the stage $from" );
+        }
+
+        my %config   = ( %{ $required_config{$recipe} // {} }, install_dir => $install, domain => $domain, user => 'svc', admin_user => 'admin' );
+        my %restores = $class->restores(%config);
+        my %wanted   = $class->kept_restores(%config);
+        foreach my $dest ( sort keys %wanted ) {
+            is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores puts back $dest" );
+        }
+
+        is( exception { $class->kept_hide( $install, $domain ) }, undef, "$recipe: kept_hide answers" );
+
+        next unless any { $_->{sqlite} } values %kept;
+        my @deps = $class->new(%PROV)->deps( %{ $required_config{$recipe} // {} } );
+        ok( ( any { $_ eq 'sqlite3' } @deps ), "$recipe: installs sqlite3, which copies its databases" ) or diag "deps: @deps";
+    }
+};
+
 # A default that is generated rather than written down is a rotation: it changes
 # every time bin/new_config runs, so whatever the last one authenticated -- a
 # session, an admin token, another node in a cluster -- stops working at the next

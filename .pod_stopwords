@@ -620,3 +620,4 @@ sysstat
 TSIG
 autoprimary
 autosecondary
+pty
