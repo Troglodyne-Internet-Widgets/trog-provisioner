@@ -532,8 +532,11 @@ sub domain_credentials ( $self, %opts ) {
 
 The credentials with which C<$opts{domain}> writes the zone above its own,
 where the C<NS> record that delegates it goes.  They are those of the account
-whose zone holds the domain and is not the domain itself.  Where no account
-lists such a zone, they are C<configured_credentials>.
+whose zone holds the domain and is not the domain itself.  Where that account
+names an C<authority>, the token is the one of C<upstream_token_path()> in
+L<Provisioner::Recipe::pdns>, which the grant of the delegation issues.  See
+C<grants>.  Where no account lists such a zone, they are
+C<configured_credentials>.
 
 Returns the credentials, as a list of key and value pairs, with the keys that
 C<lexicon_credentials> describes.  Dies as C<configured_credentials> does.
@@ -544,8 +547,11 @@ C<lexicon_credentials> describes.  Dies as C<configured_credentials> does.
 
 sub parent_credentials ( $self, %opts ) {
     my ( $zone, $account ) = $self->account_for( $opts{domain}, \%opts, above => 1 );
-    return $self->zone_credentials( $zone, $account ) if defined $zone;
-    return $self->configured_credentials(%opts);
+    return $self->configured_credentials(%opts) unless defined $zone;
+
+    my %credentials = $self->zone_credentials( $zone, $account );
+    $credentials{key_file} = Provisioner::Cookbook->load('pdns')->upstream_token_path( Provisioner::Utils::dns_name( $opts{domain} ) ) if defined $account->{authority};
+    return %credentials;
 }
 
 =head2 $recipe->account_for($domain, \%conf, %how)
@@ -843,9 +849,9 @@ sub authority_of {
     return;
 }
 
-=head2 $recipe->account_zone_of($domain, $conf)
+=head2 $recipe->account_zone_of($domain, $conf, %how)
 
-What C<account_for> finds for C<$domain>, with the C<accounts> of the
+What C<account_for> finds for C<$domain>, asked as C<%how> says, with the C<accounts> of the
 configuration of this recipe that the domain has, or else that its server
 has, as C<configuration_of> chooses.  C<$conf> is as for C<authority_of>.
 
@@ -861,12 +867,12 @@ an empty list.
 
 =cut
 
-sub account_zone_of ( $self, $domain, $conf = undef ) {
+sub account_zone_of ( $self, $domain, $conf = undef, %how ) {
     my $name   = $self->recipe_name;
     my $server = Provisioner::Cookbook->machine_of( $domain, $conf );
     my $own    = Provisioner::Cookbook->domain_config( $domain, $conf )->{$name} // Provisioner::Cookbook->domain_config( $server, $conf )->{$name} // {};
 
-    my @found = eval { $self->account_for( $domain, $own ) };
+    my @found = eval { $self->account_for( $domain, $own, %how ) };
     if ( my $error = $@ ) {
         state %warned;
         warn "registrar relies on no authority of an account until its accounts are fixed: $error" unless $warned{$error}++;
@@ -899,6 +905,59 @@ sub account_authority ( $self, $domain, $conf = undef ) {
     my $guest = Provisioner::Utils::dns_name( $account->{authority} );
     return if $guest eq Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of( $domain, $conf ) );
     return ( $guest, $zone );
+}
+
+=head2 $recipe->upstream_authority($domain, $conf)
+
+The guest that holds the zone above the zone of C<$domain>, and that zone, where
+C<enrich> delegates the zone of the domain, and the zone above is a zone of an
+account whose C<authority> is a guest other than the server of the domain.
+C<account_zone_of> finds the zone, with C<above>.  The domain writes the C<NS>
+records that delegate its zone, and the glue of its nameservers, into that
+zone, through the API of that guest, with a token that C<grants> asks the
+guest for.  C<$conf> is as for C<authority_of>.
+
+Returns the guest and the zone, as a list of two, or an empty list.
+
+    my ( $guest, $zone ) = $recipe->upstream_authority('lab.customer.example');
+
+=cut
+
+sub upstream_authority ( $self, $domain, $conf = undef ) {
+    return unless defined $self->authority_of( $domain, $conf );
+    my $name = Provisioner::Utils::dns_name($domain);
+    return if Provisioner::Utils::reserved_tld($name) || ( $name =~ tr/.// ) < 2;
+
+    my ( $zone, $account ) = $self->account_zone_of( $domain, $conf, above => 1 );
+    return unless defined $zone && defined $account->{authority};
+
+    my $guest = Provisioner::Utils::dns_name( $account->{authority} );
+    return if $guest eq Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of( $domain, $conf ) );
+    return ( $guest, $zone );
+}
+
+=head2 $recipe->upstream_reliance($domain, $conf)
+
+The reliance of C<$domain> on the guest that C<upstream_authority> finds.  It is
+strong, and uses the C<zone>, the C<service> and the C<address> of that guest,
+as C<account_reliance> does, and for the same reasons.  The resolver of the
+guest asks that address for the zone above.  See C<enrich>.  C<$conf> is as for
+C<authority_of>.
+
+Returns a list of HashRef, the reliance, or an empty list.
+
+    my @reliances = $recipe->upstream_reliance( 'lab.customer.example', $conf );
+
+=cut
+
+sub upstream_reliance ( $self, $domain, $conf ) {
+    my ( $guest, $zone ) = $self->upstream_authority( $domain, $conf ) or return;
+    return {
+        guest => $guest,
+        weak  => 0,
+        uses  => [qw{address service zone}],
+        why   => "writes the delegation of its zone in the zone $zone, which an account of its registrar names $guest the authority of",
+    };
 }
 
 =head2 $recipe->serves_itself($domain)
@@ -1023,7 +1082,7 @@ Returns a list of HashRef, the reliances.
 
 sub relies_on ( $self, $domain, $conf, %opts ) {
     my @reliances = grep { $_->{setting} !~ m/\A registrar[.] (?: accounts[.] .+ [.] )? authority \z/ } $self->SUPER::relies_on( $domain, $conf, %opts );
-    push( @reliances, $self->account_reliance( $domain, $conf ) );
+    push( @reliances, $self->account_reliance( $domain, $conf ), $self->upstream_reliance( $domain, $conf ) );
     my $holder = $self->delegated_to( $domain, $conf ) // return @reliances;
     my $where  = defined $opts{authority} ? 'its registrar' : 'the registrar of its host';
     return (
@@ -1050,8 +1109,13 @@ C<authority>, the token of the domain in the zone of that account, as a grant
 with C<zones>.  See L</Zones that a pdns guest holds>.  A domain whose own pdns
 holds its zone gets neither.
 
+Where C<upstream_authority> finds a guest, also the token with which the domain
+writes the delegation of its zone into the zone above, on that guest, as a
+grant with C<zones>, the zone above, and C<delegation>.
+
 Returns the grants, as a list of hash references with C<recipe>, C<guest>,
-C<client> and, for a grant in the zone of an account, C<zones>.
+C<client> and, for a grant in the zone of an account, C<zones>, and
+C<delegation> for the grant of the delegation.
 
     my @grants = $recipe->grants('example.test');
 
@@ -1062,9 +1126,12 @@ sub grants {
 
     my $client = Provisioner::Utils::dns_name($domain);
 
+    my ( $upstream, $above ) = $self->upstream_authority($domain);
+    my @upstream = defined $upstream ? { recipe => 'pdns', guest => $upstream, client => $client, zones => [$above], delegation => 1 } : ();
+
     my $own = $self->delegated_to($domain);
-    return { recipe => 'pdns', guest => $own, client => $client } if defined $own;
-    return                                                        if defined $self->authority_of($domain);
+    return ( { recipe => 'pdns', guest => $own, client => $client }, @upstream ) if defined $own;
+    return @upstream                                                             if defined $self->authority_of($domain);
 
     my ( $zone, $account ) = $self->account_for( $domain, $self->configuration_of($domain) );
     return unless defined $zone && defined $account->{authority};
@@ -1078,7 +1145,11 @@ L<Provisioner::IPPool> gives it, where it has one.  The vhost of the API of the
 pdns guest allows the domain from it.  See
 L<Provisioner::Recipe::pdns/The API proxy>.
 
-For a grant with C<zones>, also C<names>: the zone of the grant, mapped to the
+For a grant with C<delegation>, also C<names>: the zone of the grant, mapped
+to each nameserver of the delegation that C<delegation> describes that is
+inside the zone of the domain, and so needs glue.
+
+For another grant with C<zones>, also C<names>: the zone of the grant, mapped to the
 names that the domain writes in it.  They are the domain itself, each of its
 C<domain_aliases>, and its C<internal_name>, each where the zone holds it.
 The aliases of the domain and its C<internal_name> come from
@@ -1100,6 +1171,12 @@ sub grant_terms {
     my ( undef, $address ) = Provisioner::IPPool::guest_address($domain);
     my %address = defined $address ? ( address => $address ) : ();
     my ($zone) = @{ $grant->{zones} // return %address };
+
+    if ( $grant->{delegation} ) {
+        my %delegation = $self->delegation( $domain, holder => $self->authority_of($domain) );
+        my @glued      = grep { Provisioner::Utils::in_zone( $_, $domain ) } $delegation{nameserver}, map { $_->{nameserver} } @{ $delegation{secondaries} };
+        return ( %address, names => { $zone => [ sort( uniq(@glued) ) ] } );
+    }
 
     my %served   = ( aliases => Provisioner::Cookbook->alias_map, %opts, domain => $domain );
     my $internal = $opts{internal_name} // Provisioner::Cookbook->globals($domain)->{internal_name};
@@ -1204,7 +1281,8 @@ Where a server of this installation holds the zone, the guest itself or
 another guest, and the domain is not under a reserved TLD, also adds what the
 zone above needs to delegate the zone: C<upstream>, the credentials of the
 registrar of the zone above, and C<parent>, C<nameserver> and C<glue>, as
-C<delegation> says.  The address of C<ns1> is the address of the A record of
+C<delegation> says.  Where a pdns guest holds the zone above for an account,
+also what C<reach_upstream> returns.  The address of C<ns1> is the address of the A record of
 the domain, as C<publication> says.
 
 Where the registrar of C<type> holds the zone, it asks C<zone_unmanaged>.  Where
@@ -1269,7 +1347,45 @@ sub enrich {
     }
 
     $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };
-    return ( %opts, %delegation, %publication );
+    return ( %opts, %delegation, %publication, $self->reach_upstream( $domain, $holder, %opts ) );
+}
+
+=head2 $recipe->reach_upstream($domain, $holder, %opts)
+
+How the guest of C<$domain> reaches the guest that C<upstream_authority> finds,
+whose pdns holds the zone above, where the guest writes the delegation of its
+zone.  C<$holder> holds the zone of the domain.  C<%opts> are the options of
+C<enrich>.
+
+Where C<$holder> is the server of the domain, the recursor of its pdns asks
+that guest for the zone above, as C<enrich> of L<Provisioner::Recipe::pdns>
+says.  Where C<$holder> is another guest, the drop-in of the resolver routes
+the zone above to C<$holder> as well.  So C<$holder> must be that guest, because
+the drop-in names one server.
+
+Returns C<upstream_authority>, that guest, C<fleet_anchor>, true where the guest
+is under a reserved TLD or C<%opts> has it, and, where C<$holder> is another
+guest, C<routing_domains> with the zone above, as a list of key and value pairs,
+or an empty list where C<upstream_authority> finds none.  Dies where C<$holder>
+is another guest than that one, and where that guest runs no pdns or is a
+secondary.
+
+    my %reach = $recipe->reach_upstream( 'lab.customer.example', 'lab.customer.example', %opts );
+
+=cut
+
+sub reach_upstream ( $self, $domain, $holder, %opts ) {
+    my ( $guest, $above ) = $self->upstream_authority($domain) or return;
+    Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $above, where the zone of $domain is delegated" );
+    my $primary = Provisioner::Cookbook->domain_config($guest)->{pdns}{secondary_of};
+    die "The account that lists the zone $above above $domain names $guest as its authority, but $guest is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
+
+    my %reach = ( upstream_authority => $guest, fleet_anchor => ( $opts{fleet_anchor} || Provisioner::Utils::reserved_tld($guest) ) ? 1 : 0 );
+    return %reach if $holder eq Provisioner::Cookbook->machine_of($domain);
+
+    die "$domain names $holder as its authority, and writes the delegation of its zone in $above on $guest.  Its resolver asks one authority for both, so name $guest as its authority, or let it hold its own zone.\n"
+      unless $holder eq $guest;
+    return ( %reach, routing_domains => join( q{ }, uniq( split( m/[ ]/, $opts{routing_domains} // q{} ), "~$above" ) ) );
 }
 
 =head2 $recipe->reach($domain, $holder, $zone, %opts)
@@ -1473,7 +1589,8 @@ sub generate_files {
     return @written unless $opts{fleet_anchor};
 
     my $acmeca = Provisioner::Cookbook->load('acmeca');
-    my $here   = grep { $_ eq $opts{authority} } Provisioner::Cookbook->domains();
+    my $anchor = $opts{authority} // $opts{upstream_authority};
+    my $here   = grep { $_ eq $anchor } Provisioner::Cookbook->domains();
     my $root   = $here ? $acmeca->issuing_authority()->{cert} : $acmeca->trusted_root();
     File::Copy::copy( $root, "$output_dir/registrar-anchor.crt" )
       or die "Could not give the guest the authority that the API of its pdns guest chains to: $!\n";

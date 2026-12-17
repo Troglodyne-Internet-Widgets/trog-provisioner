@@ -504,6 +504,30 @@ sub token_path {
     return "/etc/lexicon/$name.token";
 }
 
+=head2 upstream_token_path(name)
+
+Where the token is, on the guest of C<$name>, that writes the delegation of the
+zone of C<$name> into the zone above, where a pdns guest holds that zone for an
+account.  It is not C<token_path>, because a guest whose zone a pdns guest
+holds has that token there already.
+
+=over 4
+
+=item name - Str - the domain whose zone is delegated
+
+=back
+
+Returns Str, the path of the token.
+
+    my $path = $recipe->upstream_token_path('lab.customer.example');
+
+=cut
+
+sub upstream_token_path {
+    my ( $self, $name ) = @_;
+    return "/etc/lexicon/$name.upstream.token";
+}
+
 =head2 $recipe->grants($domain, %opts)
 
 The TSIG key that the primary issues to C<$domain>, where C<secondary_of>
@@ -595,7 +619,7 @@ sub secondaries_of ( $, $guest, $conf = undef ) {
 =head2 $recipe->issue_grant($grant, %terms)
 
 The tokens that the guest of C<$grant> issues to its client, as C<issue_grant>
-in L<Provisioner::Recipe> says.  A grant to this recipe is one of three kinds.
+in L<Provisioner::Recipe> says.  A grant to this recipe is one of four kinds.
 
 With C<secondary>, the client is a secondary of the guest, and the file is the
 secret of its TSIG key, at C<tsig_key_path> of the client.  C<%terms> has the
@@ -617,16 +641,23 @@ names, its own records, and their challenges, at C<token_path> of the client.
 The command is F<scripts/pdns_client> C<grant>.  It leaves the zone alone,
 because other guests serve names in it.  A zone with no names gets no token.
 
+With C<delegation> as well, the client is delegated, and its zone is below the
+one zone of C<zones>.  C<%terms> has C<names> for that zone too, and they are
+the nameservers inside the zone of the client, which need glue.  The file is
+the token that lets the client write only the C<NS> records at its name and
+the C<A> record of each of those names, at C<upstream_token_path> of the
+client.  The command is F<scripts/pdns_client> C<delegate>.  A delegation with
+no glue gets the token as well, for its C<NS> records.
+
 With C<< address => $address >> in C<%terms>, the command first runs
-F<scripts/pdns_client> C<allow>, so that the vhost of the API allows the
-client from that address, and only then makes the token.  So a client that is
-built after this guest gets in, without a build of this guest.  A client with
-no address in the address pool gets its token and no address, and needs
-C<api_allow>.
+F<scripts/pdns_client> C<allow>, as C<allowed_first> says, for each kind of
+grant but C<secondary>.  So a client that is built after this guest gets in,
+without a build of this guest.  A client with no address in the address pool
+gets its token and no address, and needs C<api_allow>.
 
 =over 4
 
-=item grant - HashRef - the grant, with C<guest>, C<client>, and maybe C<zones>
+=item grant - HashRef - the grant, with C<guest>, C<client>, and maybe C<zones> and C<delegation>
 
 =item terms - HASH - the terms: C<address>, and C<names> for a grant with C<zones>
 
@@ -653,6 +684,15 @@ sub issue_grant {
         return ( $path => { issue => { guest => $guest, command => "$Provisioner::Vars::SCRIPT_DIR/pdns_client secondary $client $terms{address}", file => $path }, owner => 'root:root', mode => '0600' } );
     }
 
+    if ( $grant->{delegation} ) {
+        my ($zone) = @{ $grant->{zones} };
+        my @names = sort @{ $terms{names}{$zone} // [] };
+        $self->checked_names( $guest, $zone, $client, @names );
+        my $path    = $self->upstream_token_path($client);
+        my $command = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/pdns_client delegate", $zone, $client, @names );
+        return ( $path => { issue => { guest => $guest, command => $self->allowed_first( $guest, $client, $terms{address}, $command ) }, owner => 'root:root', mode => '0600' } );
+    }
+
     my %commands;
     if ( !$grant->{zones} ) {
         $self->checked_names( $guest, $client );
@@ -664,14 +704,40 @@ sub issue_grant {
         $commands{$client} = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/pdns_client grant", $zone, $client, @names );
     }
 
-    # Before the token, so that a client that the vhost does not allow gets
-    # none.  See "The API proxy".
-    if ( defined $terms{address} && %commands ) {
-        die "The vhost of the API of $guest allows addresses, and '$terms{address}' is not one\n" unless $terms{address} =~ m/\A[[:xdigit:].:]+\z/ && Net::IP->new( $terms{address} );
-        $commands{$client} = "$Provisioner::Vars::SCRIPT_DIR/pdns_client allow $client $terms{address} && $commands{$client}";
-    }
+    return map { local ($_) = $_; $self->token_path($_) => { issue => { guest => $guest, command => $self->allowed_first( $guest, $_, $terms{address}, $commands{$_} ) }, owner => 'root:root', mode => '0600' } } keys %commands;
+}
 
-    return map { local ($_) = $_; $self->token_path($_) => { issue => { guest => $guest, command => $commands{$_} }, owner => 'root:root', mode => '0600' } } keys %commands;
+=head2 $recipe->allowed_first($guest, $client, $address, $command)
+
+C<$command>, which makes the token of C<$client> on C<$guest>, behind
+F<scripts/pdns_client> C<allow>, so that the vhost of the API allows
+C<$client> from C<$address> first.  A client that the vhost does not allow
+gets no token.  See L</The API proxy>.
+
+=over 4
+
+=item guest - Str - the pdns guest
+
+=item client - Str - the domain that gets the token
+
+=item address - Str - the address of the client, or undef for none
+
+=item command - Str - the command that makes the token
+
+=back
+
+Returns Str, the command, as it was where C<$address> is undef.
+
+Dies when C<$address> is not one IPv4 or IPv6 address.
+
+    my $command = $recipe->allowed_first( 'dns.test.test', 'www.test.test', '10.0.0.2', 'pdns_client issue www.test.test dns.test.test' );
+
+=cut
+
+sub allowed_first ( $, $guest, $client, $address, $command ) {
+    return $command unless defined $address;
+    die "The vhost of the API of $guest allows addresses, and '$address' is not one\n" unless $address =~ m/\A[[:xdigit:].:]+\z/ && Net::IP->new($address);
+    return "$Provisioner::Vars::SCRIPT_DIR/pdns_client allow $client $address && $command";
 }
 
 =head2 $recipe->revoke_grant($grant)
@@ -819,8 +885,10 @@ is built again.  See L</The API proxy>.
 
 A domain that writes its records in a zone that an account names this guest
 the authority of calls the API too, as C<account_authority()> of
-L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance,
-and C<api_allowed> holds its address as well.
+L<Provisioner::Recipe::registrar> says.  So does a domain that writes the
+delegation of its zone into such a zone, as C<upstream_authority()> there
+says.  So each gets the same weak reliance, and C<api_allowed> holds its
+address as well.
 
 Returns a list of HashRef, the reliances.
 
@@ -833,7 +901,9 @@ sub relies_on ( $self, $domain, $conf, %opts ) {
     my $name      = Provisioner::Utils::dns_name($domain);
     my @clients   = grep { local ($_) = $_; $_ ne $domain && ( $registrar->delegated_to( $_, $conf ) // q{} ) eq $name } Provisioner::Cookbook->domains($conf);
     foreach my $client ( Provisioner::Cookbook->domains($conf) ) {
-        push( @clients, $client ) if $client ne $domain && ( ( $registrar->account_authority( $client, $conf ) )[0] // q{} ) eq $name;
+        next if $client eq $domain;
+        my @writes = ( ( $registrar->account_authority( $client, $conf ) )[0], ( $registrar->upstream_authority( $client, $conf ) )[0] );
+        push( @clients, $client ) if any { ( $_ // q{} ) eq $name } @writes;
     }
     return (
         $self->SUPER::relies_on( $domain, $conf, %opts ),
@@ -889,6 +959,19 @@ sub enrich {
     $self->checked_names(@held) if @held;
     $opts{held_zones}      = \@held;
     $opts{held_nameserver} = "ns1.$server";
+
+    # The recursor of this guest answers its lexicon too.  Where the zone above
+    # the zone of the domain is a zone of an account that another pdns guest
+    # holds, it asks that guest for the zone above, and for the zone of that
+    # guest, where its API is.  See upstream_authority in
+    # Provisioner::Recipe::registrar.
+    my ( $upstream, $above ) = $registrar->serves_itself( $opts{domain} ) ? $registrar->upstream_authority( $opts{domain} ) : ();
+    if ( defined $upstream ) {
+        my $address = ( $opts{ipmap} // {} )->{$upstream};
+        die "$opts{domain} writes the delegation of its zone on $upstream, and the installation gave $upstream no address to ask it at.  Give it an address of the pool, so that its address is recorded.\n"
+          unless $address;
+        $opts{forward_zones} = { %{ $opts{forward_zones} // {} }, map { $_ => $address } uniq( $above, ( $registrar->serves_itself($upstream) ? $upstream : () ) ) };
+    }
 
     return %opts unless defined $opts{secondary_of};
 

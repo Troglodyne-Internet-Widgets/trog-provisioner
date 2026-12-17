@@ -562,6 +562,31 @@ subtest 'a secondary takes the zones of its primary, with a key that the primary
     is_deeply( [ $recipe->secondaries_of($primary) ], [$secondary], 'secondaries_of finds the secondary, however it spells its primary' );
 };
 
+subtest 'a guest delegated in a zone of an account asks the authority of the account for the zone above' => sub {
+    my $zone      = 'customer.example.net';
+    my $name      = "lab.$zone";
+    my $authority = 'ns.zone.test';
+    my $accounts  = { ours => { authority => $authority, zones => [$zone] } };
+
+    my $mock = Test::MockModule->new('Provisioner::Cookbook');
+    $mock->redefine( domain_config => sub { my ( undef, $domain ) = @_; return { pdns => {}, registrar => { accounts => $accounts, ( $domain eq $name ? ( authority => $name ) : () ) } } } );
+    $mock->redefine( host_of       => sub { return } );
+
+    my $recipe = sub {
+        return Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' )->new(
+            template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+            output_dir    => tempdir( CLEANUP => 1 ),
+            distro        => 'ubuntu',
+        );
+    };
+    my %opts = ( %VARS, api_key => 'a-key', domain => $name, ipmap => { $name => '192.0.2.50', $authority => '192.0.2.53' } );
+
+    is_deeply( { $recipe->()->validate(%opts) }->{forward_zones},                                                                  { $zone => '192.0.2.53', $authority => '192.0.2.53' },                              'its recursor forwards the zone above, and the zone of the authority, where its API is, to the authority' );
+    is_deeply( { $recipe->()->validate( %opts, forward_zones => { 'other.test' => '192.0.2.9' } ) }->{forward_zones},              { 'other.test' => '192.0.2.9', $zone => '192.0.2.53', $authority => '192.0.2.53' }, 'beside the zones that the operator forwards' );
+    is_deeply( { $recipe->()->validate( %opts, domain => $authority, ipmap => { $authority => '192.0.2.53' } ) }->{forward_zones}, {},                                                                                 'the authority forwards nothing' );
+    like( Test::Fatal::exception { $recipe->()->validate( %opts, ipmap => { $name => '192.0.2.50' } ) }, qr/no[ ]address[ ]to[ ]ask[ ]it[ ]at/, 'and an authority with no address is refused' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();

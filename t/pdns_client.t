@@ -313,6 +313,34 @@ subtest 'grant refuses a name or a client outside the zone, and a zone that this
     is( scalar grep( { is_acl($_) } @{$ran} ), 0, 'before any token is touched' );
 };
 
+subtest 'delegate gives a client a token for the NS records of its zone and the glue of its nameservers, and nothing else' => sub {
+    my $sub = "lab.$CLIENT";    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my ( $ran, undef, $err, $out ) = against( $holds_zone, 'delegate', $ZONE, $sub, "ns1.$sub" );
+
+    is( $err,                                  undef,          'it succeeds' ) or diag $err;
+    is( $out,                                  'a-zone-token', 'and prints the token, and nothing else' );
+    is( scalar( grep { is_api($_) } @{$ran} ), 1,              'the API is asked only whether the zone is there' );
+
+    my @acl   = map { join( q{ }, @{ $_->{command} } ) } grep { is_acl($_) } @{$ran};
+    my $label = qr/\Q$ZONE\E[ ]for[ ]\Q$sub\E/;
+    like( $acl[0], qr/token[ ]remove[ ]$label/, 'the old token of the client goes first' );
+    my $in_zone = qr/$label[ ]--zone[ ]\Q$ZONE\E[.][ ]--name[ ]/;
+    like( $acl[1], qr/token[ ]add[ ]$in_zone\Q$sub\E[.][ ]--type[ ]NS[ ]--write\z/,        'then a token for the NS records at the client alone' );
+    like( $acl[2], qr/grant[ ]add[ ]${in_zone}ns1[.]\Q$sub\E[.][ ]--type[ ]A[ ]--write\z/, 'and the A record of its nameserver, the glue' );
+    is( scalar @acl, 3, 'and nothing more' );
+
+    ( $ran, undef, $err ) = against( $holds_zone, 'delegate', $ZONE, $sub );
+    is( $err, undef, 'a delegation with no glue gets a token for its NS records too' ) or diag $err;
+
+    ( $ran, undef, $err ) = against( $holds_zone, 'delegate', $ZONE, $ZONE );
+    like( $err, qr/Not[ ]below[ ]the[ ]zone[ ]\Q$ZONE\E:[ ]\Q$ZONE\E/, 'the zone itself is no client, because its NS records are its own' );
+    ( $ran, undef, $err ) = against( $holds_zone, 'delegate', $ZONE, $sub, "www.$CLIENT" );
+    like( $err, qr/Not[ ]in[ ]the[ ]zone[ ]of[ ]\Q$sub\E:[ ]www[.]\Q$CLIENT\E/, 'and glue outside the zone of the client is refused' );
+    is( scalar @{$ran}, 0, 'before anything is asked' );
+    ( $ran, undef, $err ) = against( sub { return ( 'not found', 0 ) }, 'delegate', $ZONE, $sub );
+    like( $err, qr/holds[ ]no[ ]zone[ ]\Q$ZONE\E/, 'and so is a zone that the API does not have' );
+};
+
 subtest 'own gives this guest a token for the zone of one of its domains, and leaves the zone alone' => sub {
     my ( $ran, undef, $err, $out ) = against( $holds_zone, 'own', $ZONE );
 

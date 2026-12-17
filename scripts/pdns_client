@@ -23,6 +23,7 @@ use List::Util             qw{any uniq};
     pdns_client forwards
     pdns_client grant ZONE CLIENT NAME [NAME ...]
     pdns_client revoke ZONE CLIENT
+    pdns_client delegate ZONE CLIENT [NAME ...]
     pdns_client own ZONE
     pdns_client secondary NAME ADDRESS
     pdns_client unsecondary NAME
@@ -77,6 +78,15 @@ of mail.  It can write nothing else.  It prints the token.  It refuses a CLIENT
 or a NAME outside ZONE, and a ZONE that this guest does not hold.
 
 C<revoke> deletes the token of CLIENT in ZONE.  It can be gone already.
+
+C<delegate> is for a zone that this guest builds itself in the same way, where
+CLIENT is a domain below it whose zone another pdns holds.  It replaces the
+token of CLIENT in ZONE with one that can write the C<NS> records at CLIENT,
+which delegate the zone of CLIENT, and the C<A> record of each NAME, which is
+the glue of a nameserver inside that zone.  It can write nothing else.  It
+prints the token.  It refuses a CLIENT that is not below ZONE, a NAME outside
+the zone of CLIENT, and a ZONE that this guest does not hold.  C<revoke>
+deletes the token, as it does the token of C<grant>.
 
 C<own> is for the zone of a domain on this guest, which the build of that
 domain loads.  It replaces the token of this guest in ZONE with one that can
@@ -144,6 +154,7 @@ my $USAGE = "usage: pdns_client issue NAME NAMESERVER
 " . "       pdns_client forwards
 " . "       pdns_client grant ZONE CLIENT NAME [NAME ...]
 " . "       pdns_client revoke ZONE CLIENT
+" . "       pdns_client delegate ZONE CLIENT [NAME ...]
 " . "       pdns_client own ZONE
 " . "       pdns_client secondary NAME ADDRESS
 " . "       pdns_client unsecondary NAME
@@ -402,6 +413,31 @@ sub grant {
     foreach my $grant (@rest) {
         ( $said, $ok ) = acl( qw{grant add}, $label, '--zone', "$zone.", '--name', @{$grant}, '--write' );
         die "Could not let the token of $client write $grant->[0] in $zone: $said\n" unless $ok;
+    }
+
+    print $token;
+    return 0;
+}
+
+sub delegate {
+    my ( $zone, $client, @names ) = @_;
+
+    die "Not below the zone $zone: $client\n" unless $client =~ m/[.]\Q$zone\E\z/;
+    my @outside = grep { $_ ne $client && !m/[.]\Q$client\E\z/ } uniq(@names);
+    die "Not in the zone of $client: @outside\n" if @outside;
+
+    held($zone);
+
+    revoke( $zone, $client );
+    my $label = label_of( $zone, $client );
+
+    my ( $token, $ok ) = acl( qw{token add}, $label, '--zone', "$zone.", '--name', "$client.", qw{--type NS --write} );
+    die "Could not make the token that delegates $client in $zone: $token\n" unless $ok;
+
+    foreach my $name ( uniq(@names) ) {
+        my $said;
+        ( $said, $ok ) = acl( qw{grant add}, $label, '--zone', "$zone.", '--name', "$name.", qw{--type A --write} );
+        die "Could not let the token of $client write the glue $name in $zone: $said\n" unless $ok;
     }
 
     print $token;
@@ -717,6 +753,7 @@ sub main {
     return forwards()         if $command eq 'forwards'    && !@args;
     return grant(@args)       if $command eq 'grant'       && @args >= 3;
     return revoke(@args)      if $command eq 'revoke'      && @args == 2;
+    return delegate(@args)    if $command eq 'delegate'    && @args >= 2;
     return own(@args)         if $command eq 'own'         && @args == 1;
     return secondary(@args)   if $command eq 'secondary'   && @args == 2;
     return unsecondary(@args) if $command eq 'unsecondary' && @args == 1;
