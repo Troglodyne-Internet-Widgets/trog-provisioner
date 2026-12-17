@@ -1010,7 +1010,7 @@ subtest 'a domain in a zone that an authority holds writes its own names there, 
 
 subtest 'a zone of an account wins over the default of a reserved TLD, and the domain reaches its authority' => sub {
     my $zone      = 'customer.test';                                             ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
-    my $name      = "web.$zone";
+    my $name      = "web.$zone";                                                 ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     my $authority = 'ns.zone.test';                                              ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
     my %accounts  = ( ours => { authority => $authority, zones => [$zone] } );
 
@@ -1038,17 +1038,20 @@ subtest 'a zone of an account wins over the default of a reserved TLD, and the d
 
     my %common = ( domain => $name, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/bogus/bin', main_ip => '192.0.2.6', ipmap => { $authority => '192.0.2.53' }, accounts => \%accounts );
     my %opts   = fresh('registrar')->validate(%common);
-    is( $opts{authority},         $authority,           'the guest knows the authority' );
-    is( $opts{authority_address}, '192.0.2.53',         'and asks it at its address' );
-    is( $opts{routing_domains},   "~$zone ~$authority", 'for the zone of the account, and the zone of the authority, where the API is' );
-    is( $opts{fleet_anchor},      1,                    'and trusts the CA of an authority under a reserved TLD' );
+    is( $opts{authority},         $authority,                  'the guest knows the authority' );
+    is( $opts{authority_address}, '192.0.2.53',                'and asks it at its address' );
+    is( $opts{routing_domains},   "~$name ~$zone ~$authority", 'for the zone of the account, and the zone of the authority, where the API is' );
+    is( $opts{fleet_anchor},      1,                           'and trusts the CA of an authority under a reserved TLD' );
     ok( !$opts{upstream}, 'and delegates nothing, because the zone of the account is not its own' );
     is_deeply( { fresh('registrar')->resolver_files(%common) }, { 'registrar-resolved.conf' => 'trog-authority.conf' }, 'the resolver target installs the drop-in' );
-    like( fresh('registrar')->render_file( 'files/registrar.resolved.tt', %common ), qr/^Domains=~\Q$zone\E[ ]~\Q$authority\E$/m, 'which routes those zones to the authority' );
+    like( fresh('registrar')->render_file( 'files/registrar.resolved.tt', %common ), qr/^Domains=~\Q$name\E[ ]~\Q$zone\E[ ]~\Q$authority\E$/m, 'which routes those zones to the authority, and the domain, which its link names as well' );
 
     like( exception { fresh('registrar')->validate( %common, ipmap => {} ) }, qr/no[ ]address[ ]to[ ]ask[ ]it[ ]at/, 'an authority with no address is refused' );
     my %twice = ( %accounts, theirs => { type => 'easydns', zones => [$zone] } );
     like( exception { fresh('registrar')->validate( %common, accounts => \%twice ) }, qr/both[ ]list[ ]the[ ]zone/, 'and so are accounts that list one zone twice, which stop a build' );
+
+    $cookbook->redefine( domain_config => sub { my ( undef, $domain ) = @_; return { ( $domain eq $authority ? ( pdns => { secondary_of => 'primary.zone.test' } ) : () ), registrar => { accounts => \%accounts } } } );
+    like( exception { fresh('registrar')->validate(%common) }, qr/is[ ]a[ ]secondary[ ]of[ ]primary[.]zone[.]test/, 'and so is an authority that is a secondary, whose zones are written on its primary' );
 };
 
 Test::NoWarnings::had_no_warnings();

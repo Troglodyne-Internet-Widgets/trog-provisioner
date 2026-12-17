@@ -1241,6 +1241,8 @@ sub enrich {
         my $guest = defined $zone && defined $account->{authority} ? Provisioner::Utils::dns_name( $account->{authority} ) : undef;
         if ( defined $guest && $guest ne $server && !$opts{unmanaged} ) {
             Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $zone" );
+            my $primary = Provisioner::Cookbook->domain_config($guest)->{pdns}{secondary_of};
+            die "The account that lists the zone $zone of $domain names $guest as its authority, but $guest is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
             %opts = ( %opts, $self->reach( $domain, $guest, $zone, %opts ) );
         }
         return ( %opts, $self->publication(%opts) );
@@ -1272,6 +1274,12 @@ sub enrich {
 
 =head2 $recipe->reach($domain, $holder, $zone, %opts)
 
+The domain itself is a routing domain even where C<$zone> holds it.  The
+network of the guest gives its link the name of the domain as a domain to
+search.  systemd-resolved sends a name to the server of the longest domain
+that it ends in, so without the domain, the challenge of the domain went to a
+public resolver, and the CA on the guest never found it.
+
 How the guest of C<$domain> reaches C<$holder>, the other guest whose pdns
 holds C<$zone>, in which the domain writes its records.  C<$zone> is the
 domain itself where the domain names C<$holder> as its C<authority>, and the
@@ -1280,8 +1288,8 @@ C<enrich>, with C<ipmap>.
 
 Returns C<authority>, C<$holder>; C<authority_address>, its address in
 C<ipmap>; C<routing_domains>, the zones that the guest asks it for, as
-systemd-resolved spells them, which are C<$zone>, and the zone of C<$holder>
-where it holds its own; and C<fleet_anchor>, which is true where C<$holder> is
+systemd-resolved spells them, which are C<$domain>, C<$zone>, and the zone of
+C<$holder> where it holds its own; and C<fleet_anchor>, which is true where C<$holder> is
 under a reserved TLD.  As a list of key and value pairs.  Dies where C<ipmap>
 has no address of C<$holder>.
 
@@ -1297,7 +1305,7 @@ sub reach ( $self, $domain, $holder, $zone, %opts ) {
     return (
         authority         => $holder,
         authority_address => $address,
-        routing_domains   => join( q{ }, map { "~$_" } $zone, ( $self->serves_itself($holder) ? $holder : () ) ),
+        routing_domains   => join( q{ }, map { "~$_" } uniq( $domain, $zone, ( $self->serves_itself($holder) ? $holder : () ) ) ),
         fleet_anchor      => Provisioner::Utils::reserved_tld($holder) ? 1 : 0,
     );
 }
