@@ -29,6 +29,7 @@ teardown - take the throwaway guest and the throwaway configuration back out aga
     teardown vm.test
     teardown --keep-config vm.test
     teardown --config /path/to/scratch vm.test
+    printf 'keepass: %s\n\n' PASSWORD | teardown --config /path/to/scratch --credentials vm.test
 
 and for what a run that ended without one left behind, which is C<bin/destroy>'s:
 
@@ -76,6 +77,16 @@ not one is this script's to do, not C<bin/destroy>'s.
 The configuration to use, in place of C<TROG_PROVISIONER_CONFIG>, for this
 script and the tools it runs.  For a caller that cannot set a variable.
 
+=item B<--credentials>
+
+Give standard input to C<bin/destroy --credentials>, which reads the
+credentials block there, as C<provision --credentials> does.  The store holds
+the key of each guest, and C<bin/destroy> logs in with it to take back what
+another guest granted this one: the token, the zone and the allowed address on
+a pdns guest, for one.  Without the block, and without C<TROG_SCRATCH_PASS>,
+it cannot log in there, and what was granted stays.  With both, it reads the
+block.
+
 =item B<--keep-config>
 
 Leave the scratch configuration alone, this domain's file in it included.  For
@@ -108,10 +119,11 @@ our $MARKER = '.trog-scratch-config';
 sub main {
     my @args = @_;
 
-    my ( $keep_config, $keep_data, $hv_name, $hvconf, $dryrun, $help );
+    my ( $keep_config, $keep_data, $hv_name, $hvconf, $dryrun, $on_stdin, $help );
     GetOptionsFromArray(
         \@args,
         'config=s'     => sub { $ENV{TROG_PROVISIONER_CONFIG} = $_[1] },
+        'credentials'  => \$on_stdin,
         'keep-config'  => \$keep_config,
         'keep-data'    => \$keep_data,
         'hypervisor=s' => \$hv_name,
@@ -127,8 +139,14 @@ sub main {
       unless $domain;
 
     require_config();
-    my $purge_data = !$keep_data && is_scratch();
-    my $rc         = destroy_guest( $domain, $hv_name, $hvconf, $dryrun, $purge_data );
+    my $rc = destroy_guest(
+        $domain,
+        hypervisor => $hv_name,
+        hvconf     => $hvconf,
+        dryrun     => $dryrun,
+        purge_data => !$keep_data && is_scratch(),
+        stdin      => $on_stdin,
+    );
 
     $rc ||= remove_config( $domain, $dryrun ) unless $keep_config;
 
@@ -136,7 +154,7 @@ sub main {
 }
 
 sub destroy_guest {
-    my ( $domain, $hv_name, $hvconf, $dryrun, $purge_data ) = @_;
+    my ( $domain, %how ) = @_;
 
     # Progress for whoever is standing here, so STDERR rather than warn: warn
     # stamps every line with a file and a line number from inside this script,
@@ -151,17 +169,21 @@ sub destroy_guest {
     # A hypervisor whose credential is in the store is asked through it, and a
     # scratch configuration's store opens with the password scratch_config
     # made.  Without it, bin/destroy cannot ask that hypervisor and will not
-    # guess that the guest is not there.
-    my $credentials = defined $ENV{TROG_SCRATCH_PASS} ? "keepass: $ENV{TROG_SCRATCH_PASS}\n\n" : undef;
+    # guess that the guest is not there.  The store also holds the key of each
+    # guest, which bin/destroy needs to take a grant back on another guest.
+    # With --credentials, bin/destroy reads the block from the stdin of this
+    # script.
+    my $credentials = defined $ENV{TROG_SCRATCH_PASS} ? \"keepass: $ENV{TROG_SCRATCH_PASS}\n\n" : undef;
+    $credentials = \*STDIN if $how{stdin};
     push @cmd, '--credentials' if defined $credentials;
-    push @cmd, '--purge-data' if $purge_data;
-    push @cmd, '--hypervisor', $hv_name if $hv_name;
-    push @cmd, '--hvconf',     $hvconf  if $hvconf;
-    push @cmd, '--dryrun' if $dryrun;
+    push @cmd, '--purge-data'  if $how{purge_data};
+    push @cmd, '--hypervisor', $how{hypervisor} if $how{hypervisor};
+    push @cmd, '--hvconf',     $how{hvconf}     if $how{hvconf};
+    push @cmd, '--dryrun' if $how{dryrun};
     push @cmd, $domain;
 
     print {*STDERR} "Destroying $domain\n";
-    IPC::Run3::run3( \@cmd, defined $credentials ? \$credentials : \undef, undef, undef );
+    IPC::Run3::run3( \@cmd, $credentials // \undef, undef, undef );
     my $rc = $? >> 8;
 
     # Worth saying rather than swallowing: what is left behind is a disk and a

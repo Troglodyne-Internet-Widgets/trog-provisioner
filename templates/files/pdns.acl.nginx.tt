@@ -11,11 +11,15 @@ server {
     ssl_certificate     /etc/ssl/certs/[% domain %].pem;
     ssl_certificate_key /etc/ssl/private/[% domain %].pem;
 
-[%# The guests of this installation, this machine and the guest itself.
-    Each request still needs a token: see Provisioner::Recipe::pdns. -%]
+[%# Loopback, this machine, the guest itself, api_allow, and the clients that
+    the configuration had when this guest was built.  Then the file of each
+    client, which pdns_client allow writes when the client is built and
+    pdns_client disallow deletes when it is destroyed.  Each request still
+    needs a token: see Provisioner::Recipe::pdns. -%]
 [% FOR address IN api_allowed -%]
     allow [% address %];
 [% END -%]
+    include [% api_clients_dir %]/*.conf;
     deny all;
 
     location /api/ {

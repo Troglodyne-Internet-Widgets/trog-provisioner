@@ -369,7 +369,7 @@ subtest 'the zones that an authority holds for other domains of the installation
         [ 'mail.lab.test 1 address', 'web.lab.test.test 1 address' ],
         'the authority relies, weakly, on the address of each domain whose zone it holds, which may call its API'
     );
-    like( ( $pdns->relies_on( 'ns.test.test', \%config ) )[0]{why}, qr/only[ ]from[ ]the[ ]address[ ]that[ ]it[ ]was[ ]built[ ]with/, 'and says why' );
+    like( ( $pdns->relies_on( 'ns.test.test', \%config ) )[0]{why}, qr/from[ ]the[ ]address[ ]that[ ]mail[.]lab[.]test[ ]had[ ]when/, 'and says why' );
 };
 
 subtest 'the authority is built first, as any guest that a setting names is' => sub {
@@ -995,9 +995,17 @@ subtest 'a domain in a zone that an authority holds writes its own names there, 
     my @names = ( "alt.$name", "internal.$name", $name, "www.$name" );
     is_deeply( { fresh('registrar')->grant_terms( $grants[0], %served ) }, { names => { $zone => \@names } }, 'for the domain, its internal name, and each name that it serves in that zone' );
 
+    # The pdns guest allows the client from its address before it issues the
+    # token.  See "The API proxy" in Provisioner::Recipe::pdns.
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( guest_address => sub ($domain) { return ( $domain, $domain eq $name ? '192.0.2.21' : undef ) } );
+    is_deeply( { fresh('registrar')->grant_terms( $grants[0], %served ) }, { address => '192.0.2.21', names => { $zone => \@names } }, 'and the address of its guest, which the vhost of the API allows' );
+    is_deeply( { fresh('registrar')->grant_terms( { %{ $grants[0] }, zones => undef }, %served ) }, { address => '192.0.2.21' }, 'also for a grant of the zone of the domain itself, which has no names' );
+    is_deeply( { fresh('registrar')->grant_terms( { %{ $grants[0] }, client => 'nowhere.test.test' }, %served ) }->{address}, undef, 'and no address for a guest that the pool gave none' );
+
     my %secrets = fresh('registrar')->granted_secrets( $name, %served );
     is_deeply( [ keys %secrets ], ["/etc/lexicon/$name.token"], 'the token goes where its wrapper reads it' );
-    is( $secrets{"/etc/lexicon/$name.token"}{issue}{command}, "/root/bin/pdns_client grant $zone $name @names", 'and the authority issues it for those names' );
+    is( $secrets{"/etc/lexicon/$name.token"}{issue}{command}, "/root/bin/pdns_client allow $name 192.0.2.21 && /root/bin/pdns_client grant $zone $name @names", 'and the authority allows its address, then issues it for those names' );
 };
 
 Test::NoWarnings::had_no_warnings();

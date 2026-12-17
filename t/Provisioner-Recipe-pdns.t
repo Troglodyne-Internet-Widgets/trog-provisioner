@@ -18,8 +18,11 @@ use Test::NoWarnings;
 use Test::Fatal();
 use Test::MockModule();
 use IPC::Run3();
+use Capture::Tiny();
+use List::Util();
 use File::Temp qw{tempdir};
 
+use FindBin;
 use FindBin::libs;
 
 # Never the installation's real /etc/trog-provisioner: what these assert on
@@ -33,6 +36,7 @@ use Trog::Secrets();
 
 use Crypt::PK::RSA();
 use Net::DNS::ZoneFile();
+use Net::IP();
 use Provisioner::Recipe::pdns();
 
 # These patterns quotemeta a literal on purpose: a fixture domain full of dots
@@ -53,6 +57,55 @@ my %VARS = (
     install_dir => '/opt/domains',
     admin_user  => 'someadmin',
 );
+
+# The clients of the API of $DOMAIN, and a guest that is none.  web.test.test
+# names it as its authority.  www.customer.example.net is in a zone that an
+# account
+# names it the authority of.  bystander.test.test has a registrar of its own.
+my %CLIENTS = (
+    _base                      => { registrar => { accounts => { ours => { authority => $DOMAIN, zones => ['customer.example.net'] } } } },
+    $DOMAIN                    => { pdns      => {} },
+    'web.test.test'            => { registrar => { authority => $DOMAIN } },
+    'www.customer.example.net' => { registrar => {} },
+    'bystander.test.test'      => { registrar => { type => 'easydns' } },
+);
+my %IPMAP = ( $DOMAIN => '192.0.2.50', 'web.test.test' => '192.0.2.11', 'www.customer.example.net' => '192.0.2.12', 'bystander.test.test' => '192.0.2.13' );
+
+# What the vhost does with a request from $address, as the access module of
+# nginx decides it: the first allow or deny that matches, in order, with each
+# include of the files of the clients read in its place.  The other include
+# names the listener of a proxy, which holds no rule.  A request that no rule
+# matches is allowed.
+sub nginx_answers {
+    my ( $vhost, $address ) = @_;
+
+    my ($server) = split( m/^\s*location[ ]/m, $vhost, 2 );
+    my $from     = Net::IP->new($address) or die "Not an address: $address\n";
+    my $dir      = $Provisioner::Recipe::pdns::API_CLIENTS_DIR;
+    my @lines    = map {
+        m/^\s*include[ ](\Q$dir\E\S*);$/
+          ? map { lines_of($_) } glob $1
+          : $_
+    } split( m/\n/, $server );
+    foreach my $line (@lines) {
+        my ( $verb, $what ) = $line =~ m/^\s*(allow|deny)[ ](\S+);$/ or next;
+        return $verb if $what eq 'all';
+        my $rule = Net::IP->new($what) or die "nginx would refuse the rule '$line'\n";
+        next unless $rule->version == $from->version;
+        my $overlap = $rule->overlaps($from) // next;
+        return $verb if $overlap == $Net::IP::IP_IDENTICAL || $overlap == $Net::IP::IP_B_IN_A_OVERLAP;
+    }
+    return 'allow';
+}
+
+sub lines_of {
+    my ($file) = @_;
+    open( my $fh, '<', $file ) or die "Cannot read $file: $!\n";
+    my @lines = <$fh>;
+    close $fh or die "Cannot read $file: $!\n";
+    chomp @lines;
+    return @lines;
+}
 
 sub zone {
     my (%over) = @_;
@@ -202,18 +255,30 @@ subtest 'the API proxy' => sub {
     is_deeply( { $required{registrar}->() },   { hostnames => ["dnsapi.$DOMAIN"] },                                              'and a record, which the registrar publishes into the zone that this recipe holds' );
     is_deeply( { $required{perl}->() },        { cpan_deps => [ { install => [ 'Starman', 'PowerDNS::API::ACL~>= 0.002' ] } ] }, 'and perl installs the proxy and the server that runs it' );
 
-    my %opts = $fresh->()->validate( %held, transfer_ips => [qw{192.0.2.1 192.0.2.2}], ipmap => { $DOMAIN => '192.0.2.10', 'web.test.test' => '192.0.2.11', 'also.test.test' => '192.0.2.10' }, api_allow => ['198.51.100.0/24'] );
-    is_deeply( $opts{api_allowed}, [qw{127.0.0.1 ::1 192.0.2.1 192.0.2.2 192.0.2.10 192.0.2.11 198.51.100.0/24}], 'the guest, this machine, every guest of the installation once, and what api_allow names' );
-
-    my %pooled = $fresh->()->validate( %held, ip_pool => { cidr => '192.0.2.64/26', addresses => '192.0.2.200 192.0.2.10' }, ipmap => { $DOMAIN => '192.0.2.10' } );
-    is_deeply( $pooled{api_allowed}, [qw{127.0.0.1 ::1 192.0.2.64/26 192.0.2.200 192.0.2.10}], 'and the whole pool, so that a guest built after this one gets in' );
-
-    my %binned = $fresh->()->validate( %held, ip_pool => { cidr => '192.0.2.64/26', bins => { vpnclients => { cidr => '10.8.0.128/25' } } }, ipmap => { $DOMAIN => '192.0.2.10' } );
-    is_deeply( $binned{api_allowed}, [qw{127.0.0.1 ::1 192.0.2.64/26 192.0.2.10}], 'but only the bin of the guests, because a VPN client publishes no records' );
-
-    my $vhost = $fresh->()->render_file( 'files/pdns.acl.nginx.tt', %held, ipmap => { $DOMAIN => '192.0.2.10' } );
-    my @rules = $vhost =~ m/^\s*((?:allow|deny)\s+\S+);$/mg;
-    is_deeply( \@rules, [ 'allow 127.0.0.1', 'allow ::1', 'allow 192.0.2.10', 'deny all' ], 'the vhost allows those and denies the rest' );
+    # An empty directory of client files, and not the one of this machine.
+    local $Provisioner::Recipe::pdns::API_CLIENTS_DIR = tempdir( CLEANUP => 1 );
+    my $vhost;
+    {
+        my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+        $cookbook->redefine( configuration => sub { return {%CLIENTS} } );
+        $vhost = $fresh->()->render_file( 'files/pdns.acl.nginx.tt', %held, transfer_ips => [qw{192.0.2.1 192.0.2.2}], ip_pool => { cidr => '192.0.2.64/26' }, ipmap => \%IPMAP, api_allow => ['198.51.100.0/24'] );
+    }
+    my %answer = map { $_ => nginx_answers( $vhost, $_ ) } qw{127.0.0.1 ::1 192.0.2.1 192.0.2.50 192.0.2.11 192.0.2.12 198.51.100.7 192.0.2.13 192.0.2.99};
+    is_deeply(
+        \%answer,
+        {
+            '127.0.0.1'    => 'allow',
+            '::1'          => 'allow',
+            '192.0.2.1'    => 'allow',
+            '192.0.2.50'   => 'allow',
+            '192.0.2.11'   => 'allow',
+            '192.0.2.12'   => 'allow',
+            '198.51.100.7' => 'allow',
+            '192.0.2.13'   => 'deny',
+            '192.0.2.99'   => 'deny',
+        },
+        'the vhost answers loopback, this machine, the guest, each client of the configuration and api_allow, and refuses the guest that is no client and the rest of the pool'
+    ) or diag $vhost;
     like( $vhost, qr{^\s*server_name[ ]dnsapi[.]\Q$DOMAIN\E;$}m, 'at the name dnsapi' );
     unlike( $vhost, qr{location[ ]/acme/}, 'and passes no ACME to a guest that runs no CA' );
 
@@ -310,13 +375,93 @@ subtest 'what a guest that names this one as its authority gets' => sub {
     ok( !$token->{ref}, 'and not kept in the store' );
 
     my %revocation = $recipe->revoke_grant( \%grant );
-    is( $token->{issue}{command}, "/root/bin/pdns_client issue $name $DOMAIN", 'which runs pdns_client there, for the name, with the authority as its nameserver' );
-    is( $revocation{command},     "/root/bin/pdns_client release $name",       'and bin/destroy runs it to remove them' );
+    is( $token->{issue}{command}, "/root/bin/pdns_client issue $name $DOMAIN",                                  'which runs pdns_client there, for the name, with the authority as its nameserver' );
+    is( $revocation{command},     "/root/bin/pdns_client disallow $name ; /root/bin/pdns_client release $name", 'and bin/destroy runs it to remove them and the address, and the removal of the token decides how it exits' );
+
+    my %allowed = $recipe->issue_grant( \%grant, address => '192.0.2.21' );
+    is( $allowed{ $credentials{key_file} }{issue}{command}, "/root/bin/pdns_client allow $name 192.0.2.21 && /root/bin/pdns_client issue $name $DOMAIN", 'with an address, the vhost allows it first, and the token comes only when it did' );
+    foreach my $bad ( '192.0.2.0/24', '192.0.2.1 ; reboot', '192.0.2.300' ) {
+        like( Test::Fatal::exception { $recipe->issue_grant( \%grant, address => $bad ) }, qr/is[ ]not[ ]one/, "'$bad' is no address, and never reaches the shell of root" );
+    }
 
     like( Test::Fatal::exception { $recipe->issue_grant( { %grant, client => 'web;reboot' } ) },      qr/not[ ]one/, 'a name that is not a domain never reaches the shell of root' );
     like( Test::Fatal::exception { $recipe->issue_grant( { %grant, client => 'Web.Example.Net' } ) }, qr/not[ ]one/, 'nor one in capitals, which the zone and the token would not match' );
     like( Test::Fatal::exception { $recipe->revoke_grant( { %grant, guest => 'ns.nosuchtld' } ) }, qr/not[ ]one/, 'nor a domain under a TLD that does not exist' );
     is( $recipe->checked_names( 'web.lab.zone.test', 'ns.example.net' ), 1, 'and a reserved TLD is a TLD here' );
+};
+
+# The vhost is rendered when this guest is built.  A client that the
+# configuration gains later must get in with no new build of this guest, and
+# lose its access when it is destroyed.  So the commands that bin/provision and
+# bin/destroy run on this guest are run here, through scripts/pdns_client, and
+# the vhost that was built before them is asked what it does.
+subtest 'a client that is built after this guest gets in, and its destroy takes it out' => sub {
+
+    # The script is loaded when the test runs, so perl sees each of its
+    # package variables named once here and calls that a typo.
+    no warnings qw{once};
+
+    my $script = "$FindBin::Bin/../scripts/pdns_client";
+    require $script;
+
+    my $spool = tempdir( CLEANUP => 1 );
+    local $Provisioner::Recipe::pdns::API_CLIENTS_DIR = "$spool/clients";
+    local $Trog::PdnsClient::CLIENTS                  = "$spool/clients";
+    local $Trog::PdnsClient::FORWARDS                 = "$spool/forward-zones";
+    local $Trog::PdnsClient::ANCHORS                  = "$spool/recursor.lua";
+    mkdir "$spool/clients" or die "Cannot make $spool/clients: $!\n";
+
+    my %config   = %CLIENTS;
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( configuration => sub { return {%config} } );
+
+    my $recipe = Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' );
+    my %held   = ( %VARS, api_key => 'the-server-key', script_dir => '/bogus/bin', main_ip => '192.0.2.50', ipmap => \%IPMAP );
+    my $vhost  = $recipe->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => tempdir( CLEANUP => 1 ), distro => 'ubuntu' )->render_file( 'files/pdns.acl.nginx.tt', %held );
+
+    my $late = 'late.test.test';
+    my %pool = ( %IPMAP, $late => '192.0.2.30' );
+    is( nginx_answers( $vhost, $pool{$late} ), 'deny', 'a guest that the configuration did not have when this guest was built is refused' );
+
+    # On this guest, as root.  Each command of pdns_client runs through its
+    # main, with what it runs answered: a token where it makes one.
+    my $client = Test::MockModule->new( 'Trog::PdnsClient', no_auto => 1 );
+    $client->redefine( api_key => sub { return 'the-key' } );
+    $client->redefine(
+        run => sub ( $command, $input = undef ) {
+            return ( ( List::Util::any { $_ eq 'add' } @{$command} ) ? 'a-token' : q{} ), 1;
+        }
+    );
+    my $as_root = sub ( $command, $joint ) {
+        my $out = q{};
+        foreach my $step ( split( m/[ ]\Q$joint\E[ ]/, $command ) ) {
+            my ( $tool, @args ) = split( m/[ ]/, $step );
+            die "Not a command of pdns_client: $step\n" unless $tool eq "$Provisioner::Vars::SCRIPT_DIR/pdns_client";
+            $out .= Capture::Tiny::capture_stdout( sub { Trog::PdnsClient::main(@args) } );
+        }
+        return $out;
+    };
+
+    $config{$late} = { registrar => { authority => $DOMAIN } };
+    my $pool_db = Test::MockModule->new('Provisioner::IPPool');
+    $pool_db->redefine( guest_address => sub ($domain) { return ( $domain, $pool{$domain} ) } );
+    my $registrar = Provisioner::Cookbook->load('registrar');
+    my %secrets   = $registrar->granted_secrets($late);
+    my ($token)   = values %secrets;
+    is( $as_root->( $token->{issue}{command}, '&&' ), 'a-token', 'when it is built, this guest issues its token' );
+    is( nginx_answers( $vhost, $pool{$late} ), 'allow', 'and the vhost that was built before it answers it, with no build of this guest' );
+    is( nginx_answers( $vhost, '192.0.2.31' ), 'deny',  'and only at its address' );
+
+    $pool{$late} = '192.0.2.32';
+    %secrets = $registrar->granted_secrets($late);
+    ($token) = values %secrets;
+    $as_root->( $token->{issue}{command}, '&&' );
+    is_deeply( [ map { nginx_answers( $vhost, $_ ) } qw{192.0.2.32 192.0.2.30} ], [qw{allow deny}], 'a build of the client at a new address moves it there' );
+
+    my ($revocation) = $registrar->revocations($late);
+    $as_root->( $revocation->{command}, q{;} );
+    is( nginx_answers( $vhost, $pool{$late} ), 'deny',  'and its destroy takes it out' );
+    is( nginx_answers( $vhost, '192.0.2.11' ), 'allow', 'and leaves the clients that the configuration had' );
 };
 
 subtest 'a zone that an account names this guest the authority of is built here, with its SOA and NS records' => sub {

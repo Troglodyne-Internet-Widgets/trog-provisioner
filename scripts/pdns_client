@@ -29,6 +29,8 @@ use List::Util             qw{any uniq};
     pdns_client serve
     pdns_client notify
     pdns_client follow ADDRESS NAME
+    pdns_client allow CLIENT ADDRESS
+    pdns_client disallow CLIENT
 
 =head2 DESCRIPTION
 
@@ -120,6 +122,18 @@ an autoprimary of NAME and a key of NAME that a build before this one made.
 Each zone that the file names becomes a secondary zone of ADDRESS, which pdns
 transfers with that key when it starts, unless this guest holds the zone
 already.  A zone that the primary makes later arrives by its NOTIFY.
+C<allow> lets CLIENT reach the vhost of the API from ADDRESS, one IPv4 or IPv6
+address.  The vhost answers only the addresses that it allows, and each request
+needs a token as well.  It replaces the file of CLIENT in
+F</etc/nginx/pdns-api-clients> with one C<allow> line, and has nginx read its
+configuration again.  So a client that is built after this guest gets in, and
+a client that has a new address loses the old one.  It prints nothing.  So
+C<bin/provision> runs it before C<issue> or C<grant>, and the token is printed
+only when the client is allowed.
+
+C<disallow> deletes the file of CLIENT, and has nginx read its configuration
+again.  The file can be gone already.  An nginx that does not reload is a
+warning, because it reads the files when it starts.
 
 It exits 0 when it did that, and 1 when a step failed, after it says which.
 
@@ -136,6 +150,8 @@ my $USAGE = "usage: pdns_client issue NAME NAMESERVER
 " . "       pdns_client serve
 " . "       pdns_client notify
 " . "       pdns_client follow ADDRESS NAME
+" . "       pdns_client allow CLIENT ADDRESS
+" . "       pdns_client disallow CLIENT
 ";
 
 our $API_SOCKET = '/var/spool/powerdns/api.sock';
@@ -158,6 +174,9 @@ our $TSIG_ALGORITHM = 'hmac-sha256';
 # The settings that serve gives a zone for each secondary, as the kind of the
 # metadata and which half of the secondary it names.
 our @SERVED = ( [ 'ALSO-NOTIFY' => 'address' ], [ 'ALLOW-AXFR-FROM' => 'address' ], [ 'TSIG-ALLOW-AXFR' => 'name' ] );
+# The addresses that the vhost of the API allows, a file for each client.  The
+# vhost includes each file.  See api_clients_dir in Provisioner::Recipe::pdns.
+our $CLIENTS = '/etc/nginx/pdns-api-clients';
 
 # A name of the DNS, in lower case.  Each one goes into the path of a request
 # and into the arguments of pdns-acl.
@@ -643,13 +662,51 @@ sub follow {
     return 0;
 }
 
+# The file of the addresses of $client in $CLIENTS.
+sub allow_file {
+    my ($client) = @_;
+    return "$CLIENTS/$client.conf";
+}
+
+sub reload_nginx {
+    my ( $said, $ok ) = run( [qw{systemctl reload nginx}] );
+    die "nginx did not reload: $said\n" unless $ok;
+    return;
+}
+
+sub allow {
+    my ( $client, $address ) = @_;
+
+    -d $CLIENTS or mkdir( $CLIENTS, oct 755 ) or die "Cannot make $CLIENTS: $!\n";
+    write_lines( allow_file($client), "allow $address;" );
+    reload_nginx();
+    return 0;
+}
+
+sub disallow {
+    my ($client) = @_;
+
+    my $file = allow_file($client);
+    return 0 unless -e $file;
+    unlink $file or die "Cannot remove $file: $!\n";
+
+    # An nginx that is not up reads the files when it starts.
+    my $err = do {
+        local $@;
+        eval { reload_nginx(); 1 } ? undef : $@;
+    };
+    warn $err if defined $err;
+    return 0;
+}
+
 sub main {
     my ( $command, @args ) = @_;
 
     die $USAGE unless defined $command;
 
-    # An address is the second argument of secondary, and the first of follow.
-    my %at        = ( secondary => 1, follow => 0 );
+    # An address is the second argument of secondary and allow, and the first
+    # of follow.
+    my %at        = ( secondary => 1, allow => 1, follow => 0 );
     my @addresses = defined $at{$command} && @args > $at{$command} ? splice( @args, $at{$command}, 1 ) : ();
     die $USAGE                                    if any { !address($_) } @addresses;
     die $USAGE                                    if any { !dns_name($_) } @args;
@@ -666,6 +723,8 @@ sub main {
     return serve()            if $command eq 'serve'       && !@args;
     return notify()           if $command eq 'notify'      && !@args;
     return follow(@args)      if $command eq 'follow'      && @args == 2;
+    return allow(@args)       if $command eq 'allow'       && @args == 2;
+    return disallow(@args)    if $command eq 'disallow'    && @args == 1;
     die $USAGE;
 }
 

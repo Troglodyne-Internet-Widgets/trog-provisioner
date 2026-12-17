@@ -346,6 +346,55 @@ subtest 'revoke deletes the token of the client in the zone, and minds it being 
     is( scalar grep( { is_api($_) } @{$ran} ), 0, 'and the zone stays' );
 };
 
+subtest 'allow lets a client reach the vhost from one address, and disallow takes it back' => sub {
+    local $Trog::PdnsClient::CLIENTS = File::Temp::tempdir( CLEANUP => 1 ) . '/clients';
+    my $file = "$Trog::PdnsClient::CLIENTS/$CLIENT.conf";
+
+    my ( $ran, $rc, $err, $out ) = against( sub { return ( q{}, 1 ) }, 'allow', $CLIENT, '192.0.2.21' );
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    is( $out, q{},   'and prints nothing, so the token that follows it is all that bin/provision reads' );
+    is_deeply( [ lines_in($file) ],                                  ['allow 192.0.2.21;'],      'the file of the client allows its address, and nothing else' );
+    is_deeply( [ map { join( q{ }, @{ $_->{command} } ) } @{$ran} ], ['systemctl reload nginx'], 'and nginx reads it' );
+
+    against( sub { return ( q{}, 1 ) }, 'allow', $CLIENT, '2001:db8::21' );
+    is_deeply( [ lines_in($file) ], ['allow 2001:db8::21;'], 'a new address replaces the old one' );
+
+    ( undef, undef, $err, $out ) = against( sub { return ( 'nginx is not running', 0 ) }, 'allow', $CLIENT, '192.0.2.22' );
+    like( $err, qr/nginx[ ]did[ ]not[ ]reload:[ ]nginx[ ]is[ ]not[ ]running/, 'an nginx that does not reload stops it, so that the token after it is not made' );
+
+    ( $ran, $rc, $err ) = against( sub { return ( q{}, 1 ) }, 'disallow', $CLIENT );
+    is( $err, undef, 'disallow succeeds' );
+    is( $rc,  0,     'and exits 0' );
+    ok( !-e $file, 'and the file of the client is gone' );
+    is_deeply( [ map { join( q{ }, @{ $_->{command} } ) } @{$ran} ], ['systemctl reload nginx'], 'and nginx reads its files again' );
+
+    ( $ran, $rc, $err ) = against( sub { return ( q{}, 1 ) }, 'disallow', $CLIENT );
+    is( $rc,            0, 'a file that is gone already is no error' );
+    is( scalar @{$ran}, 0, 'and nginx is not asked' );
+
+    against( sub { return ( q{}, 1 ) }, 'allow', $CLIENT, '192.0.2.21' );
+    my $warned;
+    {
+        local $SIG{__WARN__} = sub { $warned .= $_[0] };
+        ( undef, $rc, $err ) = against( sub { return ( 'nginx is not running', 0 ) }, 'disallow', $CLIENT );
+    }
+    is( $rc, 0, 'an nginx that does not reload does not stop a destroy' );
+    ok( !-e $file, 'because the file is gone, and nginx reads the files when it starts' );
+    like( $warned, qr/nginx[ ]did[ ]not[ ]reload/, 'and it says so' );
+};
+
+subtest 'allow takes a client and one address, and nothing that nginx would read as more' => sub {
+    local $Trog::PdnsClient::CLIENTS = File::Temp::tempdir( CLEANUP => 1 );
+    foreach my $bad ( qw{192.0.2.0/24 192.0.2.256 all 192.0.2.1;deny ::g}, "192.0.2.1\n", q{} ) {
+        my ( $ran, undef, $err ) = against( sub { return ( q{}, 1 ) }, 'allow', $CLIENT, $bad );
+        like( $err, qr/usage/, ( $bad =~ s/\n/\\n/gr ) . ' is refused' );
+        is( scalar @{$ran}, 0, 'before anything runs' );
+    }
+    like( ( against( sub { return ( q{}, 1 ) }, qw{allow web;reboot 192.0.2.1} ) )[2], qr/usage/, 'and so is a client that is not a name' );
+    like( ( against( sub { return ( q{}, 1 ) }, 'allow', $CLIENT ) )[2], qr/usage/, 'and a client with no address' );
+    ok( !glob("$Trog::PdnsClient::CLIENTS/*"), 'and no file is written for any of them' );
+};
+
 subtest 'run keeps what a command says to itself' => sub {
 
     # bin/provision reads the output of the script over ssh on a pty, which

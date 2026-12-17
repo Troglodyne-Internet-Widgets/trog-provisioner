@@ -174,6 +174,13 @@ subtest 'the zone and the token of a domain come off the guest that its registra
     ( undef, $warned ) = capture { $removed = Trog::Bin::Destroy::revoke_grants( $domain, 0 ) };
     like( $warned, qr/ns[.]test[.]test[ ]is[ ]not[ ]up/, 'an authority that is not up is named, and the destroy goes on' );
 
+    # An authority that is up, with its key in a store that nothing opened.
+    $fleet->redefine( guest_of => sub { die "No key for ns.test.test, in the store\n" } );
+    ( undef, $warned ) = capture { $removed = Trog::Bin::Destroy::revoke_grants( $domain, 0 ) };
+    is( $removed, 0, 'an authority that this cannot log in to removes nothing' );
+    like( $warned, qr/\ACould[ ]not[ ]log[ ]in[ ]to[ ]ns[.]test[.]test,/, 'the warning says that it could not log in' );
+    like( $warned, qr/\QNo key for ns.test.test, in the store\E/,         'and why' );
+
     is( Trog::Bin::Destroy::revoke_grants( 'other.test.test', 0 ), 0, 'a domain that names no authority has nothing to remove' );
 };
 

@@ -553,8 +553,10 @@ C<doing> and C<done> describe the step, and C<stays> what is left on C<$guest>
 when it is not up.  With C<dryrun>, it only says what it would do.
 
 Returns 1 when the command succeeded.  Warns and returns 0 when C<$guest> is not
-up or the command failed, because the guest of the domain is gone either way and
-the rest of the teardown must go on.
+up, when it is up and this cannot log in to it, or when the command failed,
+because the guest of the domain is gone either way and the rest of the teardown
+must go on.  A guest that is up and has no key here is not called "not up": the
+warning says why it could not log in, such as a store that no password opened.
 
 =cut
 
@@ -566,7 +568,16 @@ sub as_root_on {
         return 0;
     }
 
-    my $guest = eval { Trog::Hypervisors->guest_of($name) };
+    my ( $guest, $err );
+    {
+        local $@;
+        $guest = eval { Trog::Hypervisors->guest_of($name) };
+        $err   = $@;
+    }
+    if ( !$guest && $err ) {
+        warn "Could not log in to $name, so $how{stays}.\n$err";
+        return 0;
+    }
     unless ($guest) {
         warn "$name is not up, so $how{stays}.\n";
         return 0;

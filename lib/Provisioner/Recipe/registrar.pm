@@ -1015,16 +1015,21 @@ sub grants {
 
 =head2 $recipe->grant_terms($grant, %opts)
 
-For a grant with C<zones>, C<names>: the zone of the grant, mapped to the
+C<address>: the address of the guest of the domain, as C<guest_address()> of
+L<Provisioner::IPPool> gives it, where it has one.  The vhost of the API of the
+pdns guest allows the domain from it.  See
+L<Provisioner::Recipe::pdns/The API proxy>.
+
+For a grant with C<zones>, also C<names>: the zone of the grant, mapped to the
 names that the domain writes in it.  They are the domain itself, each of its
 C<domain_aliases>, and its C<internal_name>, each where the zone holds it.
 The aliases of the domain and its C<internal_name> come from
 L<Provisioner::Cookbook> where C<%opts> lacks them, because C<bin/new_config>
-gives this the configuration of this recipe alone.  Otherwise nothing.
+gives this the configuration of this recipe alone.
 
-Returns C<names>, a hash reference from the zone to an array reference of
-names in lower case, sorted, as a list of one pair, or an empty list for a
-grant without C<zones>.
+Returns C<address>, a Str, where the guest has an address, and C<names>, a
+hash reference from the zone to an array reference of names in lower case,
+sorted, for a grant with C<zones>, as a list of pairs.
 
     my %terms = $recipe->grant_terms( { recipe => 'pdns', guest => 'ns.example.test', client => 'www.other.test', zones => ['other.test'] }, %opts );
 
@@ -1032,13 +1037,16 @@ grant without C<zones>.
 
 sub grant_terms {
     my ( $self, $grant, %opts ) = @_;
-    my ($zone) = @{ $grant->{zones} // return () };
+    my $domain = $grant->{client};
 
-    my $domain   = $grant->{client};
+    my ( undef, $address ) = Provisioner::IPPool::guest_address($domain);
+    my %address = defined $address ? ( address => $address ) : ();
+    my ($zone) = @{ $grant->{zones} // return %address };
+
     my %served   = ( aliases => Provisioner::Cookbook->alias_map, %opts, domain => $domain );
     my $internal = $opts{internal_name} // Provisioner::Cookbook->globals($domain)->{internal_name};
     my @names    = grep { Provisioner::Utils::in_zone( $_, $zone ) } map { lc } grep { defined } $domain, $self->domain_aliases(%served), $internal;
-    return ( names => { $zone => [ sort( uniq(@names) ) ] } );
+    return ( %address, names => { $zone => [ sort( uniq(@names) ) ] } );
 }
 
 =head2 $recipe->publication(%opts)
