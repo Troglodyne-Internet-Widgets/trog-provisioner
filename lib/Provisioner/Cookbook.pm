@@ -1824,7 +1824,7 @@ my sub configured_names ( $class, $conf ) {
 }
 
 # Each place in $settings, the block $block of a configuration, whose value
-# names a guest of %$configured, as an edge with guest, setting and why.  A
+# names a guest of %$configured, as a reliance with guest, setting and why.  A
 # guest of %$skip, and a field that the schema marks x-not-guest, name nothing.
 my sub named_in ( $class, $block, $settings, $configured, $skip, $declared ) {
     my @named;
@@ -1850,11 +1850,11 @@ my sub named_in ( $class, $block, $settings, $configured, $skip, $declared ) {
     return @named;
 }
 
-# Whether $edge uses one of @what.  An edge whose uses is not weighed yet comes
-# from a setting, so it uses a service, and what else x-uses says does not
+# Whether $reliance uses one of @what.  A reliance whose uses is not weighed yet
+# comes from a setting, so it uses a service, and what else x-uses says does not
 # matter where this is asked.  See relies_on in Provisioner::Recipe.
-my sub edge_uses ( $edge, @what ) {
-    my @uses = @{ $edge->{uses} // ['service'] };
+my sub reliance_uses ( $reliance, @what ) {
+    my @uses = @{ $reliance->{uses} // ['service'] };
     return (
         any {
             my $used = $_;
@@ -1863,60 +1863,60 @@ my sub edge_uses ( $edge, @what ) {
     ) ? 1 : 0;
 }
 
-# Whether $edge orders the build: whether the guest needs the other one up,
-# for a service or for its zone.  An edge that uses the address alone does
-# not, because the address of a guest is known before the guest is built.
-my sub orders_build ($edge) {
-    return edge_uses( $edge, qw{service zone} );
+# Whether $reliance orders the build: whether the guest needs the other one
+# up, for a service or for its zone.  A reliance that uses the address alone
+# does not, because the address of a guest is known before the guest is built.
+my sub orders_build ($reliance) {
+    return reliance_uses( $reliance, qw{service zone} );
 }
 
-# Each edge from $domain to another guest of $conf, as named_guests returns it,
-# without weak and uses where they come from a schema, because to weigh them
-# is a walk over schemas, which upstream_order needs only for a cycle.  They
-# are the edges that the _global of the domain names, and those that
+# Each reliance of $domain on another guest of $conf, as named_guests returns
+# it, without weak and uses where they come from a schema, because to weigh
+# them is a walk over schemas, which upstream_order needs only for a cycle.
+# They are the reliances that the _global of the domain names, and those that
 # relies_on of each of its recipes returns.  A domain on the guest of another,
-# see host_of, has the edges of that guest too, but not a zone, which is the
-# zone of that guest alone.
+# see host_of, has the reliances of that guest too, but not a zone, which is
+# the zone of that guest alone.
 my sub references ( $class, $domain, $conf ) {
 
     my %configured = configured_names( $class, $conf );
     my $host       = $class->host_of( $domain, $conf ) // q{};
 
-    my ( @edges, $declared );
+    my ( @reliances, $declared );
     foreach my $guest ( $domain, $host || () ) {
         my $config = $class->domain_config( $guest, $conf );
 
         my @said = named_in( $class, '_global', $class->global_config( $guest, $conf ), \%configured, { $guest => 1 }, \$declared );
         foreach my $block ( sort grep { local ($_) = $_; $class->has($_) } keys %$config ) {
             my %opts = ref $config->{$block} eq 'HASH' ? %{ $config->{$block} } : ();
-            foreach my $edge ( $class->load($block)->reliances( $guest, $conf, %opts ) ) {
-                my $named = $configured{ Provisioner::Utils::dns_name( $edge->{guest} ) } // next;
-                push( @said, { %$edge, guest => $named, why => $edge->{why} // "names $named in $edge->{setting}" } );
+            foreach my $reliance ( $class->load($block)->reliances( $guest, $conf, %opts ) ) {
+                my $named = $configured{ Provisioner::Utils::dns_name( $reliance->{guest} ) } // next;
+                push( @said, { %$reliance, guest => $named, why => $reliance->{why} // "names $named in $reliance->{setting}" } );
             }
         }
 
-        @said = grep { !edge_uses( $_, 'zone' ) } @said if $guest ne $domain;
-        push( @edges, map { +{ %$_, by => $guest } } grep { $_->{guest} ne $domain && $_->{guest} ne $host } @said );
+        @said = grep { !reliance_uses( $_, 'zone' ) } @said if $guest ne $domain;
+        push( @reliances, map { +{ %$_, by => $guest } } grep { $_->{guest} ne $domain && $_->{guest} ne $host } @said );
     }
-    return @edges;
+    return @reliances;
 }
 
-# Sets weak and uses on each edge that has none yet, from the field that holds
-# its setting.  A recipe block asks the schema of that recipe alone.  A key of
-# _global asks every schema that can declare it, so that walk happens once,
-# and only when an edge is in _global.
+# Sets weak and uses on each reliance that has none yet, from the field that
+# holds its setting.  A recipe block asks the schema of that recipe alone.  A
+# key of _global asks every schema that can declare it, so that walk happens
+# once, and only when a reliance is in _global.
 #
 # What a guest takes from the guest that a setting names is a service, and
 # what x-uses adds on the field that holds the setting, or on a field above
 # it.  A key of _global takes what any schema that declares it adds, because
 # each recipe that declares the key renders it in its own way.
-my sub weigh ( $class, @edges ) {
+my sub weigh ( $class, @reliances ) {
     my $declared;
-    foreach my $edge (@edges) {
-        $edge->{weak} //= setting_marked( $class, 'x-weak', $edge->{setting}, \$declared );
-        next if defined $edge->{uses};
+    foreach my $reliance (@reliances) {
+        $reliance->{weak} //= setting_marked( $class, 'x-weak', $reliance->{setting}, \$declared );
+        next if defined $reliance->{uses};
 
-        my ( $block, $key, @path ) = Trog::Utils::slot_steps( $edge->{setting} );
+        my ( $block, $key, @path ) = Trog::Utils::slot_steps( $reliance->{setting} );
         my @fields;
         if ( $block eq '_global' ) {
             $declared //= global_properties($class);
@@ -1930,15 +1930,15 @@ my sub weigh ( $class, @edges ) {
             my $field = $_;
             map { @{$_} } marks( 'x-uses', @{$field} )
         } @fields;
-        $edge->{uses} = [ sort( uniq( 'service', @uses ) ) ];
+        $reliance->{uses} = [ sort( uniq( 'service', @uses ) ) ];
     }
     return;
 }
 
 # The order to build the guests that $domain needs, $domain among them, the
-# steps of the cycle of strong references that stops the rest, and the edges
-# that order the build, by the guest that has them, as references.  A guest
-# of @up waits for nothing, because this run does not build it.
+# steps of the cycle of strong references that stops the rest, and the
+# reliances that order the build, by the guest that has them, as references.
+# A guest of @up waits for nothing, because this run does not build it.
 my sub upstream_order ( $class, $domain, $conf, @up ) {
     $conf //= $class->configuration();
 
@@ -2010,20 +2010,20 @@ The domains whose guests must be up before the guest of C<$domain> builds, in
 the order to build them: each after the ones it needs itself.  C<$domain> is
 not among them.  C<$conf> is as in C<domain_config>.
 
-A domain needs the guest of each edge that C<named_guests> returns for it, and
-each domain that those need in turn.  An edge that uses only the address of a
-guest, see C<relies_on()> of L<Provisioner::Recipe>, orders nothing, because
-the address is known before the guest is built.  A domain built onto the
-guest of another, see C<host_of>, also needs what that guest needs, but not the
-guest itself, which F<bin/provision> builds as the host.
+A domain needs the guest of each reliance that C<named_guests> returns for it,
+and each domain that those need in turn.  A reliance that uses only the address
+of a guest, see C<relies_on()> of L<Provisioner::Recipe>, orders nothing,
+because the address is known before the guest is built.  A domain built onto
+the guest of another, see C<host_of>, also needs what that guest needs, but not
+the guest itself, which F<bin/provision> builds as the host.
 
-A weak edge orders the build like any other, so a new fleet gets its cache
+A weak reliance orders the build like any other, so a new fleet gets its cache
 before the guests that use it.  But a cycle with a weak step in it stops
 nothing, because the guest at that step builds without the guest that it
-names.  It is ignored: of the guests that wait round it on weak edges alone,
-the one that the others name most is built first, and the rest follow.  A
-guest that needs C<$domain> up first, through strong edges alone, is not in
-the list, because it cannot be built before C<$domain>.
+names.  It is ignored: of the guests that wait round it on weak reliances
+alone, the one that the others name most is built first, and the rest follow.
+A guest that needs C<$domain> up first, through strong reliances alone, is not
+in the list, because it cannot be built before C<$domain>.
 
 C<@up> names guests that are up and that the caller does not build.  Each of
 them waits for nothing, so a cycle through them stops nothing.  They are still
@@ -2057,8 +2057,8 @@ sub upstream_domains {
       if @{$cycle};
 
     # The guests that need $domain up before they build: each that reaches it
-    # through strong edges alone.  Only a cycle leads back to $domain, so a
-    # fleet with no cycle weighs nothing here.
+    # through strong reliances alone.  Only a cycle leads back to $domain, so
+    # a fleet with no cycle weighs nothing here.
     my %needs = ( $domain => 1 );
     my $grew  = 1;
     while ($grew) {
@@ -2077,7 +2077,7 @@ sub upstream_domains {
 =head2 $class->upstream_cycle($domain, $conf, @up)
 
 The cycle that C<upstream_domains> dies on, and an empty list when there is
-none.  Each step is an edge as C<named_guests> returns it, and the C<by> of
+none.  Each step is a reliance as C<named_guests> returns it, and the C<by> of
 each step is the C<guest> of the step before it.  The arguments are as for
 C<upstream_domains>.  With the guests of this cycle added to C<@up>, it returns
 the next cycle, if there is one.
@@ -2132,21 +2132,21 @@ sub direct_upstream_domains {
 
 =head2 $class->relying_on($domain, $conf)
 
-Each edge of another domain of C<$conf> to the guest of C<$domain>: the
-edges of C<named_guests> read backward, together with the edges that use only
-the address.  So this is every guest that relies on C<$domain>, and how.  The
-edges come from C<relies_on()> of L<Provisioner::Recipe> on each recipe of each
-domain, and from its C<_global>, as for C<named_guests>.
+Each reliance of another domain of C<$conf> on the guest of C<$domain>: the
+reliances of C<named_guests> read backward, together with the reliances that
+use only the address.  So this is every guest that relies on C<$domain>, and
+how.  The reliances come from C<relies_on()> of L<Provisioner::Recipe> on each
+recipe of each domain, and from its C<_global>, as for C<named_guests>.
 
-What a caller does with an edge follows from its C<uses>:
+What a caller does with a reliance follows from its C<uses>:
 
 =over 4
 
 =item * C<bin/new_config> asks before it gives the guest a new address while
-an edge uses C<address>, because the guest at the other end keeps the old
+a reliance uses C<address>, because the guest at the other end keeps the old
 address until it is built again.
 
-=item * C<bin/destroy> refuses to destroy the guest while an edge uses
+=item * C<bin/destroy> refuses to destroy the guest while a reliance uses
 C<zone>, because the zone above still delegates that zone to the guest.  It
 names each other guest that needs a service of it, and goes on.
 
@@ -2155,7 +2155,7 @@ names each other guest that needs a service of it, and goes on.
 =back
 
 A domain that is on the guest of another, see C<host_of>, relies on what that
-guest relies on, and the C<by> of each such edge is that guest, as in
+guest relies on, and the C<by> of each such reliance is that guest, as in
 C<named_guests>.  A zone does not pass to it that way.  C<$domain> can be
 spelled in any case, with or without a trailing dot.
 
@@ -2167,8 +2167,9 @@ spelled in any case, with or without a trailing dot.
 
 =back
 
-Returns a list of HashRef, sorted by C<domain>: each edge as C<named_guests>
-returns it, with C<domain>, the domain that relies on C<$domain>.
+Returns a list of HashRef, sorted by C<domain>: each reliance as
+C<named_guests> returns it, with C<domain>, the domain that relies on
+C<$domain>.
 
     my \@relying = Provisioner::Cookbook->relying_on('web.test.test');
     my \@moved   = grep { grep { $_ eq 'address' } @{ $_->{uses} } } @relying;
@@ -2192,12 +2193,12 @@ sub relying_on {
 
 =head2 $class->named_guests($domain, $conf)
 
-Each edge from C<$domain> to the guest of another domain of C<$conf> that the
-guest needs up, as a hash reference.  The edges are what C<relies_on()> of
-L<Provisioner::Recipe> returns for each recipe of the domain, and each setting
-of its C<_global> that names a guest, with C<by> added: the domain whose
-configuration holds it.  An edge that uses only the address is left out, see
-C<relying_on>.  C<$conf> is as in C<domain_config>.
+Each reliance of C<$domain> on the guest of another domain of C<$conf> that
+the guest needs up, as a hash reference.  The reliances are what
+C<relies_on()> of L<Provisioner::Recipe> returns for each recipe of the
+domain, and each setting of its C<_global> that names a guest, with C<by>
+added: the domain whose configuration holds it.  A reliance that uses only the
+address is left out, see C<relying_on>.  C<$conf> is as in C<domain_config>.
 
 So by default it is each place in the configuration that names a guest.  It
 reads every setting of the C<_global> of the domain and of each of its
@@ -2212,17 +2213,17 @@ C<names $guest in $setting>.
 
 C<weak> is true when the schema marks the setting C<'x-weak' =E<gt> 1>: the
 guest uses the named guest when it is up, and builds without it when it is not,
-as it does through a fetch cache that does not answer.  An edge from a setting
-is strong otherwise, because a setting that nothing marks can be one that a
-build needs.  C<uses> is C<service>, and C<address> where the schema marks the
-setting C<'x-uses' =E<gt> ['address']>.  A key of C<_global> reaches each
-recipe that declares it, so a setting under it is weak only when every schema
-that declares the key marks the setting, or a field above it on its path, and
-uses the address when any of them marks it.
+as it does through a fetch cache that does not answer.  A reliance from a
+setting is strong otherwise, because a setting that nothing marks can be one
+that a build needs.  C<uses> is C<service>, and C<address> where the schema
+marks the setting C<'x-uses' =E<gt> ['address']>.  A key of C<_global> reaches
+each recipe that declares it, so a setting under it is weak only when every
+schema that declares the key marks the setting, or a field above it on its
+path, and uses the address when any of them marks it.
 
-A domain built onto the guest of another, see C<host_of>, also has the edges of
-that guest, with C<by> set to that guest, except one that uses C<zone>.  The
-guest itself does not count.
+A domain built onto the guest of another, see C<host_of>, also has the
+reliances of that guest, with C<by> set to that guest, except one that uses
+C<zone>.  The guest itself does not count.
 
 =over 4
 
@@ -2233,7 +2234,7 @@ guest itself does not count.
 =back
 
 Returns a list of HashRef, with C<guest>, C<setting> where a setting holds the
-edge, C<why>, C<weak>, C<uses> and C<by>.
+reliance, C<why>, C<weak>, C<uses> and C<by>.
 
     my \@named = Provisioner::Cookbook->named_guests('web.test.test');
 
@@ -2250,7 +2251,7 @@ sub named_guests {
 
 Each setting of C<%settings>, the block of the recipe C<$block> in a
 configuration, whose value names a guest of C<$conf>, as C<named_guests>
-describes, as an edge with C<guest>, C<setting> and C<why>.  It leaves out
+describes, as a reliance with C<guest>, C<setting> and C<why>.  It leaves out
 C<weak> and C<uses>, which the schema says, and which the caller weighs when it
 needs them.  A guest of C<@skip> is left out too.  C<relies_on()> of
 L<Provisioner::Recipe> returns this by default.
@@ -2267,9 +2268,9 @@ L<Provisioner::Recipe> returns this by default.
 
 =back
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = Provisioner::Cookbook->guests_named_in( 'logshipper', { host => 'logs.test.test' }, undef, 'web.test.test' );
+    my @reliances = Provisioner::Cookbook->guests_named_in( 'logshipper', { host => 'logs.test.test' }, undef, 'web.test.test' );
 
 =cut
 

@@ -13,10 +13,10 @@ t/Trog-Patterns.t - Trog::Patterns: each name, as a regular expression and as th
 
 =head1 DESCRIPTION
 
-Each variable is asked about the names at its edges twice: as the compiled
-expression that code matches with, and as the string that a schema takes,
-through JSON::Validator, which is where a pattern used to lose C</aa> and
-accept a newline at the end.
+Each variable is asked about the names at its boundaries twice: as the
+compiled expression that code matches with, and as the string that a schema
+takes, through JSON::Validator, which is where a pattern used to lose C</aa>
+and accept a newline at the end.
 
 =cut
 
@@ -26,8 +26,8 @@ use JSON::Validator();
 use FindBin::libs;
 use Trog::Patterns();
 
-# Each variable, then the names at its edges: the name, whether it matches, and
-# what it is.
+# Each variable, then the names at its boundaries: the name, whether it
+# matches, and what it is.
 my %CASES = (
     ACCOUNT_NAME => [
         $Trog::Patterns::ACCOUNT_NAME,

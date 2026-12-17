@@ -746,25 +746,25 @@ subtest 'relies_on: by default, each setting of the recipe that names a guest' =
 subtest 'reliances: what relies_on returns is held to its contract' => sub {
     my %conf = ( 'web.test' => { cron => { note => 1 } }, 'logs.test' => {} );
     my $cron = Test::MockModule->new( Provisioner::Cookbook->load('cron') );
-    my $said = sub (@edges) {
-        $cron->redefine( relies_on => sub { return @edges } );
+    my $said = sub (@reliances) {
+        $cron->redefine( relies_on => sub { return @reliances } );
         my $died = exception { Provisioner::Cookbook->load('cron')->reliances( 'web.test', \%conf, note => 1 ) };
         return $died // q{};
     };
 
-    is( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'] } ), q{}, 'an edge with a guest, a why, weak and uses is taken' );
+    is( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'] } ), q{}, 'a reliance with a guest, a why, weak and uses is taken' );
     is( $said->( { guest => 'logs.test', setting => 'cron.note' } ), q{}, 'and so is one with a setting, whose schema says the rest' );
     $cron->redefine( relies_on => sub { return { guest => 'logs.test', why => 'reads it', weak => 1, uses => [qw{service address service}] } } );
     is_deeply( [ map { $_->{uses} } Provisioner::Cookbook->load('cron')->reliances( 'web.test', \%conf ) ], [ [qw{address service}] ], 'and its uses come back sorted, each once' );
 
-    like( $said->('logs.test'),                                                                             qr/\Arelies_on[ ]of[ ]cron[ ]for[ ]web[.]test[ ].*hash/, 'an edge that is not a hash reference is refused, naming the recipe' );
-    like( $said->( { why => 'reads it', weak => 1, uses => ['address'] } ),                                 qr/names[ ]no[ ]guest/,                                  'and one with no guest' );
-    like( $said->( { guest => 'logs.test', weak => 1, uses => ['address'] } ),                              qr/neither[ ]its[ ]setting[ ]nor[ ]why/,                 'and one that says neither its setting nor why' );
-    like( $said->( { guest => 'logs.test', why => 'reads it' } ),                                           qr/needs[ ]weak[ ]and[ ]uses/,                           'and one without a setting that leaves weak and uses to a schema' );
-    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 2, uses => ['address'] } ),           qr/neither[ ]0[ ]nor[ ]1/,                               'and a weak that is not a flag' );
-    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => [] } ),                    qr/not[ ]a[ ]list[ ]of[ ]what[ ]it[ ]uses/,              'and uses that is empty' );
-    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['logs'] } ),              qr/address,[ ]service,[ ]zone/,                          'and a use that is not in the vocabulary, which it names' );
-    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'], use => 1 } ), qr/keys[ ]that[ ]an[ ]edge[ ]does[ ]not[ ]have:[ ]use/,  'and a key that an edge does not have' );
+    like( $said->('logs.test'),                                                                             qr/\Arelies_on[ ]of[ ]cron[ ]for[ ]web[.]test[ ].*hash/,   'a reliance that is not a hash reference is refused, naming the recipe' );
+    like( $said->( { why => 'reads it', weak => 1, uses => ['address'] } ),                                 qr/names[ ]no[ ]guest/,                                    'and one with no guest' );
+    like( $said->( { guest => 'logs.test', weak => 1, uses => ['address'] } ),                              qr/neither[ ]its[ ]setting[ ]nor[ ]why/,                   'and one that says neither its setting nor why' );
+    like( $said->( { guest => 'logs.test', why => 'reads it' } ),                                           qr/needs[ ]weak[ ]and[ ]uses/,                             'and one without a setting that leaves weak and uses to a schema' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 2, uses => ['address'] } ),           qr/neither[ ]0[ ]nor[ ]1/,                                 'and a weak that is not a flag' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => [] } ),                    qr/not[ ]a[ ]list[ ]of[ ]what[ ]it[ ]uses/,                'and uses that is empty' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['logs'] } ),              qr/address,[ ]service,[ ]zone/,                            'and a use that is not in the vocabulary, which it names' );
+    like( $said->( { guest => 'logs.test', why => 'reads it', weak => 1, uses => ['address'], use => 1 } ), qr/keys[ ]that[ ]a[ ]reliance[ ]does[ ]not[ ]have:[ ]use/, 'and a key that a reliance does not have' );
 };
 
 done_testing();

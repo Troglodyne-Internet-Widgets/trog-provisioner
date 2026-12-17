@@ -1074,8 +1074,8 @@ subtest 'how big a qcow2 has to be before its layout changes' => sub {
 
     # 128 GiB is where the default 32 MiB of metadata cache stops covering the
     # whole image once extended L2 entries have doubled in width.
-    my %edge = $hv->qcow2_tuning( 128 * $Provisioner::Vars::GB );
-    is( $edge{cluster_size}, undef, 'the last size the default cluster still covers is left alone' );
+    my %boundary = $hv->qcow2_tuning( 128 * $Provisioner::Vars::GB );
+    is( $boundary{cluster_size}, undef, 'the last size the default cluster still covers is left alone' );
 
     my %large = $hv->qcow2_tuning( 200 * $Provisioner::Vars::GB );
     is( $large{cluster_size},   $Provisioner::Vars::MB, 'past it, 1M clusters buy the coverage back' );

@@ -1556,7 +1556,7 @@ subtest 'relying_on: every guest that relies on a guest, and what it takes from 
         'bare.test'  => { cron          => {} },
         _shared      => { 'zone.test'   => [qw{own.test bare.test}] },
     );
-    my $edges = sub ($domain) {
+    my $reliances = sub ($domain) {
         return [ map { "$_->{domain} by $_->{by}: " . join( q{,}, @{ $_->{uses} } ) . ( $_->{weak} ? ' weak' : ' strong' ) } Provisioner::Cookbook->relying_on( $domain, \%conf ) ];
     };
 
@@ -1569,34 +1569,34 @@ subtest 'relying_on: every guest that relies on a guest, and what it takes from 
         'a guest that names it in a setting whose address its recipe writes, and a VPN client, which lists every guest, each sorted by the domain that relies on it'
     );
     is_deeply(
-        $edges->('ns.test'),
+        $reliances->('ns.test'),
         [ 'app.test by app.test: service strong', 'own.test by own.test: address,service,zone strong', 'vpn.test by vpn.test: address weak', 'zone.test by zone.test: address,service,zone strong' ],
         'its zone for the domain whose authority it is, in any spelling, and for a domain on that guest whose own registrar takes the authority of its host, but not for one that runs no registrar'
     );
     is_deeply(
-        $edges->('zone.test'),
+        $reliances->('zone.test'),
         [ 'ns.test by ns.test: address weak', 'vpn.test by vpn.test: address weak' ],
         'the guest that holds its zone, which takes its API calls only from the address that it knew, and not the domains on its own guest'
     );
-    is_deeply( $edges->('vpn.test'), [],                  'a VPN client does not rely on itself, and a guest that nothing names has nobody to tell' );
-    is_deeply( $edges->('NS.Test.'), $edges->('ns.test'), 'a domain is asked for in any spelling' );
+    is_deeply( $reliances->('vpn.test'), [],                      'a VPN client does not rely on itself, and a guest that nothing names has nobody to tell' );
+    is_deeply( $reliances->('NS.Test.'), $reliances->('ns.test'), 'a domain is asked for in any spelling' );
 
     $conf{'vpn.test'} = { cron => {} };
-    is_deeply( $edges->('alone.test'), [], 'and without a VPN client, nothing else that lists every guest counts' );
+    is_deeply( $reliances->('alone.test'), [], 'and without a VPN client, nothing else that lists every guest counts' );
 };
 
-subtest 'relying_on: an edge to a guest outside the configuration counts for nothing' => sub {
+subtest 'relying_on: a reliance on a guest outside the configuration counts for nothing' => sub {
     my %conf = ( 'web.test' => { cron => { note => 1 } }, 'logs.test' => {} );
     my $cron = Test::MockModule->new( Provisioner::Cookbook->load('cron') );
     $cron->redefine( relies_on => sub { return ( { guest => 'elsewhere.test', why => 'reads it', weak => 1, uses => ['address'] }, { guest => 'Logs.Test.', why => 'reads it', weak => 1, uses => ['address'] } ) } );
     is_deeply( [ map { $_->{guest} } Provisioner::Cookbook->relying_on( 'logs.test', \%conf ) ], ['logs.test'], 'only the guest of the configuration is kept, in its spelling there' );
 };
 
-subtest 'upstream_domains: an edge to an address alone orders no build' => sub {
+subtest 'upstream_domains: a reliance on an address alone orders no build' => sub {
 
     # The authority holds the zone of the client and lets it call its API from
-    # the address that it knew: a weak edge to the address of the client.  The
-    # client needs the authority up, for its zone.  So the two make a loop.
+    # the address that it knew: a weak reliance on the address of the client.
+    # The client needs the authority up, for its zone.  So the two make a loop.
     my %conf = (
         'ns.test'     => { pdns          => {} },
         'web.test'    => { registrar     => { authority => 'ns.test' } },

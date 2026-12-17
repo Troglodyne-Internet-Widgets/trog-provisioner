@@ -7,7 +7,7 @@ use re '/aasx';
 
 =head1 NAME
 
-t/Provisioner-Recipe-autoupdate.t - the reboot check of autoupdate: the switch, and the edges of the reboot window
+t/Provisioner-Recipe-autoupdate.t - the reboot check of autoupdate: the switch, and the start and the end of the reboot window
 
 =cut
 

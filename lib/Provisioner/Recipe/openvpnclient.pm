@@ -248,14 +248,14 @@ sub enrich {
 
 =head2 $recipe->relies_on($domain, $conf, %opts)
 
-The edges of C<relies_on> in L<Provisioner::Recipe>, and a weak one that uses
-the C<address> of each other domain of C<$conf>.  C<enrich> writes the address
-of every guest of C<ipmap> into C<pool_hosts>, which goes into F</etc/hosts>,
-and the guest keeps it until it is built again.
+The reliances of C<relies_on> in L<Provisioner::Recipe>, and a weak one that
+uses the C<address> of each other domain of C<$conf>.  C<enrich> writes the
+address of every guest of C<ipmap> into C<pool_hosts>, which goes into
+F</etc/hosts>, and the guest keeps it until it is built again.
 
-Returns a list of HashRef, the edges.
+Returns a list of HashRef, the reliances.
 
-    my @edges = $recipe->relies_on( 'client.test.test', $conf, server => 'vpn.test.test' );
+    my @reliances = $recipe->relies_on( 'client.test.test', $conf, server => 'vpn.test.test' );
 
 =cut
 
