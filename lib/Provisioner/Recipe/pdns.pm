@@ -97,14 +97,40 @@ this recipe, so it gets a record and a certificate as every served name does.
 Where the guest runs L<Provisioner::Recipe::acmeca>, the vhost also passes
 C</acme/> to that CA, for the guests that name this one as their authority.
 See L<Provisioner::Recipe::acmeca/Or on the authority, for the guests that name it>.
-The vhost answers only the addresses that this installation gives its guests,
-the addresses of this machine, the guest itself, and the networks in
-C<api_allow>.  Through a relay, nginx takes the address of the client from the
-PROXY header of the relay, so the same addresses get in that way.  See
-L<Provisioner::Recipe::nginx/The names of a relay guest>.  The addresses of the guests are the C<guests> bin of the
-C<ip_pool> of this guest, the pool of its hypervisor, whole, so that a guest
-that is built after this one gets in, and each address that the installation
-already gave out.
+The vhost answers only the clients of the API, and not every guest of the
+installation.  It allows these addresses, and denies all others:
+
+=over 4
+
+=item * loopback, the addresses of this machine, and the guest itself;
+
+=item * each address of C<api_allow>;
+
+=item * the address of each client that C<api_clients> finds in the
+configuration when this guest is built, as C<ipmap> has it;
+
+=item * the address of each client in its file in F</etc/nginx/pdns-api-clients>.
+
+=back
+
+The files are what let in a client that is built after this guest.  The
+grant that issues the token of a client allows the address of the client
+first: F<scripts/pdns_client> C<allow> writes the file of the client, and has
+nginx read it.  So the client needs no build of this guest.  A new build of
+the client writes its file again, with its new address.  F<bin/destroy> of the
+client deletes the file, with its token.  See C<issue_grant> and
+C<revoke_grant>.  A rebuild of this guest that keeps its disk keeps the files.
+
+The addresses that come from the configuration are for a client whose token
+is older than its file, so that it is not refused until it is built again.
+
+A token that an operator makes by hand with C<pdns-acl> has no grant, so no
+file and no address in the configuration.  Its client gets in only through
+C<api_allow>.  Put the address of that client there.
+
+Through a relay, nginx takes the address of the client from the PROXY header of
+the relay, so the same addresses get in that way.  See
+L<Provisioner::Recipe::nginx/The names of a relay guest>.
 
 Starman runs the proxy as the C<pdns> user.  pdns creates its API socket with
 its umask, which leaves the group no write, and a client needs to write to a
@@ -118,9 +144,10 @@ when it is built.  C<bin/provision> runs C<pdns-acl> here over ssh, and puts the
 token on the other guest.  See C<issue_grant>.  The token is labeled with the
 name that it writes, and a new build of that guest replaces it.  So C<pdns-acl
 token list> shows each of them, and C<pdns-acl token remove> revokes one.
-C<bin/destroy> of that guest removes the token and the zone.
+C<bin/destroy> of that guest removes the token, the zone and the address.
 
-Make any other token on the guest with C<pdns-acl>, as the C<pdns> user so that
+Make any other token on the guest with C<pdns-acl>, and put the address of its
+client in C<api_allow>.  Run C<pdns-acl> as the C<pdns> user so that
 the database stays its own.  Name the perl that the perl recipe built:
 C<pdns-acl> starts with C</usr/bin/env perl>, and the PATH of C<sudo> finds the
 system perl, which has none of the modules.
@@ -192,6 +219,10 @@ our $API_KEY_FILE = '/etc/powerdns/api-key';
 # Where the proxy listens.  nginx passes the requests of other guests to it, and
 # lexicon on this guest asks it directly.
 our $PROXY_SOCKET = '/run/pdns-acl/proxy.sock';
+
+# Where F<scripts/pdns_client> C<allow> writes the address of each client, a
+# file for each, which the vhost of the API includes.  See "The API proxy".
+our $API_CLIENTS_DIR = '/etc/nginx/pdns-api-clients';
 
 sub rate_limits {
 
@@ -319,7 +350,8 @@ sub args {
                 type        => 'array',
                 items       => { type => 'string' },
                 default     => [],
-                description => 'More addresses or networks that may reach the API proxy, beside the guests of this installation, the addresses of this machine and the guest itself.  For a guest that reaches it through NAT, name the address it arrives from.',
+                description =>
+                  'More addresses or networks that may reach the API proxy.  The proxy already allows loopback, the addresses of this machine, the guest itself, and each guest that it issues a token to when that guest is built.  So name here the client of each token that an operator made by hand with pdns-acl, which nothing else allows, and the address that a guest arrives from through NAT.',
             },
             api_ipv6 => { type => 'boolean', default => 1, description => 'Whether the vhost of the API proxy listens on IPv6 as well.' },
 
@@ -572,18 +604,26 @@ names, its own records, and their challenges, at C<token_path> of the client.
 The command is F<scripts/pdns_client> C<grant>.  It leaves the zone alone,
 because other guests serve names in it.  A zone with no names gets no token.
 
+With C<< address => $address >> in C<%terms>, the command first runs
+F<scripts/pdns_client> C<allow>, so that the vhost of the API allows the
+client from that address, and only then makes the token.  So a client that is
+built after this guest gets in, without a build of this guest.  A client with
+no address in the address pool gets its token and no address, and needs
+C<api_allow>.
+
 =over 4
 
 =item grant - HashRef - the grant, with C<guest>, C<client>, and maybe C<zones>
 
-=item terms - HASH - the terms, with C<names> for a grant with C<zones>
+=item terms - HASH - the terms: C<address>, and C<names> for a grant with C<zones>
 
 =back
 
 Returns a map from the path of each token on the client to the description of
 how it is issued, as a list of pairs.
 
-Dies as C<checked_names> does.
+Dies as C<checked_names> does, and when C<address> is not one IPv4 or IPv6
+address.
 
     my %files = $recipe->issue_grant( { guest => 'dns.test.test', client => 'www.test.test' } );
 
@@ -611,6 +651,13 @@ sub issue_grant {
         $commands{$client} = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/pdns_client grant", $zone, $client, @names );
     }
 
+    # Before the token, so that a client that the vhost does not allow gets
+    # none.  See "The API proxy".
+    if ( defined $terms{address} && %commands ) {
+        die "The vhost of the API of $guest allows addresses, and '$terms{address}' is not one\n" unless $terms{address} =~ m/\A[[:xdigit:].:]+\z/ && Net::IP->new( $terms{address} );
+        $commands{$client} = "$Provisioner::Vars::SCRIPT_DIR/pdns_client allow $client $terms{address} && $commands{$client}";
+    }
+
     return map { local ($_) = $_; $self->token_path($_) => { issue => { guest => $guest, command => $commands{$_} }, owner => 'root:root', mode => '0600' } } keys %commands;
 }
 
@@ -622,7 +669,9 @@ C<unsecondary> takes the zones back from the client, and its key.  Without C<zon
 C<release> deletes the zone of the client and its token.  With C<zones>,
 F<scripts/pdns_client> C<revoke> deletes the token of the client in each zone,
 and the zones stay.  It asks about every zone of the grant, because a token
-that is gone already is no error.  If the guest is not up, what it holds stays,
+that is gone already is no error.  Before either, F<scripts/pdns_client>
+C<disallow> deletes the address that C<issue_grant> allowed, so the vhost of
+the API no longer answers the client.  If the guest is not up, what it holds stays,
 and C<bin/provision> replaces it when the client is built again.
 
 =over 4
@@ -654,23 +703,26 @@ sub revoke_grant {
             stays   => "its zones still name $client, notify it and let it transfer them.  Run pdns_client unsecondary $client there",
         );
     }
+
+    # First, so that what the command exits with is what the token did.
+    my $disallow = "$Provisioner::Vars::SCRIPT_DIR/pdns_client disallow $client";
     if ( !$grant->{zones} ) {
         $self->checked_names( $guest, $client );
         return (
-            command => "$Provisioner::Vars::SCRIPT_DIR/pdns_client release $client",
-            doing   => "remove the zone and the token of $client",
-            done    => "Removed the zone and the token of $client",
-            stays   => "the zone and the token of $client stay on it.  $replaced",
+            command => "$disallow ; $Provisioner::Vars::SCRIPT_DIR/pdns_client release $client",
+            doing   => "remove the zone, the token and the address of $client",
+            done    => "Removed the zone, the token and the address of $client",
+            stays   => "the zone, the token and the address of $client stay on it.  $replaced",
         );
     }
 
     my @zones = @{ $grant->{zones} };
     $self->checked_names( $guest, $client, @zones );
     return (
-        command => join( ' ; ', map { "$Provisioner::Vars::SCRIPT_DIR/pdns_client revoke $_ $client" } @zones ),
-        doing   => "remove the zone tokens of $client",
-        done    => "Removed the zone tokens of $client",
-        stays   => "the zone tokens of $client stay on it.  $replaced",
+        command => join( ' ; ', $disallow, map { "$Provisioner::Vars::SCRIPT_DIR/pdns_client revoke $_ $client" } @zones ),
+        doing   => "remove the zone tokens and the address of $client",
+        done    => "Removed the zone tokens and the address of $client",
+        stays   => "the zone tokens and the address of $client stay on it.  $replaced",
     );
 }
 
@@ -706,19 +758,56 @@ sub checked_names {
     return 1;
 }
 
+=head2 $recipe->api_clients($domain)
+
+Each domain of the configuration that the guest of C<$domain> grants a token
+of its API, as C<grants()> of L<Provisioner::Recipe::registrar> says: a domain
+that C<delegated_to()> says is delegated to this guest, and a domain in a zone
+that an account names this guest the C<authority> of.  A token that an
+operator made by hand with C<pdns-acl> is not in the configuration, so its
+client is not here.
+
+Only C<enrich> asks this, and it dies as C<account_zones()> of
+L<Provisioner::Recipe::registrar> does.  So nothing that F<bin/destroy> reads
+asks it.
+
+=over 4
+
+=item domain - Str - a domain on the pdns guest
+
+=back
+
+Returns the domains, sorted, as a list.
+
+    my @clients = $recipe->api_clients('ns.test.test');
+
+=cut
+
+sub api_clients ( $, $domain ) {
+    my $registrar = Provisioner::Cookbook->load('registrar');
+    my $server    = Provisioner::Utils::dns_name( Provisioner::Cookbook->machine_of($domain) );
+    return grep {
+        local ($_) = $_;
+        my $client = $_;
+        any { $_->{guest} eq $server } $registrar->grants($client);
+    } Provisioner::Cookbook->domains();
+}
+
 =head2 $recipe->relies_on($domain, $conf, %opts)
 
 The edges of C<relies_on> in L<Provisioner::Recipe>, and a weak one that uses
 the C<address> of each other domain of C<$conf> whose zone this guest holds:
 each that C<delegated_to()> of L<Provisioner::Recipe::registrar> says is
-delegated to C<$domain>.  C<api_allowed> lets each of them call the API from
-the address that it had when this guest was built, and no other.  It holds
-every address of C<ipmap>, but only those domains call the API, so only their
-addresses matter.
+delegated to C<$domain>.  C<api_allowed> holds the address that each of them
+had when this guest was built.  The grant of the client allows the address
+that it has when it is built, so the client does not need this guest to be
+built again.  But the address in C<api_allowed> stays until this guest is
+built again.  See L</The API proxy>.
 
 A domain that writes its records in a zone that an account names this guest
 the authority of calls the API too, as C<account_reliance()> of
-L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance.
+L<Provisioner::Recipe::registrar> says.  So it gets the same weak reliance,
+and C<api_allowed> holds its address as well.
 
 Returns a list of HashRef, the edges.
 
@@ -736,7 +825,7 @@ sub relies_on ( $self, $domain, $conf, %opts ) {
     }
     return (
         $self->SUPER::relies_on( $domain, $conf, %opts ),
-        map { +{ guest => $_, weak => 1, uses => ['address'], why => "holds the zone of $_, and takes the API calls of $_ only from the address that it was built with" } } @clients,
+        map { +{ guest => $_, weak => 1, uses => ['address'], why => "holds the zone of $_, and allows the API calls of $_ from the address that $_ had when this guest was built" } } @clients,
     );
 }
 
@@ -757,17 +846,18 @@ sub enrich {
     $opts{proxy_socket} = $PROXY_SOCKET;
     $opts{token_file}   = $self->token_path( $opts{domain} );
 
-    my @ours = @{ $opts{transfer_ips} // [] };
-    push( @ours, $opts{transfer_ip} ) if !@ours && $opts{transfer_ip};
-    my %bins   = Provisioner::IPPool::bins( $opts{ip_pool} // {} );
-    my $guests = $bins{$Provisioner::IPPool::GUESTS} // {};
-    my @pool   = ( Provisioner::IPPool::pool_items( $guests->{cidr} ), Provisioner::IPPool::addresses_of($guests) );
-    $opts{api_allowed} = [ uniq( qw{127.0.0.1 ::1}, @ours, @pool, sort( values %{ $opts{ipmap} // {} } ), @{ $opts{api_allow} } ) ];
-
     # Nobody can ask a server on loopback, and the zone above names this one.
     # The address of the guest, because a domain layered onto it has an
     # address of its own, and the server listens only where its guest does.
     $opts{public_address} = ( Provisioner::IPPool::guest_address( $opts{domain} ) )[1] // $opts{main_ip};
+
+    # A client that is built later gets in through the file that its grant
+    # writes into api_clients_dir.  See "The API proxy".
+    my @ours = @{ $opts{transfer_ips} // [] };
+    push( @ours, $opts{transfer_ip} ) if !@ours && $opts{transfer_ip};
+    my @clients = map { local ($_) = $_; $opts{ipmap}{ Provisioner::Cookbook->machine_of($_) } // () } $self->api_clients( $opts{domain} );
+    $opts{api_allowed}     = [ uniq( qw{127.0.0.1 ::1}, @ours, $opts{public_address} // (), sort(@clients), @{ $opts{api_allow} } ) ];
+    $opts{api_clients_dir} = $API_CLIENTS_DIR;
 
     $opts{acme_port} = Provisioner::Cookbook->load('acmeca')->port_for( $opts{domain} ) if any { $_ eq 'acmeca' } @{ $opts{modules} // [] };
 
