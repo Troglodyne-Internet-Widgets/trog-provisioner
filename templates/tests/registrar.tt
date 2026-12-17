@@ -7,6 +7,10 @@ use JSON::PP ();
 [% IF authority -%]
 like( `resolvectl query --legend=no dnsapi.[% authority %] 2>&1`, qr/\Q[% authority_address %]\E/, 'the guest finds the API of its authority' );
 like( `dig +norec +time=3 +tries=1 SOA [% domain %] \@[% authority_address %] 2>&1`, qr/flags:[^;]*\baa\b/, 'the authority holds the zone of this domain' );
+[% IF spf_record -%]
+[%# Through the system resolver, as the CA on the guest checks a challenge. -%]
+like( `resolvectl query --legend=no -t TXT [% domain %] 2>&1`, qr/v=spf1/, 'the guest asks the authority for the names of this domain' );
+[% END -%]
 [% IF upstream -%]
 like( `/opt/lexicon/upstream/[% domain %] list NS --name=[% domain %] --output=JSON 2>&1`, qr/"content":\s*"\Q[% authority %]\E[.]?"/, 'the zone above delegates the zone of this domain to the authority' );
 [% END -%]
