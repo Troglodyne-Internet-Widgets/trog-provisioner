@@ -67,6 +67,13 @@ mv 10-powerdns.conf /etc/rsyslog.d/10-powerdns.conf
     tokens, because the proxy runs as pdns to reach the API socket, and reads
     the key from the file above. -%]
 install -d -o pdns -g pdns -m 0750 /var/lib/pdns-acl
+[%# The database of the tokens is for pdns only, so it is made here with the
+    umask 077 before the proxy or pdns-acl opens it.  SQLite would make it
+    0644 less the umask of the proxy, which is 0000 for its socket, and it
+    gives the -wal and -shm the mode of the database.  Provisioner::Recipe::pdns
+    has the whole account, under The database of the tokens. -%]
+test -e /var/lib/pdns-acl/acl.db || { umask 077 && touch /var/lib/pdns-acl/acl.db; }
+chown pdns:pdns /var/lib/pdns-acl/acl.db
 install -d -o root -g root -m 0755 /etc/pdns-acl
 install -o root -g root -m 0644 pdns-acl.psgi /etc/pdns-acl/app.psgi
 install -o root -g root -m 0644 pdns-acl.service /etc/systemd/system/pdns-acl.service
