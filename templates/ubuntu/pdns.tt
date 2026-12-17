@@ -60,6 +60,11 @@ mkdir -p /etc/nginx/sites-enabled
 [%# The files of the clients, which pdns_client allow writes.  A rebuild that
     keeps the disk keeps them. -%]
 install -d -o root -g root -m 0755 [% api_clients_dir %]
+[%# The database of the tokens is for pdns only.  The global fragment makes it
+    so, but runs once on a guest, and a guest built before it may have the
+    files open to all.  So each domain sets the mode again.  See The database
+    of the tokens in Provisioner::Recipe::pdns. -%]
+find /var/lib/pdns-acl -maxdepth 1 -name 'acl.db*' -exec chown pdns:pdns {} + -exec chmod 0600 {} +
 install -o root -g root -m 0644 pdns-acl.nginx.conf /etc/nginx/sites-enabled/dnsapi.[% domain %].conf
 [% script_dir %]/queue_postrun_task systemctl reload nginx
 [%# The token with which lexicon on this guest writes the zone of this domain,

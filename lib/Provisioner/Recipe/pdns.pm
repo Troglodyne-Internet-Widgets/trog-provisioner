@@ -155,6 +155,19 @@ system perl, which has none of the modules.
     sudo -u pdns /opt/perl5/current/bin/perl /opt/perl5/current/bin/pdns-acl \
         token add web1 --zone lab.example.net. --name web1.lab.example.net. --write
 
+=head3 The database of the tokens
+
+F</var/lib/pdns-acl/acl.db> holds the digest of every token, the salt of the
+digests and every grant.  So it is owned by C<pdns> with mode C<0600>, and so
+are its C<-wal> and C<-shm>.  SQLite makes a new database with mode C<0644>
+less the umask of the process that opens it first.  That is the proxy, whose
+umask is C<0000> so that nginx can write to its socket.  So the global fragment
+makes the file first, with the umask C<077>, and SQLite gives the C<-wal> and
+C<-shm> the mode of the database.  The global fragment runs only once on a
+guest.  So the fragment of each domain sets the owner and the mode of the three
+files again.  That fixes a guest that was built before, when a domain is built
+on it.
+
 =head2 Secondaries
 
 A guest with C<secondary_of> serves every zone of the guest that it names, as

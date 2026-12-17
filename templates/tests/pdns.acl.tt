@@ -35,6 +35,21 @@ my @pdns_acl = qw{runuser -u pdns -- /opt/perl5/current/bin/perl /opt/perl5/curr
 
 is( `systemctl is-active pdns-acl 2>&1` =~ s/\s+\z//r, 'active', 'the proxy is running' );
 
+# The database of the tokens is for pdns only.  SQLite gives its -wal and -shm
+# the mode of the database, so they are checked with it.  The proxy holds a
+# connection open, so both are there while it runs.
+my $acl_db = '/var/lib/pdns-acl/acl.db';
+ok( -e $acl_db, 'the database of the tokens is there' );
+foreach my $file ( grep { -e } map { "$acl_db$_" } q{}, qw{-wal -shm} ) {
+    my @st = stat $file;
+    is( sprintf( '%s %04o', scalar getpwuid( $st[4] // -1 ) // q{}, ( $st[2] // 0 ) & 07777 ), 'pdns 0600', "$file is for pdns only" );
+
+    # Standard output goes nowhere, so that a read that works prints nothing of
+    # the database.
+    my $refused = `runuser -u '[% user %]' -- cat '$file' 2>&1 >/dev/null`;
+    like( $refused, qr/Permission denied/, "and the service user cannot read $file" );
+}
+
 my ($anonymous) = call( 'GET', $zone );
 is( $anonymous, 401, 'a request with no key is refused' );
 my ($stranger) = call( 'GET', $zone, 'not-a-token' );
