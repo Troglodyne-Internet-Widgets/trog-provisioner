@@ -18,7 +18,8 @@ Provisioner::Recipe::Ubuntu::plexmediaserver - Ubuntu's C<deps> and archive for 
 
 =head2 $recipe->deps()
 
-C<plexmediaserver>, from the archive that C<package_sources> names.
+C<plexmediaserver>, from the archive that C<package_sources> names, and
+C<sqlite3>, which copies the databases of the library for the salvage.
 
 Returns a list of Str, the names of the packages.
 
@@ -27,7 +28,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{plexmediaserver};
+    return qw{plexmediaserver sqlite3};
 }
 
 =head2 $recipe->package_sources()

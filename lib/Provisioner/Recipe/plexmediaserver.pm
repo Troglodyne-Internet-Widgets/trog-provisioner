@@ -85,6 +85,9 @@ was never linked needs C<claim_token>.
 The fragment leaves the library owned by C<plex:plex>, and C<Preferences.xml>
 too.
 
+The databases of the library do not come down with the tree, but as the copies
+that C<kept> takes.  The fragment puts them back after the tree.
+
 Returns a map from the path on the guest to its place in the salvage, as a
 list of pairs.
 
@@ -145,10 +148,77 @@ sub args {
 }
 
 sub remote_files {
-    my ( $self, undef, undef ) = @_;
+    my ( $self, $install_dir, $domain ) = @_;
     return (
         '/var/lib/plexmediaserver/' => 'plexmediaserver/',
+        $self->kept_files( $install_dir, $domain ),
     );
+}
+
+# Where Plex keeps the databases of the library.
+my $DATABASES = '/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Plug-in Support/Databases';
+
+=head2 $recipe->kept(%opts)
+
+The two databases of the library in F<Plug-in Support/Databases>:
+F<com.plexapp.plugins.library.db>, the metadata and the watch history, and
+F<com.plexapp.plugins.library.blobs.db>.  Plex holds them open and writes them
+in WAL mode, so the salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
+L<Provisioner::Recipe>.
+
+They have no owner and no mode, because the C<chown -R> and C<chmod -R> of the
+fragment cover them with the rest of the library.
+
+=over 4
+
+=item opts - HASH - not used
+
+=back
+
+Returns two pairs, from the name of each database to its path.
+
+    my %kept = $recipe->kept();
+
+=cut
+
+sub kept {
+    return map { local ($_) = $_; $_ => { path => "$DATABASES/$_", sqlite => 1 } } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db};
+}
+
+=head2 $recipe->restores()
+
+Nothing.  The C<data> target restores before every recipe target, and the
+package started Plex before that, at the first boot, so Plex has made new
+databases of its own by then.  The restore of a database would decline, and
+the fragment then removes the whole library with them.  So the fragment
+restores the databases itself, after the tree.  See C<enrich>.
+
+Returns an empty list.
+
+    my %restores = $recipe->restores();
+
+=cut
+
+sub restores {
+    return ();
+}
+
+=head2 $recipe->enrich(%opts)
+
+Adds C<kept_restores>, the restores of C<kept>, which the fragment runs after it
+restores the library.  See C<restores>.
+
+Returns C<%opts> with C<kept_restores>, a HashRef from each destination to a
+HashRef with C<from>, as C<restores> in L<Provisioner::Recipe> says.
+
+    my %opts = $recipe->enrich( install_dir => '/opt/hosts', domain => 'test.test' );
+
+=cut
+
+sub enrich {
+    my ( $self, %opts ) = @_;
+    $opts{kept_restores} = { $self->kept_restores(%opts) };
+    return %opts;
 }
 
 sub tests {

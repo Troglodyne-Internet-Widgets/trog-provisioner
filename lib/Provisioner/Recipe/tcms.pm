@@ -287,15 +287,89 @@ sub required_recipes {
     );
 }
 
+=head2 $recipe->kept(%opts)
+
+The SQLite databases of tCMS, which its workers write at any time:
+
+=over 4
+
+=item * F<log/log.db>, the log of requests, in the log directory of tpsgi;
+
+=item * F<data/jobs.db>, the queue of jobs, which the job worker holds open;
+
+=item * F<data/posts.sqlite> and F<data/posts.db>, the posts and their index;
+
+=item * F<config/auth.db>, the users, with the hashes of their passwords.  So
+its copy is private.
+
+=back
+
+The salvage takes the C<.backup> of C<sqlite3> of each, and C<remote_files>
+hides each from the tree that holds it.  See C<kept> in
+L<Provisioner::Recipe>.  A database that tCMS has not made yet is not copied.
+
+Each goes back owned by the service user and its group, with the mode C<0640>
+that the C<data> target gives the domain directory.  The fragment closes the
+checkout to others after the restore.  The salvage gets only C<install_dir>
+and C<domain>, so the owner is there only when C<%opts> has the configuration.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>, and C<user> or C<admin_user>
+
+=back
+
+Returns a list of pairs, from the name of each copy to its path.
+
+    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test', user => 'svc' );
+
+=cut
+
+sub kept {
+    my ( $self, %opts ) = @_;
+    my $dir  = "$opts{install_dir}/$opts{domain}";
+    my $user = $opts{user} // $opts{admin_user};
+
+    # The trailing colon gives the login group of the user, as the fragment does.
+    my %as = ( sqlite => 1, mode => '0640', ( defined $user ? ( owner => "$user:" ) : () ) );
+    return (
+        'log.db'       => { %as, path => "$dir/log/log.db" },
+        'jobs.db'      => { %as, path => "$dir/tCMS/data/jobs.db" },
+        'posts.sqlite' => { %as, path => "$dir/tCMS/data/posts.sqlite" },
+        'posts.db'     => { %as, path => "$dir/tCMS/data/posts.db" },
+        'auth.db'      => { %as, path => "$dir/tCMS/config/auth.db", private => 1 },
+    );
+}
+
+=head2 $recipe->remote_files($install_dir, $domain)
+
+The log directory of tpsgi, where tCMS keeps some persistent logs, and the
+whole checkout.  Not only the directories in it that hold content: the commit
+that the guest serves is state too, and F<.git> records it.  The databases of
+C<kept> do not come down with them, but as the copies in the stage of
+C<kept_files>.
+
+=over 4
+
+=item install_dir - Str - the directory of the domains on the guest
+
+=item domain - Str - the domain
+
+=back
+
+Returns a list of pairs, from each path on the guest to where it goes in the
+salvage.
+
+    my %path_map = $recipe->remote_files( '/opt/domains', 'test.test' );
+
+=cut
+
 sub remote_files {
     my ( $self, $install_dir, $domain ) = @_;
     return (
-        # tCMS keeps some persistent logs in the log directory of tpsgi.
-        "$install_dir/$domain/log" => "log/",
-
-        # The whole checkout, not only the directories in it that hold content.
-        # The commit that the guest serves is state too, and .git records it.
+        "$install_dir/$domain/log"   => "log/",
         "$install_dir/$domain/tCMS/" => "tCMS/",
+        $self->kept_files( $install_dir, $domain ),
     );
 }
 

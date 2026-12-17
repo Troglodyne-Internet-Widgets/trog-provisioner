@@ -16,8 +16,9 @@ Provisioner::Recipe::Ubuntu::gogs - Ubuntu's C<deps> for L<Provisioner::Recipe::
 
 =head2 $recipe->deps()
 
-C<git>, which gogs runs to serve repositories, and C<curl>, which the
-fragment and the setup and mirror scripts use.
+C<git>, which gogs runs to serve repositories, C<curl>, which the
+fragment and the setup and mirror scripts use, and C<sqlite3>, which copies
+the database for the salvage.
 
 Returns a list of Str, the names of the packages.
 
@@ -26,7 +27,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{git curl};
+    return qw{git curl sqlite3};
 }
 
 1;
