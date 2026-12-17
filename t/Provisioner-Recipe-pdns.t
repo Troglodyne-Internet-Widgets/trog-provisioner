@@ -639,8 +639,8 @@ subtest 'a rebuilt guest serves the tokens and the zones of the guest before it'
     my $path = fake_runuser($tmp);
     my %all  = %Provisioner::Recipe::pdns::KEPT;
     my %real = map { local ($_) = $_; $_ => $all{$_} } grep { $all{$_}{sqlite} } keys %all;
-    is_deeply( [ sort keys %all ],  [qw{acl.db secondaries zones.db}], 'the recipe keeps the tokens, the secondaries and the zones' );
-    is_deeply( [ sort keys %real ], [qw{acl.db zones.db}],             'and the tokens and the zones are databases' );
+    is_deeply( [ sort keys %all ],  [qw{acl.db pdns-api-clients secondaries zones.db}], 'the recipe keeps the tokens, the clients of the API, the secondaries and the zones' );
+    is_deeply( [ sort keys %real ], [qw{acl.db zones.db}],                              'and the tokens and the zones are databases' );
 
     local $Provisioner::Recipe::pdns::STAGE_DIR = "$tmp/old/stage";
     local %Provisioner::Recipe::pdns::KEPT      = kept_under("$tmp/old");
@@ -649,6 +649,11 @@ subtest 'a rebuilt guest serves the tokens and the zones of the guest before it'
     make_path("$tmp/old/secondaries");
     File::Slurper::Temp::write_text( "$tmp/old/secondaries/secondaries", "ns2.$DOMAIN 192.0.2.54\n" );
     chmod 0644, "$tmp/old/secondaries/secondaries" or die "chmod: $!";
+
+    # The file of a client of the API, as pdns_client allow writes it.
+    make_path("$tmp/old/pdns-api-clients/pdns-api-clients");
+    File::Slurper::Temp::write_text( "$tmp/old/pdns-api-clients/pdns-api-clients/client.$DOMAIN.conf", "allow 192.0.2.7;\n" );
+    chmod 0644, "$tmp/old/pdns-api-clients/pdns-api-clients/client.$DOMAIN.conf" or die "chmod: $!";
 
     # Each database with rows still in its log, as when pdns or the proxy holds
     # it open.
@@ -680,6 +685,14 @@ subtest 'a rebuilt guest serves the tokens and the zones of the guest before it'
     my $secondaries = "$tmp/new/secondaries/secondaries";
     is( ( -e $secondaries ? File::Slurper::read_text($secondaries) : 'nothing' ), "ns2.$DOMAIN 192.0.2.54\n", 'a rebuilt primary has the secondaries of the primary before it' );
     is( ( -e $secondaries ? mode_of($secondaries)                  : 'nothing' ), $all{secondaries}{mode},    'with the mode that the recipe names' );
+
+    # Without it, nginx refuses a client that was allowed after the build of
+    # the guest before, until the client is built again.
+    my $clients = "$tmp/new/pdns-api-clients/pdns-api-clients";
+    my $allowed = "$clients/client.$DOMAIN.conf";
+    is( ( -e $allowed ? File::Slurper::read_text($allowed) : 'nothing' ), "allow 192.0.2.7;\n", 'a rebuilt guest allows each client that the guest before it allowed' );
+    is( ( -e $allowed ? mode_of($allowed)                  : 'nothing' ), '0644',               'and nginx can read the file of the client, which nobody else can write' );
+    is( ( -d $clients ? mode_of($clients)                  : 'nothing' ), '0755',               'or the directory' );
 };
 
 # rsync reads a file that pdns writes at any time from one end to the other,

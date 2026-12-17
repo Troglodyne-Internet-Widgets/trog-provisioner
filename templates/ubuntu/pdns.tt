@@ -65,8 +65,9 @@ chmod 0775 /var/spool/powerdns /var/spool/powerdns/run /var/spool/powerdns/run/p
 [%# The vhost of the proxy for this domain.  The global fragment installs the
     proxy, which serves every domain on the guest. -%]
 mkdir -p /etc/nginx/sites-enabled
-[%# The files of the clients, which pdns_client allow writes.  A rebuild that
-    keeps the disk keeps them. -%]
+[%# The files of the clients, which pdns_client allow writes.  A rebuild keeps
+    them: see %KEPT in Provisioner::Recipe::pdns.  The data target restores
+    them before this target, and the reload below has nginx read them. -%]
 install -d -o root -g root -m 0755 [% api_clients_dir %]
 install -o root -g root -m 0644 pdns-acl.nginx.conf /etc/nginx/sites-enabled/dnsapi.[% domain %].conf
 [% script_dir %]/queue_postrun_task systemctl reload nginx

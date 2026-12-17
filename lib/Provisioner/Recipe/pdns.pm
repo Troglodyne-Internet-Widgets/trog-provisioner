@@ -119,7 +119,8 @@ first: F<scripts/pdns_client> C<allow> writes the file of the client, and has
 nginx read it.  So the client needs no build of this guest.  A new build of
 the client writes its file again, with its new address.  F<bin/destroy> of the
 client deletes the file, with its token.  See C<issue_grant> and
-C<revoke_grant>.  A rebuild of this guest that keeps its disk keeps the files.
+C<revoke_grant>.  A rebuild of this guest keeps the files, also a rebuild on a
+new disk.  See L</What survives a rebuild>.
 
 The addresses that come from the configuration are for a client whose token
 is older than its file, so that it is not refused until it is built again.
@@ -213,6 +214,12 @@ which C<pdns_client secondary> writes.  So the build gives each zone to them
 again, and each secondary keeps taking the zones with the key that it has.  The
 keys are in F<zones.db>.  No secondary must be built again.
 
+=item * The file of each client of the API, in F</etc/nginx/pdns-api-clients>,
+which C<pdns_client allow> writes.  So a client that was built after this
+guest, or that an operator allowed by hand, still reaches the API from its
+address.  The build has nginx read its configuration again after it restores
+them.  No client must be built again.
+
 =back
 
 It does not keep the key of the API, unless C<api_key> sets one.  The guest
@@ -297,6 +304,10 @@ our %KEPT = (
     # A plain file, written whole through a rename.  So a copy is never half of
     # it, and no .backup is needed.
     'secondaries' => { path => '/var/spool/powerdns/secondaries', owner => 'root:root', mode => '0644' },
+
+    # A file for each client, each written whole through a rename.  X keeps
+    # the directory searchable and leaves each file unexecutable.
+    'pdns-api-clients' => { path => $API_CLIENTS_DIR, owner => 'root:root', mode => 'u=rwX,go=rX' },
 );
 
 # Where remote_prepare copies what %KEPT names, and where it lands in the
