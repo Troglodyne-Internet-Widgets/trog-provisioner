@@ -1045,7 +1045,10 @@ sub put_file {
 # rsync lists no deletions on a run that had an I/O error, so a run that could not
 # read part of the far side moves nothing.  If the dry run fails, nothing moves,
 # and the fetch runs as without C<deleted_to>.  A path that C<exclude> names is
-# neither fetched nor moved.
+# neither fetched nor moved.  A path that C<hide> names is not fetched, and our
+# copy of it moves, as if the far side no longer had it.  That is for a live
+# database in a tree, which comes down as a consistent copy of its own: see
+# C<kept_hide> in L<Provisioner::Recipe>.
 #
 # The files that arrive belong to the user that runs this tool, not to the uids
 # that they had on the guest.  rsync restores ownership only when the
@@ -1055,6 +1058,8 @@ sub put_file {
 # @param   remote      Str  the directory there
 # @param   local       Str  the directory here, made if it is not there
 # @param   exclude     ArrayRef[Str]  rsync patterns for paths that must not come down
+# @param   hide        ArrayRef[Str]  rsync patterns for paths that must not come
+#   down, and that our copy must not keep
 # @param   update      Bool  keep our copy of a file when it is the newer one
 # @param   sudo        Bool  run the far end as root
 # @param   deleted_to  Str  an absolute path outside C<$local>, where a file that the
@@ -1087,13 +1092,19 @@ sub get_dir {
         ( defined $self->ssh_key ? ( '-i', $self->ssh_key ) : () ),
     );
     my @exclude = @{ $opts{exclude} // [] };
+    my @hide    = @{ $opts{hide}    // [] };
+
+    # A hide is a filter rule of the sending side only, so our copy is not
+    # protected, and the dry run below lists it as gone.  File::Rsync takes one
+    # of exclude and filter, so with a hide each exclude is a filter rule too.
+    my @filter = @hide ? ( ( map { "H $_" } @hide ), ( map { "- $_" } @exclude ) ) : ();
 
     my %reach = (
         archive => 1,
         timeout => $TIMEOUT,
 
-        ( $self->is_local ? ()                       : ( rsh => join( ' ', @rsh ) ) ),
-        ( @exclude        ? ( exclude => \@exclude ) : () ),
+        ( $self->is_local ? () : ( rsh => join( ' ', @rsh ) ) ),
+        ( @filter ? ( filter => \@filter ) : @exclude ? ( exclude => \@exclude ) : () ),
 
         # sudo -n, because no terminal at the far end can answer a password
         # prompt.  -n exits, and rsync reports the failure.

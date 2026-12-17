@@ -656,3 +656,4 @@ milterprobe
 milter
 clamd
 freshclam
+pty

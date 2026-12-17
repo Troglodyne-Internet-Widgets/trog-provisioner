@@ -422,6 +422,29 @@ subtest 'a salvage that came back with nothing says so, by name' => sub {
     like( $dropped->{message}, qr/could[ ]not[ ]ask/, 'and says that is what happened, rather than guessing' );
 };
 
+# A live database that a tree holds comes down as a copy of its own, so the
+# fetch of the tree must not take it.  See kept_hide in Provisioner::Recipe.
+subtest 'a salvage hides what the recipe keeps on its own' => sub {
+    my $landed = "$salvage_root/hidden";
+    mkdir $landed                           or die "Could not create $landed: $!";
+    open( my $fh, '>', "$landed/repo.txt" ) or die "Could not write into $landed: $!";
+    print {$fh} "state\n";
+    close($fh) or die "Could not close $landed/repo.txt: $!";
+
+    my $guest = MockGuest->new( rc => 0 );
+    Trog::Provisioner::Config::Generator::salvage_path(
+        recipe      => 'gogs',
+        host        => 'd.test.local',
+        user        => 'tester',
+        remote      => '/bogus/git',
+        deleted_to  => "$salvage_root/aside",
+        guest       => $guest,
+        destination => $landed,
+        hide        => ['/data/gogs.db'],
+    );
+    is_deeply( $guest->{fetched}{hide}, ['/data/gogs.db'], 'the fetch hides the database' );
+};
+
 subtest 'an empty tree of directories is not a salvage' => sub {
 
     # The guest still has files at the path, so each destination below that

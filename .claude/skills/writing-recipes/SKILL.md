@@ -192,6 +192,17 @@ First boot adds the archive and installs from it.  A package that must stay off
 the guest goes in `dep_conflicts()`, which the packager keeps out.  A fragment
 that adds an archive, or installs or removes a package, fails `t/recipes.t`.
 
+## State in SQLite
+
+A recipe that keeps state in SQLite declares each database in `kept()`, and
+never lists the live database in `remote_files`.  `perldoc Provisioner::Recipe`
+has the contract.  `kept()` gives the salvage a consistent copy through the
+`.backup` of `sqlite3`, and the rebuilt guest gets the database back with its
+owner and mode.  A plain copy of a database that a service writes can hold
+half of a transaction, and a copy of a database in WAL mode misses the rows
+that are still in the log.  If a tree that `remote_files` fetches holds the
+database, `kept()` keeps it out of that fetch.
+
 ## The rest of writing a recipe
 
 Not repeated here, because it is written down:
