@@ -149,17 +149,16 @@ Say what destroy will remove, and remove nothing.
 
 =head1 DESCRIPTION
 
-Before it changes anything, destroy names each other guest that uses a
-service of the domain, and refuses a domain that holds the zone of another
-without C<--undelegate-zones>.  See C<held_zones>.
-
-destroy undoes what C<provision> did.  First, while the guest is still up, it
-takes the delegation of the zone of the domain out of the zone above, where a
-pdns of this installation holds the zone.  That is the C<NS> record and the
-glue that the guest wrote there.  See C<undelegate>.  Then it stops and
-undefines the VM, destroys its disks, and removes the authorized keys that were added for it.  It undoes
-what the recipes of the domain changed on other machines, last change first,
-through L<Trog::Steps>.  For a runner, that is its key and its account on each
+destroy undoes what C<provision> did.  Before it changes anything, it names
+each other guest that uses a service of the domain, and refuses a domain that
+holds the zone of another without C<--undelegate-zones>.  See C<held_zones>.
+Then, while the guest is still up, it takes the delegation of the zone of the
+domain out of the zone above, where a pdns of this installation holds the
+zone.  That is the C<NS> record and the glue that the guest wrote there.  See
+C<undelegate>.  Then it stops and undefines the VM, destroys its disks, and
+removes the authorized keys that were added for it.  It undoes what the recipes
+of the domain changed on other machines, last change first, through
+L<Trog::Steps>.  For a runner, that is its key and its account on each
 hypervisor.  A change that cannot be undone gets a warning that says what
 stays, and the rest goes on.  Then it returns the address of the domain to the
 pool.  It does not touch the shared resources, which are the base image and the
