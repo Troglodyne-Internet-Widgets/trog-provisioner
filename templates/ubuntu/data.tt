@@ -27,5 +27,5 @@ test ! -d '[% install_dir %]/[% domain %]/.ssh' || chmod -R go= '[% install_dir 
     empty, or when the destination already has state.  So this loop does no
     checks of its own. -%]
 [% FOR dest IN restores.keys().sort() %]
-[% script_dir %]/restore_state '[% restores.$dest.from %]' '[% dest %]'[% IF restores.$dest.owner %] '[% restores.$dest.owner %]'[% ELSE %] ''[% END %][% IF restores.$dest.mode %] '[% restores.$dest.mode %]'[% END %]
+[% script_dir %]/restore_state[% IF restores.$dest.private %] --private[% END %] '[% restores.$dest.from %]' '[% dest %]'[% IF restores.$dest.owner %] '[% restores.$dest.owner %]'[% ELSE %] ''[% END %][% IF restores.$dest.mode %] '[% restores.$dest.mode %]'[% END %]
 [% END -%]

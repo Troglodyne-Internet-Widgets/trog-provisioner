@@ -151,6 +151,30 @@ subtest 'a single file, and the ownership and mode it is asked for' => sub {
     is( ( stat("$tmp/deeper/destination") )[2] & 07777, 0600, 'with the mode it was given' );
 };
 
+# The salvage is in the domain directory, which the service user owns.  A
+# secret that a restore declines must not wait there for the next build.
+subtest 'a secret that the destination already has is not left behind' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    tree( "$tmp/salvaged",    'acl.db' => "older tokens\n" );
+    tree( "$tmp/destination", 'acl.db' => "the live tokens\n" );
+
+    my $r = restore( '--private', "$tmp/salvaged", "$tmp/destination" );
+    is( $r->{rc},                             0,                   'not an error' );
+    is( read_text("$tmp/destination/acl.db"), "the live tokens\n", 'the live state is still there' );
+    ok( !-e "$tmp/salvaged", 'and the copy is gone' ) or diag $r->{said};
+};
+
+subtest 'a secret is restored as any salvage is' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    File::Slurper::Temp::write_text( "$tmp/salvaged", "tokens\n" );
+
+    my $r = restore( '--private', "$tmp/salvaged", "$tmp/deeper/acl.db", '', '0600' );
+    is( $r->{rc},                        0,          'restored' ) or diag $r->{said};
+    is( read_text("$tmp/deeper/acl.db"), "tokens\n", 'to its destination' );
+    ## no critic (ProhibitLeadingZeros) -- a file mode, which is octal
+    is( ( stat("$tmp/deeper/acl.db") )[2] & 07777, 0600, 'with the mode it was given' );
+};
+
 subtest 'it says what it wants when it is called wrong' => sub {
     my $r = restore();
     isnt( $r->{rc}, 0, 'no arguments is an error' );

@@ -2672,7 +2672,14 @@ destination on the guest to how to get it there:
         from  => "$install_dir/$domain/deluged/state",
         owner => 'debian-deluged:debian-deluged',   # optional
         mode  => '0750',                            # optional
+        private => 1,                               # optional
     }
+
+Give C<private> to a salvage that holds a secret, such as a database of tokens.
+The salvage passes through the domain directory, which the service user owns.
+A restore removes it from there, and so does a restore that declines because
+the destination has state.  Without C<private>, a declined salvage stays there
+for somebody to examine.
 
 The method gets the whole configuration, not a path and a domain.  The owner of
 a destination is often another setting, such as C<admin_user> or the service
