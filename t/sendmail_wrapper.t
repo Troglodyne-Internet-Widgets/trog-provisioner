@@ -48,8 +48,8 @@ subtest 'a body line over 998 bytes is encoded as quoted-printable, and decodes 
 };
 
 subtest 'every other message reaches postfix byte for byte' => sub {
-    my $edge = 'y' x 998;
-    is( Trog::SendmailWrapper::encoded("$HEAD\n\n$edge\n"), "$HEAD\n\n$edge\n", 'a line of 998 bytes is not encoded' );
+    my $longest = 'y' x 998;
+    is( Trog::SendmailWrapper::encoded("$HEAD\n\n$longest\n"), "$HEAD\n\n$longest\n", 'a line of 998 bytes is not encoded' );
     my $over = 'y' x 999;
     isnt( Trog::SendmailWrapper::encoded("$HEAD\n\n$over\n"), "$HEAD\n\n$over\n", 'and one of 999 bytes is' );
 

@@ -556,7 +556,7 @@ subtest 'it takes nothing but names of the DNS' => sub {
     like( ( against( sub { return ( q{}, 1 ) }, 'grant', $ZONE, $CLIENT ) )[2],    qr/usage/, 'and grant needs a name' );
 };
 
-subtest 'dns_name: a name of the DNS in lower case, with no empty or edge-hyphen label' => sub {
+subtest 'dns_name: a name of the DNS in lower case, with no empty label and no hyphen as the first or last character of a label' => sub {
     foreach my $good (qw{web.test.test a-b.test x1.y2.test}) {
         is( Trog::PdnsClient::dns_name($good), 1, "$good is a name" );
     }

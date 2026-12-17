@@ -101,7 +101,7 @@ subtest 'a ban key runs relay_ban for its domain and set, from its guest alone' 
     is( exception { Trog::RelayFiles::revoke_ban_key( $dir, 'web.test.test' ) }, undef, 'and a key that is gone already is no error' );
 };
 
-subtest 'dns_name: a name of the DNS in lower case, with no empty or edge-hyphen label' => sub {
+subtest 'dns_name: a name of the DNS in lower case, with no empty label and no hyphen as the first or last character of a label' => sub {
     foreach my $good (qw{web.test.test a-b.test x1.y2.test}) {
         is( Trog::RelayFiles::dns_name($good), 1, "$good is a name" );
     }

@@ -194,8 +194,9 @@ subtest 'a domain can name one of the fleet own instead' => sub {
     like( $slurp->('dehydrated.conf'),   qr/^\QCA="$url"\E$/m, 'the guest-wide config asks it' );
     like( $slurp->('dehydrated.domain'), qr/^\QCA="$url"\E$/m, 'and the per-domain one' );
 
-    # The edge is what orders the CA ahead of the fetcher, which runs in the
-    # postrun: without it the fetcher can be asking something not yet started.
+    # The dependency is what orders the CA ahead of the fetcher, which runs in
+    # the postrun: without it the fetcher can be asking something not yet
+    # started.
     my %required = $recipe->required_recipes( domain => $DOMAIN, ca => $url, install_dir => '/opt/domains', admin_user => 'someadmin' );
     ok( exists $required{acmeca}, 'and the recipe that serves it is required' );
 

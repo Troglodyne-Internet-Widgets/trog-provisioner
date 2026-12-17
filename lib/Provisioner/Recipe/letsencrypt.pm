@@ -466,9 +466,9 @@ does.
 =back
 
 The recipe gives acmeca no options, because the configuration of a CA is its own
-business.  The acmeca edge exists for the order.  bin/new_config puts a required
-recipe after the last recipe that requires it and before the postrun.  The
-fetcher that this recipe queues asks the CA for a certificate during the
+business.  The acmeca dependency exists for the order.  bin/new_config puts a
+required recipe after the last recipe that requires it and before the postrun.
+The fetcher that this recipe queues asks the CA for a certificate during the
 postrun.  So the dependency makes sure that the CA answers by then.  It does not
 depend on where two recipes happen to sit in a list.
 
