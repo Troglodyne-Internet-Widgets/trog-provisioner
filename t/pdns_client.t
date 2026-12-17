@@ -23,6 +23,7 @@ use Capture::Tiny    qw{capture};
 use Test::MockModule qw{strict};
 use List::Util();
 use File::Temp();
+use DBI();
 
 use FindBin;
 use FindBin::libs;
@@ -57,6 +58,62 @@ sub write_file {
 
 my $NAME = 'web.lab.test.test';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 my $NS   = 'ns.test.test';         ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+
+# The schema of pdns, from the end of this file.
+my $SCHEMA = do { local $/ = undef; <DATA> };
+
+# A new database of pdns, which the script then uses, and a handle on it for
+# the test.  It holds one zone, $NAME, with an SOA and the NS of the primary,
+# unless %has says zone => 0.  A new file each time, because the script keeps
+# a handle for each path.
+my $databases = File::Temp::tempdir( CLEANUP => 1 );
+my $made      = 0;
+
+sub database {
+    my (%has) = @_;
+
+    my $file = sprintf( '%s/zones-%d.db', $databases, ++$made );
+    my $dbh  = DBI->connect( "dbi:SQLite:dbname=$file", q{}, q{}, { RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_allow_multiple_statements => 1 } );
+    $dbh->do($SCHEMA);
+    if ( $has{zone} // 1 ) {
+        $dbh->do( 'INSERT INTO domains (id, name, type) VALUES (1, ?, ?)',                                   undef, $NAME, $has{kind} // 'NATIVE' );
+        $dbh->do( q{INSERT INTO records (domain_id, name, type, content, ttl) VALUES (1, ?, 'SOA', ?, 300)}, undef, $NAME, $has{soa}  // "$NS hostmaster.$NAME 100 300 300 1209600 10800" );
+        foreach my $ns ( $NS, @{ $has{ns} // [] } ) {
+            $dbh->do( q{INSERT INTO records (domain_id, name, type, content, ttl) VALUES (1, ?, 'NS', ?, 300)}, undef, $NAME, $ns );
+        }
+    }
+
+    no warnings 'once';
+    $Trog::PdnsClient::ZONES_DB = $file;
+    return $dbh;
+}
+
+# What the rows of $sql hold, as a list of lists.
+sub rows {
+    my ( $dbh, $sql, @bind ) = @_;
+    return $dbh->selectall_arrayref( $sql, undef, @bind );
+}
+
+# The metadata of the zone $NAME: for each kind, its contents in order.
+sub metadata_of {
+    my ($dbh) = @_;
+    my %kinds;
+    push( @{ $kinds{ $_->[0] } }, $_->[1] ) foreach @{ rows( $dbh, 'SELECT m.kind, m.content FROM domainmetadata m JOIN domains d ON d.id = m.domain_id WHERE d.name = ? ORDER BY m.kind, m.content', $NAME ) };
+    return \%kinds;
+}
+
+# The names that the NS records of $NAME give, sorted.
+sub ns_of {
+    my ($dbh) = @_;
+    return [ map { $_->[0] } @{ rows( $dbh, q{SELECT content FROM records WHERE name = ? AND type = 'NS' ORDER BY content}, $NAME ) } ];
+}
+
+# The serial of the SOA of $NAME.
+sub serial_of {
+    my ($dbh) = @_;
+    my ($soa) = map { $_->[0] } @{ rows( $dbh, q{SELECT content FROM records WHERE name = ? AND type = 'SOA'}, $NAME ) };
+    return ( split m/[ ]/, $soa )[2];
+}
 
 # Runs the script with every command answered by $answer, which gets the
 # command and its input.  Returns what it ran, and what main returned or died
@@ -163,10 +220,15 @@ subtest 'forwards forwards each zone in the database, once, and asks the recurso
     write_file( "$recursor/forward-zones", "own.test=127.0.0.1:2500", 'elsewhere.test=192.0.2.9' );
     write_file( "$recursor/recursor.lua", q{addNTA("own.test", "the zone of the domain")} );
 
-    my ( $ran, $rc, $err ) = against( sub { return ( "own.test\nClient.other.test.\nnot a name\n", 1 ) }, 'forwards' );
+    my $dbh = database( zone => 0 );
+    foreach my $name ( 'own.test', 'Client.other.test.', 'not a name' ) {
+        $dbh->do( q{INSERT INTO domains (name, type) VALUES (?, 'NATIVE')}, undef, $name );
+    }
+
+    my ( $ran, $rc, $err ) = against( sub { return ( q{}, 1 ) }, 'forwards' );
     is( $err, undef, 'it succeeds' );
     is( $rc,  0,     'and exits 0' );
-    is_deeply( [ map { $_->{command}[0] } @{$ran} ], ['sqlite3'], 'it reads the database, and reloads nothing, because the build starts the recursor after it' );
+    is_deeply( $ran, [], 'and runs nothing, so it reloads nothing, because the build starts the recursor after it' );
 
     my @forwards = lines_in("$recursor/forward-zones");
     is_deeply( [ sort @forwards ], [ sort qw{client.other.test=127.0.0.1:2500 elsewhere.test=192.0.2.9 own.test=127.0.0.1:2500} ], 'each zone once, in the form that DNS compares, and a forward elsewhere stays' );
@@ -174,8 +236,13 @@ subtest 'forwards forwards each zone in the database, once, and asks the recurso
     is( scalar( grep { index( $_, 'addNTA("own.test"' ) == 0 } @anchors ),          1, 'a zone with a trust anchor has one still' );
     is( scalar( grep { index( $_, 'addNTA("client.other.test"' ) == 0 } @anchors ), 1, 'and a zone without one gets one' );
 
-    ( undef, undef, $err ) = against( sub { return ( 'no such file', 0 ) }, 'forwards' );
+    {
+        no warnings 'once';
+        local $Trog::PdnsClient::ZONES_DB = "$databases/bogus/zones.db";
+        ( undef, undef, $err ) = against( sub { return ( q{}, 1 ) }, 'forwards' );
+    }
     like( $err, qr/Could[ ]not[ ]read[ ]the[ ]zones/, 'a database that cannot be read stops it' );
+    ok( !-e "$databases/bogus/zones.db", 'and none is made in its place' );
 };
 
 subtest 'the files it writes are 644, whatever the umask and whatever was there' => sub {
@@ -301,114 +368,127 @@ my $spool = File::Temp::tempdir( CLEANUP => 1 );
     $Trog::PdnsClient::TSIG_DIR    = "$spool/tsig";
 }
 
-my $SECONDARY = 'ns2.test.test';                                       ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+my $SECONDARY = 'ns2.test.test';
 my $ADDRESS   = '192.0.2.53';
 my $SECRET    = 'c2VjcmV0LW9mLXRoZS10ZXN0LWtleS1vZi10aGlzLXRlc3Q=';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
 
-# A database of one zone, $NAME, with an SOA and the NS of the primary.  The
-# type of the zone follows what the SQL that it is given sets, so that notify
-# sees the zone that serve made.
-sub database {
-    my (%has) = @_;
-    my $kind  = $has{kind} // 'NATIVE';
-    my @ns    = ( $NS, @{ $has{ns} // [] } );
-    return sub {
-        my ( $command, $input ) = @_;
-        return ( "$SECRET\n", 1 ) if $command->[0] eq 'openssl';
-        return ( q{},         1 ) unless $command->[0] eq 'sqlite3';
-        $kind = 'MASTER' if ( $input // q{} ) =~ m/SET[ ]type[ ]=[ ]'MASTER'/;
-        return ( join( q{}, "1|$NAME|$kind|SOA|$NS hostmaster.$NAME 100 300 300 1209600 10800\n", map { "1|$NAME|$kind|NS|$_\n" } @ns ), 1 ) if ( $input // q{} ) =~ m/\ASELECT/;
-        return ( q{}, 1 );
-    };
+# Answers openssl with $SECRET, and every other command with success.
+sub answers {
+    my ($command) = @_;
+    return ( "$SECRET\n", 1 ) if $command->[0] eq 'openssl';
+    return ( q{},         1 );
 }
-
-sub sql_of {
-    my ($ran) = @_;
-    return join( "\n", map { $_->{input} // q{} } grep { $_->{command}[0] eq 'sqlite3' } @{$ran} );
-}
-
-# Whether the SQL that ran holds $text, as it is written.
-sub has_sql { my ( $sql, $text ) = @_; return index( $sql, $text ) >= 0 }
 
 subtest 'secondary makes every zone a primary zone of the secondary, and leaves its key in a file' => sub {
     unlink "$spool/secondaries";
-    my ( $ran, $rc, $err, $out ) = against( database(), 'secondary', $SECONDARY, $ADDRESS );
+    my $dbh = database();
+    my ( $ran, $rc, $err, $out ) = against( \&answers, 'secondary', $SECONDARY, $ADDRESS );
 
-    is( $err, undef, 'it succeeds' );
+    is( $err, undef, 'it succeeds' ) or diag $err;
     is( $rc,  0,     'and exits 0' );
     is( $out, q{},   'and prints nothing, because the key goes to a file' );
     is_deeply( [ lines_in("$spool/secondaries") ],         ["$SECONDARY $ADDRESS"], 'it records the name and the address of the secondary' );
     is_deeply( [ lines_in("$spool/tsig/$SECONDARY.key") ], ["$SECRET,$NAME"],       'and leaves the secret of the key where bin/provision takes it, with the zones that it holds' );
     is( ( stat "$spool/tsig/$SECONDARY.key" )[2] & oct 77, 0, 'where only its owner can read it' );
 
-    my $sql = sql_of($ran);
-    ok( has_sql( $sql, "INSERT INTO tsigkeys (name, algorithm, secret) VALUES ('$SECONDARY', 'hmac-sha256', '$SECRET')" ), 'the key goes into the database' );    ## SQL safe($SECONDARY, $SECRET)
+    is_deeply( rows( $dbh, 'SELECT name, algorithm, secret FROM tsigkeys' ), [ [ $SECONDARY, 'hmac-sha256', $SECRET ] ], 'the key goes into the database' );
     unlike( join( q{ }, map { @{ $_->{command} } } @{$ran} ), qr/\Q$SECRET\E/, 'and the secret is on no command line' );
-    ok( has_sql( $sql, "UPDATE domains SET type = 'MASTER' WHERE id = 1" ), 'the zone becomes a primary zone, which pdns notifies' );
-    foreach my $kind ( [ 'ALSO-NOTIFY', $ADDRESS ], [ 'ALLOW-AXFR-FROM', $ADDRESS ], [ 'TSIG-ALLOW-AXFR', $SECONDARY ] ) {
-        ok( has_sql( $sql, "VALUES (1, '$kind->[0]', '$kind->[1]')" ), "$kind->[0] names $kind->[1]" );
-    }
-    ok( has_sql( $sql, "SELECT 1, 'SOA-EDIT-API', 'INCREASE' WHERE NOT EXISTS" ), 'a change through the API moves the serial, where the zone has no rule of its own' );
-    ok( has_sql( $sql, "VALUES (1, '$NAME', 'NS', '$SECONDARY'" ),                'the secondary joins the NS set, which an autosecondary asks for' );
-    ok( has_sql( $sql, "SET content = '$NS hostmaster.$NAME 101 " ),              'and the serial goes up by one with it' );
+    is_deeply( rows( $dbh, 'SELECT type FROM domains WHERE id = 1' ), [ ['MASTER'] ], 'the zone becomes a primary zone, which pdns notifies' );
+    is_deeply(
+        metadata_of($dbh),
+        { 'ALSO-NOTIFY' => [$ADDRESS], 'ALLOW-AXFR-FROM' => [$ADDRESS], 'TSIG-ALLOW-AXFR' => [$SECONDARY], 'SOA-EDIT-API' => ['INCREASE'] },
+        'it is notified to the address of the secondary, which may transfer it with the key, and a change through the API moves its serial'
+    );
+    is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'the secondary joins the NS set, which an autosecondary asks for' );
+    is( serial_of($dbh), 101, 'and the serial goes up by one with it' );
 
     my @notified = grep { is_api($_) && $_->{command}[7] eq 'PUT' } @{$ran};
     is( scalar @notified, 1, 'one NOTIFY goes out, for the one zone' );
     like( $notified[0]{command}[-1], qr{/zones/\Q$NAME\E[.]/notify\z}, 'for that zone' );
 };
 
-subtest 'serve leaves the NS set and the serial alone where the secondary is in it' => sub {
-    my ( $ran, undef, $err ) = against( database( ns => [$SECONDARY] ), 'serve' );
-    is( $err, undef, 'it succeeds' );
-    my $sql = sql_of($ran);
-    unlike( $sql, qr/'NS',[ ]'\Q$SECONDARY\E'/, 'no second NS record of the secondary' );
-    unlike( $sql, qr/type[ ]=[ ]'SOA'/,         'and no new serial' );
+subtest 'serve leaves the NS set and the serial alone where the secondary is in it, however often it runs' => sub {
+    my $dbh = database( ns => [$SECONDARY] );
+    my ( undef, undef, $err ) = against( \&answers, 'serve' );
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    ( undef, undef, $err ) = against( \&answers, 'serve' );
+    is( $err, undef, 'and again' ) or diag $err;
+
+    is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'no second NS record of the secondary' );
+    is( serial_of($dbh), 100, 'and no new serial' );
+    is_deeply( metadata_of($dbh)->{'ALSO-NOTIFY'}, [$ADDRESS], 'and one setting of each kind' );
 };
 
 subtest 'serve with no secondaries only takes their settings away' => sub {
+    my $dbh = database( ns => [$SECONDARY] );
+    against( \&answers, 'serve' );
     unlink "$spool/secondaries";
-    my ( $ran, undef, $err ) = against( database(), 'serve' );
-    is( $err, undef, 'it succeeds' );
-    my $sql = sql_of($ran);
-    ok( has_sql( $sql, 'DELETE FROM domainmetadata WHERE domain_id = 1 AND kind IN' ), 'the settings of a secondary go' );
-    unlike( $sql, qr/INSERT|UPDATE/, 'and nothing else changes' );
-    is( ( against( database(), 'notify' ) )[1], 0, 'notify has nothing to do' );
+    my ( undef, undef, $err ) = against( \&answers, 'serve' );
+
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    is_deeply( metadata_of($dbh), { 'SOA-EDIT-API' => ['INCREASE'] }, 'the settings of a secondary go, and the rule of the serial stays' );
+    is( serial_of($dbh),                       100, 'and the zone is as it was' );
+    is( ( against( \&answers, 'notify' ) )[1], 0,   'notify has nothing to do' );
+};
+
+subtest 'a change that fails changes nothing' => sub {
+    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS" );
+    my $dbh = database( soa => 'not an SOA' );
+    my ( undef, undef, $err ) = against( \&answers, 'serve' );
+
+    like( $err, qr/\ACould[ ]not[ ]give[ ]the[ ]zones/,    'an SOA that it cannot raise stops it' );
+    like( $err, qr/not[ ]one[ ]that[ ]this[ ]can[ ]raise/, 'and it says why' );
+    is_deeply( rows( $dbh, 'SELECT type FROM domains WHERE id = 1' ), [ ['NATIVE'] ], 'and the zone is not a primary zone' );
+    is_deeply( metadata_of($dbh),                                     {},             'and has no settings' );
+    is_deeply( ns_of($dbh),                                           [$NS],          'and no NS record of the secondary' );
 };
 
 subtest 'unsecondary takes the secondary out of the NS set, and its key' => sub {
-    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS", "other.test.test 192.0.2.54" );
-    my ( $ran, undef, $err ) = against( database( ns => [$SECONDARY] ), 'unsecondary', $SECONDARY );
+    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS", 'other.test.test 192.0.2.54' );
+    my $dbh = database( ns => [$SECONDARY] );
+    foreach my $name ( $SECONDARY, 'other.test.test' ) {
+        $dbh->do( 'INSERT INTO tsigkeys (name, algorithm, secret) VALUES (?, ?, ?)', undef, $name, 'hmac-sha256', $SECRET );
+    }
+    my ( undef, undef, $err ) = against( \&answers, 'unsecondary', $SECONDARY );
 
-    is( $err, undef, 'it succeeds' );
-    is_deeply( [ lines_in("$spool/secondaries") ], ['other.test.test 192.0.2.54'], 'the other secondary stays' );
-    my $sql = sql_of($ran);
-    ok( has_sql( $sql, "DELETE FROM tsigkeys WHERE name = '$SECONDARY'" ),                                                          'its key goes' );             ## SQL safe($SECONDARY)
-    ok( has_sql( $sql, "DELETE FROM records WHERE domain_id = 1 AND name = '$NAME' AND type = 'NS' AND content IN ('$SECONDARY'" ), 'and its NS record' );        ## SQL safe($NAME, $SECONDARY)
-    ok( has_sql( $sql, "SET content = '$NS hostmaster.$NAME 101 " ),                                                                'and the serial goes up' );
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    is_deeply( [ lines_in("$spool/secondaries") ],        ['other.test.test 192.0.2.54'],  'the other secondary stays' );
+    is_deeply( rows( $dbh, 'SELECT name FROM tsigkeys' ), [ ['other.test.test'] ],         'its key goes, and the key of the other stays' );
+    is_deeply( ns_of($dbh),                               [ sort $NS, 'other.test.test' ], 'and its NS record goes, and the other secondary has one' );
+    cmp_ok( serial_of($dbh), '>', 100, 'and the serial goes up' );
+    is_deeply( metadata_of($dbh)->{'TSIG-ALLOW-AXFR'}, ['other.test.test'], 'and only the other may transfer the zone' );
 };
 
 subtest 'follow makes the primary an autoprimary, with the key that it issued' => sub {
     write_file( "$spool/tsig/$SECONDARY.key", "$SECRET,$NAME,not a zone;" );
-    my ( $ran, undef, $err ) = against( database(), 'follow', $ADDRESS, $SECONDARY );
+    my $dbh = database( zone => 0 );
+    my ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
+    is( $err, undef, 'and again' ) or diag $err;
 
-    is( $err, undef, 'it succeeds' );
-    my $sql = sql_of($ran);
-    ok( has_sql( $sql,  "INSERT INTO supermasters (ip, nameserver, account) VALUES ('$ADDRESS', '$SECONDARY', '')" ),      'the primary is an autoprimary of this name' );                                ## SQL safe($ADDRESS, $SECONDARY)
-    ok( has_sql( $sql,  "VALUES ('$SECONDARY', 'hmac-sha256', '$SECRET')" ),                                               'and the key is the one that it issued' );
-    ok( has_sql( $sql,  "INSERT INTO domains (name, master, type) SELECT '$NAME', '$ADDRESS', 'SLAVE' WHERE NOT EXISTS" ), 'each zone of the primary is a secondary zone here, where it is not yet' );    ## SQL safe($NAME, $ADDRESS)
-    ok( has_sql( $sql,  "SELECT id, 'AXFR-MASTER-TSIG', '$SECONDARY' FROM domains WHERE name = '$NAME'" ),                 'transferred with the key' );                                                  ## SQL safe($SECONDARY, $NAME)
-    ok( !has_sql( $sql, 'not a zone' ),                                                                                    'and a line that is not a zone is left out' );
+    is_deeply( rows( $dbh, 'SELECT ip, nameserver, account FROM supermasters' ), [ [ $ADDRESS,   $SECONDARY, q{} ] ], 'the primary is an autoprimary of this name, once' );
+    is_deeply( rows( $dbh, 'SELECT name, algorithm, secret FROM tsigkeys' ),     [ [ $SECONDARY, 'hmac-sha256', $SECRET ] ], 'and the key is the one that it issued' );
+    is_deeply( rows( $dbh, 'SELECT name, master, type FROM domains' ),           [ [ $NAME,      $ADDRESS, 'SLAVE' ] ], 'each zone of the primary is a secondary zone here, and a line that is not a zone is left out' );
+    is_deeply( metadata_of($dbh), { 'AXFR-MASTER-TSIG' => [$SECONDARY] }, 'transferred with the key, once' );
+
+    $dbh = database();
+    ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
+    is( $err, undef, 'it succeeds where this guest holds the zone already' ) or diag $err;
+    is_deeply( rows( $dbh, 'SELECT type FROM domains' ), [ ['NATIVE'] ], 'and leaves that zone as it is' );
+    is_deeply( metadata_of($dbh),                        {},             'with no key to transfer it with' );
 
     unlink "$spool/tsig/$SECONDARY.key";
-    like( ( against( database(), 'follow', $ADDRESS, $SECONDARY ) )[2], qr/holds[ ]no[ ]TSIG[ ]key/, 'and without the key it stops' );
+    like( ( against( \&answers, 'follow', $ADDRESS, $SECONDARY ) )[2], qr/holds[ ]no[ ]TSIG[ ]key/, 'and without the key it stops' );
 };
 
 subtest 'issue makes a primary zone that names each secondary' => sub {
     write_file( "$spool/secondaries", "$SECONDARY $ADDRESS" );
-    my ($ran)  = against( sub { my ($command) = @_; return database()->(@_) if $command->[0] eq 'sqlite3'; return ( 'a-token', 1 ) }, 'issue', $NAME, $NS );
+    my $dbh    = database();
+    my ($ran)  = against( sub { return ( 'a-token', 1 ) }, 'issue', $NAME, $NS );
     my ($post) = grep { is_api($_) && $_->{command}[7] eq 'POST' } @{$ran};
     ok( index( join( q{ }, @{ $post->{command} } ), qq{"kind": "Master", "nameservers": ["$NS.", "$SECONDARY."]} ) >= 0, 'the zone is a primary zone, with both nameservers' );
-    ok( ( grep { $_->{command}[0] eq 'sqlite3' && index( $_->{input} // q{}, 'ALSO-NOTIFY' ) >= 0 } @{$ran} ),           'and it is served to the secondary' );
+    is_deeply( metadata_of($dbh)->{'ALSO-NOTIFY'}, [$ADDRESS], 'and it is served to the secondary' );
     unlink "$spool/secondaries";
 };
 
@@ -437,3 +517,100 @@ subtest 'dns_name: a name of the DNS in lower case, with no empty or edge-hyphen
 };
 
 done_testing();
+
+# The schema of pdns 5, modules/gsqlite3backend/schema.sqlite3.sql in its
+# source, which the build loads from /usr/share/pdns-backend-sqlite3/schema.
+__DATA__
+PRAGMA foreign_keys = 1;
+
+CREATE TABLE domains (
+  id                    INTEGER PRIMARY KEY,
+  name                  VARCHAR(255) NOT NULL COLLATE NOCASE,
+  master                VARCHAR(128) DEFAULT NULL,
+  last_check            INTEGER DEFAULT NULL,
+  type                  VARCHAR(8) NOT NULL,
+  notified_serial       INTEGER DEFAULT NULL,
+  account               VARCHAR(40) DEFAULT NULL,
+  options               VARCHAR(65535) DEFAULT NULL,
+  catalog               VARCHAR(255) DEFAULT NULL
+);
+
+CREATE UNIQUE INDEX name_index ON domains(name);
+CREATE INDEX catalog_idx ON domains(catalog);
+
+
+CREATE TABLE records (
+  id                    INTEGER PRIMARY KEY,
+  domain_id             INTEGER DEFAULT NULL,
+  name                  VARCHAR(255) DEFAULT NULL,
+  type                  VARCHAR(10) DEFAULT NULL,
+  content               VARCHAR(65535) DEFAULT NULL,
+  ttl                   INTEGER DEFAULT NULL,
+  prio                  INTEGER DEFAULT NULL,
+  disabled              BOOLEAN DEFAULT 0,
+  ordername             VARCHAR(255),
+  auth                  BOOL DEFAULT 1,
+  FOREIGN KEY(domain_id) REFERENCES domains(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX records_lookup_idx ON records(name, type);
+CREATE INDEX records_lookup_id_idx ON records(domain_id, name, type);
+CREATE INDEX records_order_idx ON records(domain_id, ordername);
+
+
+CREATE TABLE supermasters (
+  ip                    VARCHAR(64) NOT NULL,
+  nameserver            VARCHAR(255) NOT NULL COLLATE NOCASE,
+  account               VARCHAR(40) NOT NULL
+);
+
+CREATE UNIQUE INDEX ip_nameserver_pk ON supermasters(ip, nameserver);
+
+
+CREATE TABLE comments (
+  id                    INTEGER PRIMARY KEY,
+  domain_id             INTEGER NOT NULL,
+  name                  VARCHAR(255) NOT NULL,
+  type                  VARCHAR(10) NOT NULL,
+  modified_at           INT NOT NULL,
+  account               VARCHAR(40) DEFAULT NULL,
+  comment               VARCHAR(65535) NOT NULL,
+  FOREIGN KEY(domain_id) REFERENCES domains(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX comments_idx ON comments(domain_id, name, type);
+CREATE INDEX comments_order_idx ON comments (domain_id, modified_at);
+
+
+CREATE TABLE domainmetadata (
+ id                     INTEGER PRIMARY KEY,
+ domain_id              INT NOT NULL,
+ kind                   VARCHAR(32) COLLATE NOCASE,
+ content                TEXT,
+ FOREIGN KEY(domain_id) REFERENCES domains(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX domainmetaidindex ON domainmetadata(domain_id);
+
+
+CREATE TABLE cryptokeys (
+ id                     INTEGER PRIMARY KEY,
+ domain_id              INT NOT NULL,
+ flags                  INT NOT NULL,
+ active                 BOOL,
+ published              BOOL DEFAULT 1,
+ content                TEXT,
+ FOREIGN KEY(domain_id) REFERENCES domains(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX domainidindex ON cryptokeys(domain_id);
+
+
+CREATE TABLE tsigkeys (
+ id                     INTEGER PRIMARY KEY,
+ name                   VARCHAR(255) COLLATE NOCASE,
+ algorithm              VARCHAR(50) COLLATE NOCASE,
+ secret                 VARCHAR(255)
+);
+
+CREATE UNIQUE INDEX namealgoindex ON tsigkeys(name, algorithm);
