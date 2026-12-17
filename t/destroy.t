@@ -976,6 +976,53 @@ subtest 'a domain no hypervisor holds still gives its address back' => sub {
     Trog::HV->forget();
 };
 
+# --- the authority of an account ---
+subtest 'an authority that holds the zone of an account names each domain that writes in it' => sub {
+    local @Provisioner::Utils::RESERVED_TLDS = qw{invalid};
+
+    my %accounts = ( ours => { authority => 'ns.ours.example', zones => ['customer.example'] } );
+    my %config   = (
+        'ns.ours.example'      => { pdns      => {}, registrar => { type => 'easydns', accounts => \%accounts } },
+        'web.sub.ours.example' => { registrar => { authority => 'ns.ours.example', accounts => \%accounts } },
+        'www.customer.example' => { registrar => { accounts  => \%accounts } },
+    );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub { my ( undef, $asked ) = @_; return $config{$asked} // {} } );
+    $cookbook->redefine( host_of       => sub { return } );
+    $cookbook->redefine( domains       => sub { my @domains = sort keys %config; return @domains } );
+
+    my $refused = exception {
+        capture_stdout { Trog::Bin::Destroy::held_zones( 'ns.ours.example', 0 ) }
+    };
+    my $zone   = qr/the[ ]zone[ ]customer[.]example/;
+    my $writes = qr/writes[ ]its[ ]records[ ]in[ ]$zone/;
+    like( $refused, qr/^[ ]+www[.]customer[.]example[ ]$writes/m, 'it refuses, and names the domain in the zone of the account, and why' );
+    like( $refused, qr/^[ ]+web[.]sub[.]ours[.]example[ ]names/m, 'as it names the domain whose own authority it is' );
+
+    my ( $said, @held ) = capture_stdout { Trog::Bin::Destroy::held_zones( 'ns.ours.example', 1 ) };
+    is_deeply( \@held, [qw{web.sub.ours.example www.customer.example}], 'with --undelegate-zones it goes on, with both' );
+    like( $said, qr/delegation[ ]stays/, 'and says that the delegation of the zone of an account stays' );
+
+    # Two accounts that list one zone: account_zones dies on them, and
+    # destroy reads every reliance before it changes anything.
+    $accounts{theirs} = { type => 'easydns', zones => ['customer.example'] };
+    my @warned;
+    local $SIG{__WARN__} = sub { push( @warned, @_ ) };
+    $refused = exception {
+        capture_stdout { Trog::Bin::Destroy::held_zones( 'ns.ours.example', 0 ) }
+    };
+    like( $refused, qr/web[.]sub[.]ours[.]example/, 'accounts that the registrar refuses do not stop it from naming the rest' );
+    unlike( $refused, qr/www[.]customer/, 'and the domain that only the accounts name is left out' );
+    is(
+        exception {
+            capture_stdout { Trog::Bin::Destroy::held_zones( 'web.sub.ours.example', 0 ) }
+        },
+        undef,
+        'and the destroy of another guest goes on'
+    );
+    like( join( q{}, @warned ), qr/both[ ]list[ ]the[ ]zone/, 'with a warning that says why' );
+};
+
 # --- the authority itself ---
 # A run of main too, so it sits at the end for the same reason.
 subtest 'an authority that still holds the zones of other domains is not destroyed unless asked to undelegate them' => sub {

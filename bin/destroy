@@ -471,6 +471,14 @@ once, and no build puts the delegation right.  So it dies, and names those
 domains, unless C<$undelegate_zones> is true.  Then it says that their zones go
 with the guest.
 
+A domain in a zone that an account names the guest the authority of counts
+the same way, as C<account_reliance()> of L<Provisioner::Recipe::registrar>
+says.  Its records are in that zone on the guest, and the owner of the zone
+delegates it to the guest at their own registrar.  So destroy names the
+domain, and why, as it does for the others.  The delegation of such a zone is
+not ours to take back, so with C<$undelegate_zones> it stays, and destroy
+says so.
+
 =item * C<service>, strong or weak: it names that guest and why, and goes on.
 The configuration still names this guest, so the next build of a guest that
 needs it strongly builds it again first, and a guest that needs it weakly
@@ -491,21 +499,24 @@ there are any and C<$undelegate_zones> is false.
 sub held_zones {
     my ( $domain, $undelegate_zones ) = @_;
 
-    my ( @held, @using );
+    my ( @held, @using, @why );
     foreach my $edge ( Provisioner::Cookbook->relying_on($domain) ) {
         my %uses = map { $_ => 1 } @{ $edge->{uses} };
-        push( @held,  $edge->{domain} ) if $uses{zone};
-        push( @using, $edge )           if $uses{service} && !$uses{zone};
+        push( @held,  $edge->{domain} )                    if $uses{zone};
+        push( @why,   "  $edge->{domain} $edge->{why}\n" ) if $uses{zone};
+        push( @using, $edge )                              if $uses{service} && !$uses{zone};
     }
     print "These guests use $domain.  The configuration still names it, so a build of each one builds it again first, or uses it again once it is up:\n" . join( q{}, map { "  $_->{domain} $_->{why}\n" } @using )
       if @using;
 
     @held = uniq @held or return;
-    my $list = join( q{}, map { "  $_\n" } @held );
-    die "$domain holds the zones of these domains, as the authority of their registrar:\n$list" . "Destroying it leaves each of them delegated to a nameserver that is gone.\n" . "Name another authority for them first, or run this again with --undelegate-zones to take each delegation out of the zone above.\n"
+    my $list = join( q{}, uniq @why );
+    die "$domain holds the zones of these domains, or the zones that they write their records in:\n$list"
+      . "Destroying it leaves each of those zones delegated to a nameserver that is gone.\n"
+      . "Name another authority for them first, or list the zone of an account under another account.  Or run this again with --undelegate-zones to take each delegation that this installation wrote out of the zone above.\n"
       unless $undelegate_zones;
 
-    print "$domain holds the zones of these domains, which go with it, so each delegation comes out of the zone above:\n$list";
+    print "$domain holds the zones of these domains, which go with it, so each delegation that this installation wrote comes out of the zone above:\n$list" . "Where the owner of the zone of an account delegated it at their own registrar, that delegation stays until the owner changes it.\n";
     return @held;
 }
 
