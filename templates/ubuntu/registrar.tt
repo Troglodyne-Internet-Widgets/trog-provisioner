@@ -18,6 +18,11 @@ update-ca-certificates >/dev/null
 install -d -o root -g root -m 0700 /opt/lexicon/upstream
 install -o root -g root -m 0700 registrar-upstream.sh /opt/lexicon/upstream/[% domain %]
 POSTRUN_SLOT=0 [% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --delegate --shortcut /opt/lexicon/upstream/[% domain %] [% domain %] [% nameserver %][% IF glue %] [% glue %][% END %]
+[%# And each secondary of the guest that holds the zone, which serves the zone
+    as well.  See "Secondaries" in Provisioner::Recipe::pdns. -%]
+[% FOREACH secondary IN secondaries -%]
+POSTRUN_SLOT=0 [% script_dir %]/queue_postrun_task [% script_dir %]/publish_dns_records --delegate --shortcut /opt/lexicon/upstream/[% domain %] [% domain %] [% secondary.nameserver %][% IF secondary.glue %] [% secondary.glue %][% END %]
+[% END -%]
 [% END -%]
 rm -f registrar-resolved.conf registrar-upstream.sh
 [% INCLUDE "files/registrar.publish.tt" %]

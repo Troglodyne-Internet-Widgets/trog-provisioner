@@ -616,3 +616,6 @@ SEGVs
 checksums
 debsums
 sysstat
+TSIG
+autoprimary
+autosecondary

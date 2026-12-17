@@ -1,0 +1,9 @@
+[Unit]
+Description=Forward each new zone of a secondary from its recursor
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

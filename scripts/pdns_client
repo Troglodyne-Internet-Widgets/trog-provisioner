@@ -7,7 +7,10 @@ use 5.014;
 use strict;
 use warnings FATAL => 'all';
 
+use DBI                    ();
+use DBD::SQLite::Constants qw{SQLITE_OPEN_READWRITE};
 use Data::Validate::Domain ();
+use Data::Validate::IP     ();
 use IPC::Open3             ();
 use List::Util             qw{any uniq};
 
@@ -21,6 +24,11 @@ use List::Util             qw{any uniq};
     pdns_client grant ZONE CLIENT NAME [NAME ...]
     pdns_client revoke ZONE CLIENT
     pdns_client own ZONE
+    pdns_client secondary NAME ADDRESS
+    pdns_client unsecondary NAME
+    pdns_client serve
+    pdns_client notify
+    pdns_client follow ADDRESS NAME
 
 =head2 DESCRIPTION
 
@@ -42,6 +50,10 @@ Without it, the recursor asks the internet for NAME, and under a reserved TLD
 the internet has no such name.  The CA of this guest checks a challenge through
 the recursor, so it never finds the challenge of the other guest, and the
 order of the certificate never ends.
+
+Where this guest has secondaries, C<issue> makes the zone a primary zone that
+names each of them as a nameserver as well, and runs C<serve>.  pdns then
+notifies them of the zone at its first change.
 
 C<release> deletes the zone and the token, and the forward.  Any of them can be
 gone already.
@@ -71,6 +83,44 @@ token.  It refuses a ZONE that this guest does not hold.  So lexicon on this
 guest reaches the API through the proxy, as any other guest does, and the key
 of the API stays with pdns and the proxy.
 
+C<secondary> makes NAME, a guest at ADDRESS, a secondary of every zone on this
+guest.  It records NAME and ADDRESS in F</var/spool/powerdns/secondaries>, which
+the salvage of the spool keeps.  It replaces the TSIG key of NAME with a new
+one, then runs C<serve> and C<notify>.  It writes the secret of the key to
+F</etc/powerdns/tsig/NAME.key>, and after it the name of each zone, each after
+a comma on the same line, last and only after all of that worked.  It prints
+nothing.  C<bin/provision> reads that file and removes it.  A NOTIFY that fails is no
+failure.  C<bin/provision> asks for the key before it builds the secondary, so
+the secondary is usually not up to take the NOTIFY.  The list of zones is how it
+gets them.
+
+C<unsecondary> takes NAME back out: its line, its TSIG key, and the C<NS>
+record that names it in each zone.  Then it runs C<serve> for the secondaries
+that are left.  Any of them can be gone already.
+
+C<serve> gives each zone the settings of a primary of the secondaries that
+F</var/spool/powerdns/secondaries> lists.  The type of the zone is C<MASTER>,
+because pdns sends no C<NOTIFY> for a C<NATIVE> zone.  C<ALSO-NOTIFY> and
+C<ALLOW-AXFR-FROM> name the address of each secondary, and C<TSIG-ALLOW-AXFR>
+names its key, so pdns signs the C<NOTIFY> with it.  C<SOA-EDIT-API> is
+C<INCREASE> where the zone has no rule yet, so a change through the API moves
+the serial.  Each secondary is in the C<NS> set of the zone, because an
+autosecondary takes only a zone that names it.  Where that adds a record, the
+serial of the zone goes up by one.  It writes the database and not the API,
+because the build runs it before pdns starts.  With no secondaries, it removes
+those three settings, and changes nothing else.
+
+C<notify> asks pdns, through the API, to send a C<NOTIFY> for each C<MASTER>
+zone, where this guest has secondaries.  It fails when one of them fails.
+
+C<follow> is for a secondary.  It makes the guest at ADDRESS an autoprimary of
+this guest, which this guest knows as NAME, and loads the TSIG key that
+C<secondary> issued for NAME from F</etc/powerdns/tsig/NAME.key>.  It replaces
+an autoprimary of NAME and a key of NAME that a build before this one made.
+Each zone that the file names becomes a secondary zone of ADDRESS, which pdns
+transfers with that key when it starts, unless this guest holds the zone
+already.  A zone that the primary makes later arrives by its NOTIFY.
+
 It exits 0 when it did that, and 1 when a step failed, after it says which.
 
 =cut
@@ -81,6 +131,11 @@ my $USAGE = "usage: pdns_client issue NAME NAMESERVER
 " . "       pdns_client grant ZONE CLIENT NAME [NAME ...]
 " . "       pdns_client revoke ZONE CLIENT
 " . "       pdns_client own ZONE
+" . "       pdns_client secondary NAME ADDRESS
+" . "       pdns_client unsecondary NAME
+" . "       pdns_client serve
+" . "       pdns_client notify
+" . "       pdns_client follow ADDRESS NAME
 ";
 
 our $API_SOCKET = '/var/spool/powerdns/api.sock';
@@ -90,6 +145,19 @@ our $ZONES_DB   = '/var/spool/powerdns/zones.db';
 our $FORWARDS   = '/etc/powerdns/forward-zones';
 our $ANCHORS    = '/etc/powerdns/recursor.lua';
 our $AUTH       = '127.0.0.1:2500';
+
+# The secondaries of this guest, one "NAME ADDRESS" a line, in the spool so
+# that the salvage keeps it.  See secondary.
+our $SECONDARIES = '/var/spool/powerdns/secondaries';
+
+# Where the secret of the TSIG key of a secondary is: on the primary, until
+# bin/provision takes it, and on the secondary, where follow reads it.
+our $TSIG_DIR       = '/etc/powerdns/tsig';
+our $TSIG_ALGORITHM = 'hmac-sha256';
+
+# The settings that serve gives a zone for each secondary, as the kind of the
+# metadata and which half of the secondary it names.
+our @SERVED = ( [ 'ALSO-NOTIFY' => 'address' ], [ 'ALLOW-AXFR-FROM' => 'address' ], [ 'TSIG-ALLOW-AXFR' => 'name' ] );
 
 # A name of the DNS, in lower case.  Each one goes into the path of a request
 # and into the arguments of pdns-acl.
@@ -206,10 +274,10 @@ sub reload_recursor {
 }
 
 sub forwards {
-    my ( $names, $ok ) = run( [ 'sqlite3', '-batch', $ZONES_DB, 'SELECT name FROM domains' ] );
-    die "Could not read the zones of $ZONES_DB: $names\n" unless $ok;
+    my $names;
+    transaction( 'read the zones', sub { my ($dbh) = @_; $names = $dbh->selectcol_arrayref('SELECT name FROM domains') } );
 
-    my %held = map { $_ => 1 } grep { dns_name($_) } map { lc s/[.]\z//r } split m/\n/, $names;
+    my %held = map { $_ => 1 } grep { dns_name($_) } map { lc s/[.]\z//r } @{$names};
     set_forwarded( $_, 1 ) foreach sort keys %held;
     return 0;
 }
@@ -243,8 +311,14 @@ sub issue {
 
     drop($name);
 
-    my ( $said, $ok ) = api( 'POST', 'zones', qq[{"name": "$name.", "kind": "Native", "nameservers": ["$nameserver."]}] );
+    # A primary zone that names each secondary, where this guest has any.  See
+    # serve.
+    my @secondaries = map { $_->[0] } secondaries();
+    my $kind        = @secondaries ? 'Master' : 'Native';
+    my $nameservers = join( ', ', map { qq["$_."] } $nameserver, @secondaries );
+    my ( $said, $ok ) = api( 'POST', 'zones', qq[{"name": "$name.", "kind": "$kind", "nameservers": [$nameservers]}] );
     die "Could not make the zone $name: $said\n" unless $ok;
+    serve() if @secondaries;
 
     my $token;
     ( $token, $ok ) = acl( qw{token add}, $name, '--zone', "$name.", '--name', "$name.", '--write' );
@@ -334,18 +408,264 @@ sub own {
     return 0;
 }
 
+# An address of IPv4 or IPv6, with nothing else in it.  Each one goes into
+# the metadata of a zone and the file of the secondaries.
+sub address {
+    my ($address) = @_;
+    return defined $address && ( Data::Validate::IP::is_ipv4($address) || Data::Validate::IP::is_ipv6($address) ) ? 1 : 0;
+}
+
+# The database of pdns, opened once for each path.  It must be there already,
+# because the build makes it from the schema of pdns.
+sub db {
+    state %dbh;
+    return $dbh{$ZONES_DB} //= DBI->connect( "dbi:SQLite:dbname=$ZONES_DB", q{}, q{}, { RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_open_flags => SQLITE_OPEN_READWRITE } );
+}
+
+# Runs $code with the handle of the database, in one transaction, which rolls
+# back where $code dies.  So pdns never reads half a change.
+sub transaction {
+    my ( $what, $code ) = @_;
+
+    my $dbh;
+    my $err = do {
+        local $@;
+        eval { $dbh = db(); $dbh->begin_work; $code->($dbh); $dbh->commit; 1 } ? undef : $@;
+    };
+    return unless defined $err;
+
+    if ( $dbh && !$dbh->{AutoCommit} ) {
+        local $@;
+        eval { $dbh->rollback; 1 } or warn "Could not roll back in $ZONES_DB: $@";
+    }
+    die "Could not $what in $ZONES_DB: $err";
+}
+
+# The secondaries that $SECONDARIES lists, as pairs of name and address, in
+# the order of the file.  A line that is not a name and an address is skipped.
+sub secondaries {
+    return grep { dns_name( $_->[0] ) && address( $_->[1] ) } map { [ split m/[ ]/, $_ ] } lines_of($SECONDARIES);
+}
+
+# Replaces the TSIG key of $name with $secret.
+sub store_tsig_key {
+    my ( $dbh, $name, $secret ) = @_;
+
+    $dbh->do( 'DELETE FROM tsigkeys WHERE name = ?', undef, $name );
+    $dbh->do( 'INSERT INTO tsigkeys (name, algorithm, secret) VALUES (?, ?, ?)', undef, $name, $TSIG_ALGORITHM, $secret );
+    return;
+}
+
+# Raises the serial of the SOA of $zone, the zone with $id.
+sub raise_serial {
+    my ( $dbh, $id, $zone ) = @_;
+
+    $dbh->do( q{UPDATE records SET content = ? WHERE domain_id = ? AND name = ? AND type = 'SOA'}, undef, bumped_soa( $zone->{soa} ), $id, $zone->{name} );
+    return;
+}
+
+# The serial of the SOA $content, one up.
+sub bumped_soa {
+    my ($content) = @_;
+
+    my @fields = split m/[ ]+/, $content;
+    die "The SOA '$content' is not one that this can raise the serial of\n" unless @fields == 7 && $fields[2] =~ m/\A[[:digit:]]+\z/a && $content =~ m/\A[[:alnum:]._ -]+\z/a;
+    $fields[2] = ( $fields[2] + 1 ) % 4_294_967_296;
+    return join( q{ }, @fields );
+}
+
+# Each zone of the database, by its id, with its name, the names that its NS
+# records give, and the content of its SOA.
+sub zones_in {
+    my ($dbh) = @_;
+
+    my $rows = $dbh->selectall_arrayref(q{SELECT d.id, d.name, d.type, r.type, r.content FROM domains d LEFT JOIN records r ON r.domain_id = d.id AND r.name = d.name AND r.type IN ('NS', 'SOA') ORDER BY d.id});
+
+    my %zones;
+    foreach my $row ( @{$rows} ) {
+        my ( $id, $name, $kind, $type, $content ) = @{$row};
+        next unless dns_name( lc $name );
+        my $zone = $zones{$id} //= { name => lc $name, kind => uc( $kind // q{} ), ns => {} };
+        next unless defined $type && defined $content;
+        $zone->{ns}{ lc( $content =~ s/[.]\z//r ) } = 1        if $type eq 'NS';
+        $zone->{soa}                                = $content if $type eq 'SOA';
+    }
+    return %zones;
+}
+
+# The zones, as zones_in gives them, read in a transaction of their own.
+sub zones {
+    my %zones;
+    transaction( 'read the zones', sub { my ($dbh) = @_; %zones = zones_in($dbh) } );
+    return %zones;
+}
+
+sub serve {
+    my @secondaries = secondaries();
+
+    transaction(
+        'give the zones to the secondaries',
+        sub {
+            my ($dbh) = @_;
+
+            my %zones = zones_in($dbh);
+            foreach my $id ( sort { $a <=> $b } keys %zones ) {
+                foreach my $served (@SERVED) {
+                    $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ? AND kind = ?', undef, $id, $served->[0] );
+                }
+                next unless @secondaries;
+
+                my $zone = $zones{$id};
+                $dbh->do( q{UPDATE domains SET type = 'MASTER' WHERE id = ?}, undef, $id );
+                foreach my $secondary (@secondaries) {
+                    my %half = ( name => $secondary->[0], address => $secondary->[1] );
+                    foreach my $served (@SERVED) {
+                        $dbh->do( 'INSERT INTO domainmetadata (domain_id, kind, content) VALUES (?, ?, ?)', undef, $id, $served->[0], $half{ $served->[1] } );
+                    }
+                }
+                $dbh->do( q{INSERT INTO domainmetadata (domain_id, kind, content) SELECT ?, 'SOA-EDIT-API', 'INCREASE' WHERE NOT EXISTS (SELECT 1 FROM domainmetadata WHERE domain_id = ? AND kind = 'SOA-EDIT-API')}, undef, $id, $id );
+
+                my @missing = grep { !$zone->{ns}{$_} } map { $_->[0] } @secondaries;
+                next unless @missing;
+                foreach my $ns (@missing) {
+                    $dbh->do( q{INSERT INTO records (domain_id, name, type, content, ttl, prio, disabled, auth) VALUES (?, ?, 'NS', ?, 300, 0, 0, 1)}, undef, $id, $zone->{name}, $ns );
+                }
+                raise_serial( $dbh, $id, $zone ) if defined $zone->{soa};
+            }
+        }
+    );
+    return 0;
+}
+
+sub notify {
+    my @secondaries = secondaries();
+    return 0 unless @secondaries;
+
+    my %zones  = zones();
+    my $failed = 0;
+    foreach my $zone ( grep { $_->{kind} eq 'MASTER' } map { $zones{$_} } sort { $a <=> $b } keys %zones ) {
+        my ( $said, $ok ) = api( 'PUT', "zones/$zone->{name}./notify" );
+        next if $ok;
+        warn "Could not send a NOTIFY for $zone->{name}: $said\n";
+        $failed = 1;
+    }
+    return $failed;
+}
+
+sub secondary {
+    my ( $name, $address ) = @_;
+
+    write_lines( $SECONDARIES, ( map { "$_->[0] $_->[1]" } grep { $_->[0] ne $name } secondaries() ), "$name $address" );
+
+    my ( $secret, $ok ) = run( [qw{openssl rand -base64 32}] );
+    chomp $secret;
+    die "Could not make a TSIG key for $name\n" unless $ok && $secret =~ m{\A[[:alnum:]+/]+=*\z}a;
+    transaction( "store the TSIG key of $name", sub { my ($dbh) = @_; store_tsig_key( $dbh, $name, $secret ) } );
+
+    serve();
+    my %zones = zones();
+
+    # The secondary is not up yet, so these NOTIFYs can fail, and the zones go
+    # in the file as well.  See follow.
+    warn "Could not send a NOTIFY of every zone to $name, which takes them from the file of its key instead\n" if notify();
+
+    write_secret( "$TSIG_DIR/$name.key", $secret, sort map { $_->{name} } values %zones );
+    return 0;
+}
+
+# Writes $secret, and then each of @zones, on one line with a comma before
+# each zone, to $file, which only root can read, through a file beside it.
+# One line, because bin/provision takes a secret of one word.  Neither base64
+# nor a DNS name has a comma in it.
+sub write_secret {
+    my ( $file, $secret, @zones ) = @_;
+
+    my $umask  = umask oct 77;
+    my $made   = -d $TSIG_DIR || mkdir $TSIG_DIR;
+    my $opened = $made && open( my $fh, '>', "$file.new" );
+    umask $umask;
+    $opened or die "Cannot write $file.new: $!\n";
+    print {$fh} join( ',', $secret, @zones ), "\n";
+    close $fh                    or die "Cannot write $file.new: $!\n";
+    rename( "$file.new", $file ) or die "Cannot replace $file: $!\n";
+    return;
+}
+
+sub unsecondary {
+    my ($name) = @_;
+
+    write_lines( $SECONDARIES, map { "$_->[0] $_->[1]" } grep { $_->[0] ne $name } secondaries() );
+
+    transaction(
+        "take the zones back from $name",
+        sub {
+            my ($dbh) = @_;
+
+            my %zones = zones_in($dbh);
+            $dbh->do( 'DELETE FROM tsigkeys WHERE name = ?', undef, $name );
+            foreach my $id ( sort { $a <=> $b } grep { $zones{$_}{ns}{$name} } keys %zones ) {
+                my $zone = $zones{$id};
+                $dbh->do( q{DELETE FROM records WHERE domain_id = ? AND name = ? AND type = 'NS' AND content IN (?, ?)}, undef, $id, $zone->{name}, $name, "$name." );
+                raise_serial( $dbh, $id, $zone ) if defined $zone->{soa};
+            }
+        }
+    );
+
+    return serve();
+}
+
+sub follow {
+    my ( $address, $name ) = @_;
+
+    my $file = "$TSIG_DIR/$name.key";
+    my ( $secret, @zones ) = split m/,/, ( lines_of($file) )[0] // q{};
+    die "$file holds no TSIG key.  bin/provision puts the one that the primary issues there.\n" unless defined $secret && $secret =~ m{\A[[:alnum:]+/]+=*\z}a;
+
+    transaction(
+        "make $address the autoprimary of $name",
+        sub {
+            my ($dbh) = @_;
+
+            store_tsig_key( $dbh, $name, $secret );
+            $dbh->do( 'DELETE FROM supermasters WHERE nameserver = ?', undef, $name );
+            $dbh->do( q{INSERT INTO supermasters (ip, nameserver, account) VALUES (?, ?, '')}, undef, $address, $name );
+
+            # Each zone that the primary held when it issued the key, as a
+            # secondary zone of the primary, where this guest does not hold it
+            # yet.  pdns transfers each when it starts.
+            foreach my $zone ( grep { dns_name($_) } @zones ) {
+                $dbh->do( q{INSERT INTO domains (name, master, type) SELECT ?, ?, 'SLAVE' WHERE NOT EXISTS (SELECT 1 FROM domains WHERE name = ?)}, undef, $zone, $address, $zone );
+                $dbh->do( q{DELETE FROM domainmetadata WHERE kind = 'AXFR-MASTER-TSIG' AND domain_id = (SELECT id FROM domains WHERE name = ?)},    undef, $zone );
+                $dbh->do( q{INSERT INTO domainmetadata (domain_id, kind, content) SELECT id, 'AXFR-MASTER-TSIG', ? FROM domains WHERE name = ? AND type = 'SLAVE'}, undef, $name, $zone );
+            }
+        }
+    );
+    return 0;
+}
+
 sub main {
     my ( $command, @args ) = @_;
 
     die $USAGE unless defined $command;
-    die $USAGE if any { !dns_name($_) } @args;
 
-    return issue(@args)   if $command eq 'issue'    && @args == 2;
-    return release(@args) if $command eq 'release'  && @args == 1;
-    return forwards()     if $command eq 'forwards' && !@args;
-    return grant(@args)   if $command eq 'grant'    && @args >= 3;
-    return revoke(@args)  if $command eq 'revoke'   && @args == 2;
-    return own(@args)     if $command eq 'own'      && @args == 1;
+    # An address is the second argument of secondary, and the first of follow.
+    my %at        = ( secondary => 1, follow => 0 );
+    my @addresses = defined $at{$command} && @args > $at{$command} ? splice( @args, $at{$command}, 1 ) : ();
+    die $USAGE                                    if any { !address($_) } @addresses;
+    die $USAGE                                    if any { !dns_name($_) } @args;
+    splice( @args, $at{$command}, 0, @addresses ) if @addresses;
+
+    return issue(@args)       if $command eq 'issue'       && @args == 2;
+    return release(@args)     if $command eq 'release'     && @args == 1;
+    return forwards()         if $command eq 'forwards'    && !@args;
+    return grant(@args)       if $command eq 'grant'       && @args >= 3;
+    return revoke(@args)      if $command eq 'revoke'      && @args == 2;
+    return own(@args)         if $command eq 'own'         && @args == 1;
+    return secondary(@args)   if $command eq 'secondary'   && @args == 2;
+    return unsecondary(@args) if $command eq 'unsecondary' && @args == 1;
+    return serve()            if $command eq 'serve'       && !@args;
+    return notify()           if $command eq 'notify'      && !@args;
+    return follow(@args)      if $command eq 'follow'      && @args == 2;
     die $USAGE;
 }
 

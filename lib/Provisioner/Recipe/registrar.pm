@@ -1112,6 +1112,8 @@ sub enrich {
     die "$domain names $holder as the authority of its registrar, but has fewer than three labels.  Its zone is delegated with an NS record in the zone of a registered domain, and a registered domain itself needs glue at the registry, which most registrars have no API for.\n"
       if $delegated && ( $domain =~ tr/.// ) < 2;
     Provisioner::Cookbook->needs_recipe( $domain, $holder, 'pdns', 'the authority of its registrar' );
+    my $primary = Provisioner::Cookbook->domain_config($holder)->{pdns}{secondary_of};
+    die "$domain names $holder as the authority of its registrar, but $holder is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
 
     my $address = ( $opts{ipmap} // {} )->{$holder};
     if ( $holder ne $server ) {
@@ -1129,6 +1131,10 @@ sub enrich {
     my %delegation = $self->delegation( $domain, holder => $holder, address => $publication{address}, ipmap => $opts{ipmap} );
     die "$domain is delegated to $delegation{nameserver}, which is inside its zone, and the installation gave $holder no address to publish for it.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
       if Provisioner::Utils::in_zone( $delegation{nameserver}, $domain ) && !$delegation{glue};
+    foreach my $secondary ( @{ $delegation{secondaries} } ) {
+        die "$domain is delegated to the secondary $secondary->{nameserver} as well, which is inside its zone, and the installation gave it no address to publish for it.  Give it an address of the pool, so that its address is recorded.\n"
+          if Provisioner::Utils::in_zone( $secondary->{nameserver}, $domain ) && !$secondary->{glue};
+    }
 
     $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };
     return ( %opts, %delegation, %publication );
@@ -1159,10 +1165,16 @@ holder in C<$opts{ipmap}> otherwise.  A nameserver outside the zone needs no
 glue.  C<enrich> gives these to the templates, which delegate the zone, and
 C<undelegation> takes back what they wrote.
 
+Each secondary of the holder, as C<secondaries_of()> of
+L<Provisioner::Recipe::pdns> names them, is a nameserver of the zone too, so
+the zone above names it in an C<NS> record of its own.  Its glue is its address
+in C<$opts{ipmap}>, where its name is inside the zone.
+
 Returns C<parent>, the name above the domain, C<nameserver>, the name that the
-C<NS> record names, and C<glue>, the address of the nameserver where its name is
-inside the zone and the address is known, or undef, as a list of key and value
-pairs.
+C<NS> record names, C<glue>, the address of the nameserver where its name is
+inside the zone and the address is known, or undef, and C<secondaries>, an
+array reference of hash references with C<nameserver> and C<glue> of each
+secondary, as a list of key and value pairs.
 
     my %delegation = $recipe->delegation( 'web.lab.example.test', holder => 'web.lab.example.test', address => '192.0.2.6' );
 
@@ -1174,10 +1186,13 @@ sub delegation ( $, $domain, %opts ) {
     my $nameserver = $holder eq $server ? "ns1.$server"  : $holder;
     my $glue       = $holder eq $server ? $opts{address} : ( $opts{ipmap} // {} )->{$holder};
 
+    my @secondaries = map { local ($_) = $_; +{ nameserver => $_, glue => Provisioner::Utils::in_zone( $_, $domain ) ? ( $opts{ipmap} // {} )->{$_} : undef } } Provisioner::Cookbook->load('pdns')->secondaries_of($holder);
+
     return (
-        parent     => ( split m/[.]/, $domain, 2 )[1] // $domain,
-        nameserver => $nameserver,
-        glue       => Provisioner::Utils::in_zone( $nameserver, $domain ) ? $glue : undef,
+        parent      => ( split m/[.]/, $domain, 2 )[1] // $domain,
+        nameserver  => $nameserver,
+        glue        => Provisioner::Utils::in_zone( $nameserver, $domain ) ? $glue : undef,
+        secondaries => \@secondaries,
     );
 }
 
@@ -1222,7 +1237,20 @@ sub undelegation ( $self, $domain ) {
     Provisioner::Cookbook->load('pdns')->checked_names( $domain, $delegation{nameserver} );
     die "The glue of $delegation{nameserver}, '$glue[0]', is not an address\n" if @glue && !Trog::Utils::is_ipv4( $glue[0] );
 
-    my $command = join( q{ }, "$Provisioner::Vars::SCRIPT_DIR/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$domain", $domain, $delegation{nameserver}, @glue );
+    foreach my $secondary ( @{ $delegation{secondaries} } ) {
+        Provisioner::Cookbook->load('pdns')->checked_names( $secondary->{nameserver} );
+        die "The glue of $secondary->{nameserver}, '$secondary->{glue}', is not an address\n" if defined $secondary->{glue} && !Trog::Utils::is_ipv4( $secondary->{glue} );
+    }
+
+    my $undelegate = "$Provisioner::Vars::SCRIPT_DIR/publish_dns_records --undelegate --shortcut /opt/lexicon/upstream/$domain";
+    my $command    = join(
+        ' ; ',
+        map {
+            local ($_) = $_;
+            join( q{ }, $undelegate, $domain, $_->{nameserver}, grep { defined } $_->{glue} )
+        } { nameserver => $delegation{nameserver}, glue => $glue[0] },
+        @{ $delegation{secondaries} }
+    );
     return {
         guest   => Provisioner::Cookbook->machine_of($domain),
         command => $command,

@@ -1,12 +1,25 @@
 [%# One line in forward-zones-file, not a fragment in recursor.d.  The
     recursor refuses a file in recursor.d that uses `forward-zones+=`, and says
     it "could not be parsed". -%]
+[% IF !secondary_of -%]
 # Forward this domain to the authoritative server, through the forward zones file
 grep -qxF '[% domain %]=127.0.0.1:2500' /etc/powerdns/forward-zones 2>/dev/null     || cat pdns-recursor-domain.conf >> /etc/powerdns/forward-zones
-rm -f pdns-recursor-domain.conf
-[%# The negative trust anchor for this domain.  See the global fragment. -%]
+[%# The negative trust anchor for this domain.  See the global fragment.  A
+    secondary forwards only the zones that it holds, which pdns_client
+    forwards finds below, because the zone of its own name can be elsewhere. -%]
 grep -qF 'addNTA("[% domain %]"' /etc/powerdns/recursor.lua 2>/dev/null || cat pdns-recursor-domain.lua >> /etc/powerdns/recursor.lua
-rm -f pdns-recursor-domain.lua
+[% END -%]
+rm -f pdns-recursor-domain.conf pdns-recursor-domain.lua
+[% IF secondary_of -%]
+[%# A secondary builds no zone.  It takes every zone of its primary, which
+    notifies it from primary_address, with the key that bin/provision got from
+    the primary.  See "Secondaries" in Provisioner::Recipe::pdns. -%]
+[% script_dir %]/pdns_client follow [% primary_address %] [% secondary_name %]
+rm -f zonefile pdns-held-zones.sh
+install -o root -g root -m 0644 pdns-forwards.service /etc/systemd/system/pdns-forwards.service
+install -o root -g root -m 0644 pdns-forwards.timer /etc/systemd/system/pdns-forwards.timer
+[% script_dir %]/queue_postrun_task systemctl enable --now pdns-forwards.timer
+[% ELSE -%]
 # Build the zone database
 mkdir -p /var/spool/powerdns/[% domain %]; /bin/true
 # TODO do this via lexicon instead
@@ -23,6 +36,11 @@ sqlite3 /var/spool/powerdns/zones.db "SELECT id FROM domains WHERE name='[% doma
 [%# And the zones that it holds for accounts of the registrar, the same way. -%]
 bash pdns-held-zones.sh
 rm -f pdns-held-zones.sh
+[%# Every zone, the ones above too, names each secondary and lets it transfer
+    the zone.  Nothing where the guest has none.  See pdns_client serve. -%]
+[% script_dir %]/pdns_client serve
+rm -f pdns-forwards.service pdns-forwards.timer
+[% END -%]
 [%# The recursor forwards every zone in the database: the zone of the domain,
     the zones above, and the zones of other guests that a build before this one
     made.  Before the restart of the recursor below.  See pdns_client. -%]
@@ -45,8 +63,15 @@ install -o root -g root -m 0644 pdns-acl.nginx.conf /etc/nginx/sites-enabled/dns
     through the proxy.  In the postrun, because pdns-acl comes with the perl
     target, and in slot 0, because the fetcher of letsencrypt is queued ahead
     of this target.  See socket_credentials in Provisioner::Recipe::pdns. -%]
+[% IF !secondary_of -%]
 POSTRUN_SLOT=0 [% script_dir %]/queue_postrun_task "umask 077 && mkdir -p $$(dirname [% token_file %]) && [% script_dir %]/pdns_client own [% domain %] > [% token_file %].new && mv [% token_file %].new [% token_file %]"
+[% END -%]
 [%# Restart here, not in the postrun queue, for the reason in the global
     fragment.  A pdns that does not start then fails its own target. -%]
 systemctl restart pdns
 systemctl restart pdns-recursor
+[% IF !secondary_of -%]
+[%# The secondaries learn of each zone that this build loaded or changed.  In
+    the postrun, because pdns answers its API only once it is up. -%]
+[% script_dir %]/queue_postrun_task [% script_dir %]/pdns_client notify
+[% END -%]

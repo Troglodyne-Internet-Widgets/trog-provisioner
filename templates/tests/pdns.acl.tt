@@ -40,6 +40,10 @@ is( $anonymous, 401, 'a request with no key is refused' );
 my ($stranger) = call( 'GET', $zone, 'not-a-token' );
 is( $stranger, 401, 'and so is one with a key that is not a token' );
 
+[%# A secondary takes its zones from its primary, so nothing writes them here.
+    Its primary holds the zones that a token writes, and its own test writes
+    them. -%]
+[% IF !secondary_of -%]
 # A token that may write one name, made as the operator makes one.
 open( my $made, '-|', @pdns_acl, qw{token add}, "test-$$", '--zone', "$domain.", '--name', $probe, qw{--type TXT --write} ) or die "pdns-acl: $!";
 my $secret = do { local $/; <$made> } // '';
@@ -69,6 +73,7 @@ is( $list, 403, 'and so is the list of zones' );
 
 call( 'PATCH', $zone, $secret, $txt->( $probe, 'DELETE' ) );
 system( @pdns_acl, qw{token remove}, "test-$$" );
+[% END -%]
 
 [% IF acme_port -%]
 # The CA of this guest, for the guests that name it as their authority.  A

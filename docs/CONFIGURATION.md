@@ -237,6 +237,21 @@ When it builds the other guest, it makes the zone and a token on the pdns
 guest, and `bin/destroy` removes them. `perldoc Provisioner::Recipe::registrar`
 has the details.
 
+A second pdns guest can serve every zone of the first one as a secondary.
+Configure it as you configure the first one, and add `secondary_of`:
+
+```yaml
+ns2.example.net:
+    pdns:
+        secondary_of: ns1.example.net
+```
+
+`bin/provision` builds the primary first. Then the primary sends each zone to
+the secondary, and names it in the NS records of each zone. The zone above
+names the secondary as well. No guest names a secondary as its `authority`,
+because the zones of a secondary are written on its primary. "Secondaries" in
+`perldoc Provisioner::Recipe::pdns` has the details.
+
 Credentials written under `_global` are refused, naming the domain: they used to
 live there and nothing reads them now.
 

@@ -10,3 +10,13 @@ socket-dir=/run/pdns
 # for its database in the real root.
 setuid=pdns
 setgid=pdns
+[% IF secondary_of -%]
+# A secondary of [% secondary_of %], which notifies this guest of each of its
+# zones.  See "Secondaries" in Provisioner::Recipe::pdns.
+secondary=yes
+autosecondary=yes
+[% ELSE -%]
+# A primary of its zones, which notifies each secondary that pdns_client
+# secondary adds.  pdns notifies only a zone of the type MASTER.
+primary=yes
+[% END -%]
