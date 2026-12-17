@@ -1351,6 +1351,15 @@ subtest 'every guest test renders to a Perl script that says something' => sub {
 # back up, and sat in the domain directory while the rebuilt guest started empty.
 # What the fragment does with it -- restore_state, or an importer for a database
 # dump -- is its business; that it says the path at all is what this asks.
+# The restores of kept that a fragment runs itself, after the data target, as
+# kept_restores in its options.  See restores in
+# Provisioner::Recipe::plexmediaserver.
+sub late_restores {
+    my ( $class, %config ) = @_;
+    my %opts = eval { $class->new(%PROV)->enrich(%config) };
+    return %{ $opts{kept_restores} // {} };
+}
+
 subtest 'a recipe that salvages state puts it back' => sub {
     my $install = '[% install_dir %]';
     my $domain  = '[% domain %]';
@@ -1368,6 +1377,7 @@ subtest 'a recipe that salvages state puts it back' => sub {
         # that is already running and the restore has to sit between a stop and
         # a start.
         my %restores = eval { $class->restores( install_dir => $install, domain => $domain, admin_user => 'admin' ) };
+        %restores = ( %restores, late_restores( $class, install_dir => $install, domain => $domain, admin_user => 'admin' ) );
         my $declared = join "\n", map { $_->{from} // q{} } values %restores;
 
         foreach my $source ( sort keys %salvaged ) {
@@ -1567,10 +1577,10 @@ subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
         }
 
         my %config   = ( %{ $required_config{$recipe} // {} }, install_dir => $install, domain => $domain, user => 'svc', admin_user => 'admin' );
-        my %restores = $class->restores(%config);
+        my %restores = ( $class->restores(%config), late_restores( $class, %config ) );
         my %wanted   = $class->kept_restores(%config);
         foreach my $dest ( sort keys %wanted ) {
-            is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores puts back $dest" );
+            is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores, or the fragment after it, puts back $dest" );
         }
 
         is( exception { $class->kept_hide( $install, $domain ) }, undef, "$recipe: kept_hide answers" );
@@ -1578,6 +1588,42 @@ subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
         next unless any { $_->{sqlite} } values %kept;
         my @deps = $class->new(%PROV)->deps( %{ $required_config{$recipe} // {} } );
         ok( ( any { $_ eq 'sqlite3' } @deps ), "$recipe: installs sqlite3, which copies its databases" ) or diag "deps: @deps";
+    }
+};
+
+# The SQLite databases that a service holds open or writes at any time, as the
+# guests of each recipe showed them.  A copy of the live file can be torn, or
+# miss what is still in the log.  So each recipe keeps each of them, and no tree
+# that it fetches takes the live file.
+subtest 'each live SQLite database is kept, and no tree fetches it' => sub {
+    my $install = '/opt/domains';
+    my $domain  = 'vm.test';
+    my $home    = "$install/$domain";
+    my $plex    = '/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Plug-in Support/Databases';
+    my %live    = (
+        clod            => ["$home/clod-state/minion.db"],
+        gogs            => ["$install/git.$domain/data/gogs.db"],
+        matrix          => ["$install/matrix.$domain/homeserver.db"],
+        pdns            => [qw{/var/lib/pdns-acl/acl.db /var/spool/powerdns/zones.db}],
+        plexmediaserver => [ map { "$plex/$_" } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db} ],
+        roundcube       => ["$install/webmail.${domain}_data/roundcube.db"],
+        tcms            => [ "$home/log/log.db", map { "$home/tCMS/$_" } qw{data/jobs.db data/posts.sqlite data/posts.db config/auth.db} ],
+    );
+
+    foreach my $recipe ( sort keys %live ) {
+        my $class = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
+        my %kept  = $class->kept( install_dir => $install, domain => $domain );
+        my %path  = map { local ($_) = $_; $kept{$_}{path} => $kept{$_} } keys %kept;
+        my %files = $class->remote_files( $install, $domain );
+        my %hide  = $class->kept_hide( $install, $domain );
+
+        foreach my $db ( @{ $live{$recipe} } ) {
+            ok( $path{$db} && $path{$db}{sqlite}, "$recipe: kept copies $db with .backup" );
+            foreach my $tree ( grep { index( $db, s{/*\z}{/}r ) == 0 } sort keys %files ) {
+                my $relative = '/' . substr( $db, length( $tree =~ s{/*\z}{/}r ) );
+                ok( ( any { $_ eq $relative } @{ $hide{$tree} // [] } ), "$recipe: and the fetch of $tree leaves the live file on the guest" );
+            }
+        }
     }
 };
 
