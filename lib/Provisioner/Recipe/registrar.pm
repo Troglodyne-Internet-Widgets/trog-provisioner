@@ -198,7 +198,7 @@ account, and the zone of the authority where the authority holds its own, to
 the address of the authority.  So lexicon finds the API of the authority, and
 the zone, before any public resolver knows of them.  Its lexicon shortcut
 names the zone of the account, so lexicon writes there.  An authority under a
-reserved TLD gives its trust anchor as well.  See C<reach>.
+reserved TLD gives its trust anchor as well.  See C<route>.
 
 This holds under a reserved TLD too.  A zone that an account lists comes
 before the default that a guest under a reserved TLD holds its own zone.
@@ -1273,7 +1273,7 @@ sub publication {
 Adds what C<publication> says this recipe publishes.
 
 With an C<authority> on another guest, or a zone of an account whose
-C<authority> is another guest, adds what C<reach> returns for that guest.  An
+C<authority> is another guest, adds what C<route> returns for that guest.  An
 C<authority> that names the guest itself is dropped.  Dies on C<accounts> that
 C<account_zones> refuses.
 
@@ -1282,7 +1282,7 @@ another guest, and the domain is not under a reserved TLD, also adds what the
 zone above needs to delegate the zone: C<upstream>, the credentials of the
 registrar of the zone above, and C<parent>, C<nameserver> and C<glue>, as
 C<delegation> says.  Where a pdns guest holds the zone above for an account,
-also what C<reach_upstream> returns.  The address of C<ns1> is the address of the A record of
+also what C<upstream_route> returns.  The address of C<ns1> is the address of the A record of
 the domain, as C<publication> says.
 
 Where the registrar of C<type> holds the zone, it asks C<zone_unmanaged>.  Where
@@ -1321,7 +1321,7 @@ sub enrich {
             Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $zone" );
             my $primary = Provisioner::Cookbook->domain_config($guest)->{pdns}{secondary_of};
             die "The account that lists the zone $zone of $domain names $guest as its authority, but $guest is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
-            %opts = ( %opts, $self->reach( $domain, $guest, $zone, %opts ) );
+            %opts = ( %opts, $self->route( $domain, $guest, $zone, %opts ) );
         }
         return ( %opts, $self->publication(%opts) );
     }
@@ -1334,7 +1334,7 @@ sub enrich {
     my $primary = Provisioner::Cookbook->domain_config($holder)->{pdns}{secondary_of};
     die "$domain names $holder as the authority of its registrar, but $holder is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
 
-    %opts = ( %opts, $self->reach( $domain, $holder, $domain, %opts ) ) if $holder ne $server;
+    %opts = ( %opts, $self->route( $domain, $holder, $domain, %opts ) ) if $holder ne $server;
     my %publication = $self->publication( %opts, own_zone => $holder eq $domain );
     return ( %opts, %publication ) unless $delegated;
 
@@ -1347,14 +1347,14 @@ sub enrich {
     }
 
     $opts{upstream} = { $self->parent_credentials( %opts, domain => $domain ) };
-    return ( %opts, %delegation, %publication, $self->reach_upstream( $domain, $holder, %opts ) );
+    return ( %opts, %delegation, %publication, $self->upstream_route( $domain, $holder, %opts ) );
 }
 
-=head2 $recipe->reach_upstream($domain, $holder, %opts)
+=head2 $recipe->upstream_route($domain, $holder, %opts)
 
-How the guest of C<$domain> reaches the guest that C<upstream_authority> finds,
-whose pdns holds the zone above, where the guest writes the delegation of its
-zone.  C<$holder> holds the zone of the domain.  C<%opts> are the options of
+The route that the resolver of the guest of C<$domain> takes to the guest that
+C<upstream_authority> finds, whose pdns holds the zone above, where the guest
+writes the delegation of its zone.  C<$holder> holds the zone of the domain.  C<%opts> are the options of
 C<enrich>.
 
 Where C<$holder> is the server of the domain, the recursor of its pdns asks
@@ -1370,37 +1370,36 @@ or an empty list where C<upstream_authority> finds none.  Dies where C<$holder>
 is another guest than that one, and where that guest runs no pdns or is a
 secondary.
 
-    my %reach = $recipe->reach_upstream( 'lab.customer.example', 'lab.customer.example', %opts );
+    my %route = $recipe->upstream_route( 'lab.customer.example', 'lab.customer.example', %opts );
 
 =cut
 
-sub reach_upstream ( $self, $domain, $holder, %opts ) {
+sub upstream_route ( $self, $domain, $holder, %opts ) {
     my ( $guest, $above ) = $self->upstream_authority($domain) or return;
     Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $above, where the zone of $domain is delegated" );
     my $primary = Provisioner::Cookbook->domain_config($guest)->{pdns}{secondary_of};
     die "The account that lists the zone $above above $domain names $guest as its authority, but $guest is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
 
-    my %reach = ( upstream_authority => $guest, fleet_anchor => ( $opts{fleet_anchor} || Provisioner::Utils::reserved_tld($guest) ) ? 1 : 0 );
-    return %reach if $holder eq Provisioner::Cookbook->machine_of($domain);
+    my %route = ( upstream_authority => $guest, fleet_anchor => ( $opts{fleet_anchor} || Provisioner::Utils::reserved_tld($guest) ) ? 1 : 0 );
+    return %route if $holder eq Provisioner::Cookbook->machine_of($domain);
 
     die "$domain names $holder as its authority, and writes the delegation of its zone in $above on $guest.  Its resolver asks one authority for both, so name $guest as its authority, or let it hold its own zone.\n"
       unless $holder eq $guest;
-    return ( %reach, routing_domains => join( q{ }, uniq( split( m/[ ]/, $opts{routing_domains} // q{} ), "~$above" ) ) );
+    return ( %route, routing_domains => join( q{ }, uniq( split( m/[ ]/, $opts{routing_domains} // q{} ), "~$above" ) ) );
 }
 
-=head2 $recipe->reach($domain, $holder, $zone, %opts)
+=head2 $recipe->route($domain, $holder, $zone, %opts)
+
+The route that the resolver of the guest of C<$domain> takes to C<$holder>, the
+other guest whose pdns holds C<$zone>, in which the domain writes its records.
+C<$zone> is the domain itself where the domain names C<$holder> as its
+C<authority>, and the zone of an account where the account names it.
+C<%opts> are the options of C<enrich>, with C<ipmap>.
 
 The domain itself is a routing domain even where C<$zone> holds it.  The
-network of the guest gives its link the name of the domain as a domain to
-search.  systemd-resolved sends a name to the server of the longest domain
-that it ends in, so without the domain, the challenge of the domain went to a
-public resolver, and the CA on the guest never found it.
-
-How the guest of C<$domain> reaches C<$holder>, the other guest whose pdns
-holds C<$zone>, in which the domain writes its records.  C<$zone> is the
-domain itself where the domain names C<$holder> as its C<authority>, and the
-zone of an account where the account names it.  C<%opts> are the options of
-C<enrich>, with C<ipmap>.
+network of the guest gives the link the domain as a domain to search, and
+systemd-resolved sends a name to the server of the longest routing domain that
+the name ends in.
 
 Returns C<authority>, C<$holder>; C<authority_address>, its address in
 C<ipmap>; C<routing_domains>, the zones that the guest asks it for, as
@@ -1409,11 +1408,11 @@ C<$holder> where it holds its own; and C<fleet_anchor>, which is true where C<$h
 under a reserved TLD.  As a list of key and value pairs.  Dies where C<ipmap>
 has no address of C<$holder>.
 
-    my %reach = $recipe->reach( 'www.customer.test', 'ns.test.test', 'customer.test', ipmap => { 'ns.test.test' => '192.0.2.53' } );
+    my %route = $recipe->route( 'www.customer.test', 'ns.test.test', 'customer.test', ipmap => { 'ns.test.test' => '192.0.2.53' } );
 
 =cut
 
-sub reach ( $self, $domain, $holder, $zone, %opts ) {
+sub route ( $self, $domain, $holder, $zone, %opts ) {
     my $address = ( $opts{ipmap} // {} )->{$holder};
     die "$domain writes its records on $holder, and the installation gave $holder no address to ask it at.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
       unless $address;
