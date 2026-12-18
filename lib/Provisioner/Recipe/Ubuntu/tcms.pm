@@ -8,6 +8,8 @@ use strict;
 use warnings FATAL => 'all';
 use re '/aasx';
 
+use List::Util qw{uniq};
+
 use parent qw{Provisioner::Recipe::tcms};
 
 use Provisioner::Recipe::ubuntu();    ## no critic (ProhibitUnusedImports) -- it is called by its quoted name
@@ -30,8 +32,9 @@ my sub declared ( $self, %opts ) {
 
 =head2 $recipe->deps(%opts)
 
-git, which the fragment clones tCMS with, and the packages that tCMS declares
-for the release of Ubuntu in C<distro_release>.  See
+git, which the fragment clones tCMS with, sqlite3, which copies the databases
+of tCMS for the salvage, and the packages that tCMS declares for the release of
+Ubuntu in C<distro_release>.  See
 L<Provisioner::Recipe::tcms/THE SYSTEM PACKAGES>.  Dies as
 C<package_deps_declared_for_repo> of L<Provisioner::Recipe> does.
 
@@ -50,7 +53,7 @@ Returns a list of Str, the names of the packages.
 
 sub deps {
     my ( $self, %opts ) = @_;
-    return ( 'git', @{ declared( $self, %opts )->{packages} } );
+    return ( uniq( 'git', 'sqlite3', @{ declared( $self, %opts )->{packages} } ) );
 }
 
 =head2 $recipe->package_sources(%opts)

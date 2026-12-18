@@ -526,10 +526,38 @@ sub remote_skip {
     return ('homeserver.signing.key');
 }
 
+=head2 $recipe->kept(%opts)
+
+F<homeserver.db> in C<$install_dir/matrix.$domain>, which holds every room,
+message and account.  Synapse holds it open and writes it in WAL mode, so the
+salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
+L<Provisioner::Recipe>.  It holds the hashes of the passwords and the access
+tokens, so the copy is private.
+
+It has no owner and no mode, because the C<chown -R> and C<chmod -R> of this
+recipe cover it with the rest of the tree.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>
+
+=back
+
+Returns one pair, from C<homeserver.db> to the path of the database.
+
+    my %kept = $recipe->kept( install_dir => '/srv/domains', domain => 'test.test' );
+
+=cut
+
+sub kept {
+    my ( $self, %opts ) = @_;
+    return ( 'homeserver.db' => { path => "$opts{install_dir}/matrix.$opts{domain}/homeserver.db", sqlite => 1, private => 1 } );
+}
+
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged homeserver back at C<$install_dir/matrix.$domain>.  That is
-the database and the media store.
+the media store, and then the database from the copy of C<kept>.
 
 =over 4
 
@@ -538,7 +566,8 @@ C<domain>
 
 =back
 
-Returns the destination mapped to where it comes from, as a list of one pair.
+Returns each destination mapped to where it comes from: the tree, and the pairs
+of C<kept_restores>.
 
     my %restores = $recipe->restores( install_dir => '/srv/domains', domain => 'test.test' );
 
@@ -549,15 +578,15 @@ sub restores {
     my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
 
     # No owner: the fragment chowns the whole tree after it installs synapse.
-    return ( "$install_dir/matrix.$domain" => { from => "$install_dir/$domain/matrix" } );
+    return ( "$install_dir/matrix.$domain" => { from => "$install_dir/$domain/matrix" }, $self->kept_restores(%opts) );
 }
 
 =head2 $recipe->remote_files($install_dir, $domain)
 
-The homeserver directory, which is everything this server is.  C<homeserver.db>
-holds every room, message and account, and the media store is next to it.  A
-guest rebuilt without them starts empty.  C<restores> puts them back before
-synapse starts.
+The homeserver directory, which is everything this server is, and the stage of
+C<kept>.  The database comes down only as the copy in the stage.  A guest
+rebuilt without them starts empty.  C<restores> puts them back before synapse
+starts.
 
 The admin interface is not salvaged.  The fragment downloads it from its GitHub
 release on every provision.
@@ -570,8 +599,8 @@ release on every provision.
 
 =back
 
-Returns the path on the guest mapped to the path in the data directory, as a
-list of one pair.
+Returns each path on the guest mapped to the path in the data directory: the
+tree, and the pair of C<kept_files>.
 
     my %path_map = $recipe->remote_files( '/srv/domains', 'test.test' );
 
@@ -582,6 +611,7 @@ sub remote_files {
 
     return (
         "$install_dir/matrix.$domain/" => 'matrix/',
+        $self->kept_files( $install_dir, $domain ),
     );
 }
 

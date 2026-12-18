@@ -46,7 +46,9 @@ chown '[% user %]:[% admin_user %]' '[% install_dir %]/[% domain %]/.gitconfig'
 # The service user reads its configuration and secrets, and cannot change them.
 install -o root -g '[% user %]' -m 0640 clod.conf '[% install_dir %]/[% domain %]/clod.conf'
 install -o root -g '[% user %]' -m 0640 clod.env  '[% install_dir %]/[% domain %]/clod.env'
-install -o root -g root -m 0700 clod-salvage.sh '[% install_dir %]/[% domain %]/clod-salvage.sh'
+[%# The script and the stage of the salvage before this recipe used kept.  The
+    stage is in the domain directory, which the service user owns. -%]
+rm -rf '[% install_dir %]/[% domain %]/clod-salvage.sh' '[% install_dir %]/[% domain %]/.clod-salvage'
 [%# Root owns it, every account may run it, and none may change it.  servicesudo lets
     the service user run it as root.  THE SYSTEM PACKAGES in
     Provisioner::Recipe::clod. -%]

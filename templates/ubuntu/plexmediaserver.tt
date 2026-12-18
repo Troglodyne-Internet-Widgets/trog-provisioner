@@ -21,6 +21,12 @@ if [ -n "$$(find '[% install_dir %]/[% domain %]/plexmediaserver' -mindepth 1 -p
     rm -rf /var/lib/plexmediaserver; \
 fi
 [% script_dir %]/restore_state '[% install_dir %]/[% domain %]/plexmediaserver' /var/lib/plexmediaserver
+[%# The databases, which the salvage copies apart from the tree.  Here and not
+    in the data target, which runs while the library of the package is still
+    in place.  See restores in Provisioner::Recipe::plexmediaserver. -%]
+[% FOR dest IN kept_restores.keys().sort() -%]
+[% script_dir %]/restore_state '[% kept_restores.$dest.from %]' '[% dest %]'
+[% END -%]
 [%# plex:plex, for a restored library and for a new install alike. -%]
 # Plex data directory
 mkdir -p '/var/lib/plexmediaserver/Library/Application Support'

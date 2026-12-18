@@ -1122,120 +1122,50 @@ sub template_files {
     );
 }
 
-=head2 $recipe->restores(%opts)
+=head2 $recipe->kept()
 
-Each path of C<%KEPT>, from its copy in the salvage.  See L</What survives a
-rebuild>.
+C<%KEPT>: the tokens and the zones.  See L</What survives a rebuild>, and
+C<kept> in L<Provisioner::Recipe>, which makes the salvage, the fetch and the
+restore of each.
 
-=over 4
+Returns a list of pairs, from the name of each copy to a HashRef, as C<kept>
+in L<Provisioner::Recipe> says.
 
-=item opts - HASH - the configuration of the recipe, with C<install_dir> and C<domain>
-
-=back
-
-Returns a list of pairs, from each destination on the guest to a HashRef, as
-C<restores> in L<Provisioner::Recipe> says.
-
-    my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test' );
+    my %kept = $recipe->kept();
 
 =cut
 
-sub restores {
-    my ( $self,        %opts )   = @_;
-    my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
-
-    my %kept;
-    foreach my $name ( sort keys %KEPT ) {
-        my $kept = $KEPT{$name};
-        $kept{ $kept->{path} } = {
-            from => "$install_dir/$domain/$SALVAGED/$name",
-            map { local ($_) = $_; defined $kept->{$_} ? ( $_ => $kept->{$_} ) : () } qw{owner mode private},
-        };
-    }
-
-    return %kept;
+sub kept {
+    my ( $self, undef ) = @_;
+    return %KEPT;
 }
 
-=head2 $recipe->remote_prepare()
+=head2 $recipe->kept_stage()
 
-A command for each path of C<%KEPT>, which copies it into C<$STAGE_DIR>, where
-the salvage fetches it.  An SQLite database gets the C<.backup> of C<sqlite3>, as
-the owner of the database.  The proxy writes its database at any time, in WAL
-mode, so a plain copy can take half of a transaction, or miss what is still in
-the log.  The backup goes to a file beside the database, because only the
-owner can write there, and root copies it into the stage.  Root takes it only
-when it is a regular file, and never through a link.  The command runs as
-root with the umask C<077>, so each copy is C<0600> and the stage is C<0700>,
-both of root.
+C<$STAGE_DIR>, which C<kept_stage> in L<Provisioner::Recipe> describes.
 
-A path that the guest does not have yet keeps the copy that the stage has.
-Each copy is made under a new name first, so a copy that fails keeps the
-last good one, and the command fails.
+Returns Str, the path.
 
-The commands are written out here and not installed on the guest, so a guest
-built before this recipe kept the database salvages it too.
-
-Returns the commands, as a list of Str.
-
-Dies when a path or a name of C<%KEPT> holds a single quote, because the
-command quotes each with single quotes.
-
-    my @commands = $recipe->remote_prepare();
+    my $stage = $recipe->kept_stage();
 
 =cut
 
-sub remote_prepare {
-    my ($self) = @_;
-
-    my $stage = $STAGE_DIR;
-    my @commands;
-    foreach my $name ( sort keys %KEPT ) {
-        my $path = $KEPT{$name}{path};
-        die "pdns: the kept path $path, or its name $name, holds a single quote\n" if index( "$stage$path$name", q{'} ) >= 0;
-
-        my $new = "$stage/$name.new";
-        my $copy;
-        if ( $KEPT{$name}{sqlite} ) {
-            my ($user) = split m/:/, $KEPT{$name}{owner};
-            my $beside = ( $path =~ s{/[^/]+\z}{}r ) . "/.$name.salvage";
-
-            # As the owner, so that root makes no -wal or -shm file that the
-            # owner then cannot open.  The owner can put anything at $beside, so
-            # root takes only a regular file, and follows no link: cp -P copies
-            # a link as a link, and the test after it refuses one.
-            $copy = "rm -f '$beside' && runuser -u '$user' -- sqlite3 '$path' \".backup '$beside'\" && [ -f '$beside' ] && [ ! -L '$beside' ] && cp -P '$beside' '$new' && rm -f '$beside' && [ -f '$new' ] && [ ! -L '$new' ]";
-        }
-        else {
-            $copy = "cp -a '$path' '$new'";
-        }
-
-        # An if first, so the command is a test of the shell and not a
-        # program, which t/recipes.t would look for on the guest.
-        push( @commands, "if [ -e '$path' ]; then umask 077 && mkdir -p '$stage' && chmod 0700 '$stage' && rm -rf '$new' && $copy && rm -rf '$stage/$name' && mv '$new' '$stage/$name'; fi" );
-    }
-
-    return @commands;
+sub kept_stage {
+    return $STAGE_DIR;
 }
 
-=head2 $recipe->remote_files()
+=head2 $recipe->kept_salvage()
 
-C<$STAGE_DIR>, which C<remote_prepare> fills.  See L</What survives a
-rebuild>.
+C<$SALVAGED>, which C<kept_salvage> in L<Provisioner::Recipe> describes.
 
-Returns a list of pairs, from each directory on the guest to where it lands
-in the salvage.
+Returns Str, the path in the data directory.
 
-    my %path_map = $recipe->remote_files();
+    my $salvaged = $recipe->kept_salvage();
 
 =cut
 
-sub remote_files {
-    my ( $self, undef, undef ) = @_;
-
-    # Not the spool, which pdns writes while rsync reads it, so zones.db and its
-    # log come down from different moments.  remote_prepare copies zones.db
-    # into the stage, and each build makes the rest of the spool again.
-    return ( "$STAGE_DIR/" => "$SALVAGED/" );
+sub kept_salvage {
+    return $SALVAGED;
 }
 
 sub formatters {

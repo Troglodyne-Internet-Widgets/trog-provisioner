@@ -37,9 +37,9 @@ several roundcube installs can run on one host.
 
 User data (contacts, identities, preferences) lives in a SQLite database in
 $install_dir/webmail.$domain_data.  Roundcube does not create its own schema, so
-the fragment loads it from sqlite.initial.sql.  C<remote_files> names that
-directory, so it comes down off a guest that is rebuilt, and the 'backup' recipe
-picks it up.
+the fragment loads it from sqlite.initial.sql.  C<kept> names the database, so
+the salvage takes a consistent copy of it off a guest that is rebuilt, and the
+'backup' recipe picks up the copy.
 
 C<restores> puts it back where the DSN in config.inc.php points.  The C<data>
 target does this before the fragment runs, and the fragment loads the schema
@@ -165,23 +165,61 @@ sub enrich {
     return %opts;
 }
 
-sub restores {
-    my ( $self,        %opts )   = @_;
-    my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
+=head2 $recipe->kept(%opts)
+
+F<roundcube.db> in C<$install_dir/webmail.${domain}_data>, the database of
+user data.  See L</DESCRIPTION>.  php-fpm writes it in WAL mode, so the salvage
+takes the C<.backup> of C<sqlite3>.  See C<kept> in L<Provisioner::Recipe>.
+
+It goes back owned by the service user and the C<www-data> group, with the mode
+C<0640> that the DSN in F<config.inc.php> names.  The salvage gets only
+C<install_dir> and C<domain>, so the owner is there only when C<%opts> has the
+configuration.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>, and C<user> or C<admin_user>
+
+=back
+
+Returns one pair, from C<roundcube.db> to the database.
+
+    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test', user => 'svc' );
+
+=cut
+
+sub kept {
+    my ( $self, %opts ) = @_;
 
     # user falls back to admin_user as validate does, because required_recipes
     # runs before validation.
-    my $user = $opts{user} // $opts{admin_user} // 'root';
+    my $user = $opts{user} // $opts{admin_user};
 
-    return ( "$install_dir/webmail.${domain}_data" => { from => "$install_dir/$domain/roundcube", owner => "$user:www-data" } );
+    return (
+        'roundcube.db' => {
+            path   => "$opts{install_dir}/webmail.$opts{domain}_data/roundcube.db",
+            sqlite => 1,
+            mode   => '0640',
+            ( defined $user ? ( owner => "$user:www-data" ) : () ),
+        },
+    );
 }
 
-sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
-    return (
-        # The sqlite database of user data.  See DESCRIPTION.
-        "$install_dir/webmail.${domain}_data/" => 'roundcube/',
-    );
+=head2 $recipe->kept_salvage()
+
+F<roundcube>, where this recipe salvaged the directory of the database before
+it kept the database alone.  So a salvage that a data directory already holds
+still counts, and so does the history of the C<roundcube1> target of the backup
+recipe.
+
+Returns Str, the path in the data directory.
+
+    my $salvaged = $recipe->kept_salvage();
+
+=cut
+
+sub kept_salvage {
+    return 'roundcube';
 }
 
 sub tests {
