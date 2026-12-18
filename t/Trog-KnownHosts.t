@@ -148,6 +148,24 @@ subtest 'update() writes a file that ssh-keygen finds the key in' => sub {
     like( File::Slurper::read_text($file), qr/\Q$HOST\E,\Q$TENANT\E/, 'and the lines of other machines' );
 };
 
+subtest 'pins() says whether a line holds a key for a name, plain or hashed' => sub {
+    my $salt   = 'twenty bytes of salt';
+    my $hashed = '|1|' . encode_base64( $salt, q{} ) . '|' . encode_base64( Digest::SHA::hmac_sha1( 'hashed.test.test', $salt ), q{} );
+    my $text   = join q{},
+      "# comment.test.test ssh-ed25519 AAAAcomment\n",
+      "\@cert-authority marked.test.test ssh-ed25519 AAAAmarked\n",
+      "host.test.test,$TENANT ssh-ed25519 AAAAhost\n",
+      "$hashed ssh-ed25519 AAAAhashed\n";
+
+    is( Trog::KnownHosts->pins( $text, $TENANT ),             1, 'a name among the names of a line' );
+    is( Trog::KnownHosts->pins( $text, 'HOST.test.test' ),    1, 'in any case, as ssh compares them' );
+    is( Trog::KnownHosts->pins( $text, 'hashed.test.test' ),  1, 'and a name that ssh hashed' );
+    is( Trog::KnownHosts->pins( $text, 'other.test.test' ),   0, 'and not a name that no line holds' );
+    is( Trog::KnownHosts->pins( $text, 'comment.test.test' ), 0, 'nor one in a comment' );
+    is( Trog::KnownHosts->pins( $text, 'marked.test.test' ),  0, 'nor one on a line with a marker, which is no pin of the host' );
+    is( Trog::KnownHosts->pins( q{},   $TENANT ),             0, 'and an empty file pins nothing' );
+};
+
 is( Trog::KnownHosts->path(), "$ENV{TROG_PROVISIONER_CONFIG}/known_hosts", 'path() is in the configuration directory' );
 
 done_testing();

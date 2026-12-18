@@ -24,10 +24,8 @@ L<Perl::Tests::Covering>.
 =item A template
 
 A template stands for the recipe that renders it, so the tests that load the
-recipe are chosen.  Each recipe names its templates: its fragment and its
-global fragment, the keys of C<template_files>, and C<tests> under
-F<templates/tests/>.  Each name is looked for in every directory of
-C<template_dirs>.  F<templates/makefile.tt> stands for F<bin/new_config>, which
+recipe are chosen.  C<recipe_files> of L<Provisioner::Cookbook> says which
+templates each recipe is made of.  F<templates/makefile.tt> stands for F<bin/new_config>, which
 renders it.
 F<templates/tests/guest_secrets.tt> stands for it too, because it renders the test of
 the secrets of the guest from what every recipe declares.
@@ -91,9 +89,6 @@ Anything else is left unexplained, and the hook then runs every test.
 
 use File::Basename();
 use File::Spec();
-use File::Temp();
-use List::Util qw{uniq};
-use Module::Runtime();
 use Provisioner::Cookbook();
 
 # The hooks that refresh the records, which t/post-commit.t runs as git does.
@@ -139,43 +134,16 @@ return sub {
 
     if ( $path =~ m{\Atemplates/} ) {
         unless (%stands_for) {
-            my $scratch = File::Temp::tempdir( CLEANUP => 1 );
-            my @names   = ( Provisioner::Cookbook->names, Provisioner::Cookbook->distros, 'vm' );
 
+            # recipe_files of the Cookbook says which templates each recipe is
+            # made of, the templates that they include among them.
             foreach my $distro ( Provisioner::Cookbook->distros ) {
-                my @dirs = map { File::Spec->abs2rel($_) } @{ Provisioner::Cookbook->template_dirs($distro) };
-
-                foreach my $name (@names) {
-                    my $class  = Provisioner::Cookbook->load( $name, distro => $distro );
-                    my $recipe = $class->new(
-                        distro          => $distro,
-                        target_packager => 'deb',
-                        template_dirs   => Provisioner::Cookbook->template_dirs($distro),
-
-                        # ufw clears a directory under this in template_files.
-                        output_dir => $scratch,
-                    );
-
-                    # Every recipe, so that ufw names the profile of each, and
-                    # none, so that it names the profile it drops for one.
-                    my %files         = ( $recipe->template_files(), $recipe->template_files(@names) );
-                    my @names_in_dirs = ( @{$recipe}{qw{template global_template}}, map { "files/$_" } keys %files );
-
-                    # The recipe and its distribution's subclass, if it has one.
-                    my @modules = grep { -e } map { 'lib/' . Module::Runtime::module_notional_filename($_) } $class, "Provisioner::Recipe::$name";
-
-                    foreach my $dir (@dirs) {
-                        push @{ $stands_for{"$dir/$_"} }, @modules for @names_in_dirs;
+                foreach my $name ( Provisioner::Cookbook->names, Provisioner::Cookbook->directors ) {
+                    my $files   = Provisioner::Cookbook->recipe_files( $name, $distro );
+                    my @modules = map { local ($_) = $_; File::Spec->abs2rel($_) } @{ $files->{modules} };
+                    foreach my $template ( @{ $files->{templates} } ) {
+                        push @{ $stands_for{ File::Spec->abs2rel($template) } }, @modules;
                     }
-                    push @{ $stands_for{"templates/tests/$_"} }, @modules for $recipe->tests;
-                }
-
-                # The distro recipe also renders files of its own name in its
-                # enrich, such as the script of bootcmd, which are not among
-                # its template_files.
-                my $own = 'lib/' . Module::Runtime::module_notional_filename( Provisioner::Cookbook->load($distro) );
-                foreach my $dir (@dirs) {
-                    push @{ $stands_for{$_} }, $own for glob "$dir/files/$distro.*.tt";
                 }
             }
             $stands_for{'templates/makefile.tt'} = ['bin/new_config'];
@@ -183,22 +151,6 @@ return sub {
             # Rendered by bin/new_config from the guest_secrets of every recipe, so
             # no recipe names it in tests.
             $stands_for{'templates/tests/guest_secrets.tt'} = ['bin/new_config'];
-
-            # A template that another includes stands for what that one stands
-            # for, such as the publishing that the registrar includes in its
-            # fragment and its guest test.
-            my @roots = uniq map {
-                map { File::Spec->abs2rel($_) }
-                  @{ Provisioner::Cookbook->template_dirs($_) }
-            } Provisioner::Cookbook->distros;
-            foreach my $includer ( sort keys %stands_for ) {
-                open( my $fh, '<', $includer ) or next;
-                my $text = do { local $/; <$fh> };
-                close($fh) or die "$includer: $!";
-                foreach my $included ( $text =~ m{\[%\s*INCLUDE\s+["']([^"']+)["']}g ) {
-                    push @{ $stands_for{"$_/$included"} }, @{ $stands_for{$includer} } for grep { -e "$_/$included" } @roots;
-                }
-            }
         }
         my %unique = map { $_ => 1 } @{ $stands_for{$path} // [] };
         my @unique = sort keys %unique;

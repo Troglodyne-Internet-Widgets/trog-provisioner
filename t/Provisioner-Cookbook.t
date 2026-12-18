@@ -17,12 +17,16 @@ use Time::HiRes();
 use Test::Fatal      qw{exception};
 use Test::MockModule qw{strict};
 
+use FindBin;
 use FindBin::libs;
 
 ## no critic (CompileTime) -- setting it at compile time is the point:
 ## anything that reads it must be loaded after, not before.
 BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
 
+use Clone();
+use Cwd();
+use File::Spec();
 use File::Temp();
 use File::Slurper();
 use File::Slurper::Temp();
@@ -1690,6 +1694,72 @@ subtest 'distros_in_use: each distribution with each release a domain builds on'
 
     $cookbook->redefine( configuration => sub { return { _base => {} } } );
     is_deeply( [ map { [ @{$_}[ 0, 1 ] ] } Provisioner::Cookbook->distros_in_use ], [ [ $ubuntu, $pinned ] ], 'and the pinned release of ubuntu for a configuration with no domains' );
+};
+
+subtest 'as_written and configuration_digest: the configuration as its files say it, after a run resolved its secrets' => sub {
+    my $dir = File::Temp::tempdir( CLEANUP => 1 );
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", <<'YAML' );
+_base:
+    _global:
+        admin_user: admin
+    registrar:
+        key: "secret:Hosting/DNS/password"
+web.test.test:
+    nginx:
+other.test.test:
+    nginx:
+        client_max_body_size: 1m
+YAML
+
+    Provisioner::Cookbook->forget();
+    my $before = Provisioner::Cookbook->configuration_digest( 'web.test.test', "$dir/recipes.yaml" );
+    like( $before, qr/\A [[:xdigit:]]{64} \z/, 'the digest is a SHA-256 in hex' );
+
+    # As bin/new_config does: resolve into a clone, and remember the clone.
+    my $resolved = Clone::clone( Provisioner::Cookbook->configuration("$dir/recipes.yaml") );
+    $resolved->{_base}{registrar}{key} = 'hunter2';
+    Provisioner::Cookbook->remember( "$dir/recipes.yaml", $resolved );
+
+    is( Provisioner::Cookbook->configuration("$dir/recipes.yaml")->{_base}{registrar}{key},  'hunter2',                     'the recipes read the secret' );
+    is( Provisioner::Cookbook->as_written("$dir/recipes.yaml")->{_base}{registrar}{key},     'secret:Hosting/DNS/password', 'as_written has the reference still' );
+    is( Provisioner::Cookbook->configuration_digest( 'web.test.test', "$dir/recipes.yaml" ), $before,                       'so the digest is the same after the secrets were resolved, and holds none of them' );
+
+    isnt( Provisioner::Cookbook->configuration_digest( 'other.test.test', "$dir/recipes.yaml" ), $before, 'another domain has another digest' );
+
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", File::Slurper::read_text("$dir/recipes.yaml") =~ s/admin_user:[ ]admin/admin_user: someone/r );
+    Provisioner::Cookbook->forget();
+    isnt( Provisioner::Cookbook->configuration_digest( 'web.test.test', "$dir/recipes.yaml" ), $before, 'and a change to the _global of _base changes the digest of the domain' );
+
+    File::Slurper::Temp::write_text( "$dir/recipes.yaml", File::Slurper::read_text("$dir/recipes.yaml") =~ s/admin_user:[ ]someone/admin_user: admin/r );
+    Provisioner::Cookbook->forget();
+    is( Provisioner::Cookbook->configuration_digest( 'web.test.test', "$dir/recipes.yaml" ), $before, 'and the same files give the same digest again' );
+    Provisioner::Cookbook->forget();
+};
+
+subtest 'recipe_files: the modules and the templates that a recipe is made of' => sub {
+    my $root = Cwd::abs_path("$FindBin::Bin/..");
+    my $rel  = sub ($files) {
+        my @relative = sort map { local ($_) = $_; File::Spec->abs2rel( File::Spec->rel2abs($_), $root ) } @$files;
+        return \@relative;
+    };
+
+    my $tpsgi = Provisioner::Cookbook->recipe_files( 'tpsgi', 'ubuntu' );
+    is_deeply( $rel->( $tpsgi->{modules} ), [ 'lib/Provisioner/Recipe/Ubuntu/tpsgi.pm', 'lib/Provisioner/Recipe/tpsgi.pm' ], 'the recipe, and its version for the distribution' );
+    my %templates = map { $_ => 1 } @{ $rel->( $tpsgi->{templates} ) };
+    ok( $templates{'templates/files/tpsgi.tt'},        'a file of template_files' );
+    ok( $templates{'templates/ubuntu/files/tpsgi.tt'}, 'in each directory where the renderer looks, whether a file is there or not' );
+
+    my %registrar = map { $_ => 1 } @{ $rel->( Provisioner::Cookbook->recipe_files( 'registrar', 'ubuntu' )->{templates} ) };
+    ok( $registrar{'templates/ubuntu/registrar.tt'},        'its fragment' );
+    ok( $registrar{'templates/files/registrar.publish.tt'}, 'and a template that its fragment includes' );
+
+    my %nginx = map { $_ => 1 } @{ $rel->( Provisioner::Cookbook->recipe_files( 'nginx', 'ubuntu' )->{templates} ) };
+    ok( $nginx{'templates/tests/nginx.tt'}, 'its guest test' );
+
+    my %ubuntu = map { $_ => 1 } @{ $rel->( Provisioner::Cookbook->recipe_files( 'ubuntu', 'ubuntu' )->{templates} ) };
+    ok( $ubuntu{'templates/ubuntu/files/ubuntu.setup.sh.tt'}, 'and for a distro recipe, a file of its name that it renders in enrich' );
+
+    is( Provisioner::Cookbook->recipe_files( 'nginx', 'ubuntu' ), Provisioner::Cookbook->recipe_files( 'nginx', 'ubuntu' ), 'a second question gets the answer of the first' );
 };
 
 done_testing();

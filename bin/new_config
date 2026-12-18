@@ -45,6 +45,7 @@ use File::Find();
 
 use Provisioner::IPPool;
 use Provisioner::Utils;
+use Provisioner::BuildRecord();
 use Provisioner::Cookbook();
 use Provisioner::Vars();
 use Provisioner::Recipe();
@@ -266,6 +267,16 @@ Each recipe can name tests that run on the guest after provisioning.  Use them
 for behavior that a makefile failure does not catch, or for results that you
 want to report somewhere else.  See the tests() and testdeps() methods in
 L<Provisioner::Recipe>.
+
+=head2 BUILD RECORD
+
+Each domain directory gets F<build.json>, which says what the build was made
+from: the commit of this checkout, whether its work tree had changes that were
+not committed, the digest of the configuration of the domain, and each recipe
+of the build.  The payload carries it, and F<setup.sh> installs it on the guest
+as F</var/log/$domain.build.json>, beside the status file of the build.
+F<bin/health> reads it to say whether a guest may need to be provisioned
+again.  See L<Provisioner::BuildRecord>.
 
 =head2 SECRETS
 
@@ -1343,6 +1354,9 @@ sub handle_domain {
     @modules  = @$solved;
     %builders = %$built;
 
+    # The whole build, the directors with the rest, for the build record.
+    my @built_from = @modules;
+
     # Not the distro and vm recipes, which direct the build, because every
     # template gets `modules` as the list of what is on the guest.
     @modules = grep { local ($_) = $_; $builders{$_}->is_module } @modules;
@@ -1732,7 +1746,19 @@ sub handle_domain {
     print "Tarring up Makefile and generated configuration\n";
     unlink "$cfg_dir/data.tar.gz";
 
-    my @members = ( 'Makefile', @generated, 'openssl.conf', @scripts );
+    # In the payload, because setup.sh installs it on the guest.  See
+    # Provisioner::BuildRecord.
+    Provisioner::BuildRecord::write_to(
+        $cfg_dir,
+        Provisioner::BuildRecord::make(
+            domain   => $fqdn,
+            checkout => $checkout,
+            digest   => Provisioner::Cookbook->configuration_digest( $domain, $pfile ),
+            recipes  => \@built_from,
+        )
+    );
+
+    my @members = ( 'Makefile', @generated, 'openssl.conf', @scripts, $Provisioner::BuildRecord::FILE );
     File::Find::find(
         sub {
             my $rel = $File::Find::name;

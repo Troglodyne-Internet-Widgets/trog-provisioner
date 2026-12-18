@@ -204,6 +204,24 @@ sub line {
     return join( q{,}, @{ $entry->{names} } ) . " $entry->{public}\n";
 }
 
+# The hosts of a line of known_hosts and the rest of it, or nothing for a
+# comment, a blank line or a line with a marker.
+my sub hosts_of ($line) {
+    return $line =~ m{\A ([^\s\#\@]\S*) (\s.*)\z}s;
+}
+
+# Whether the hashed $hosts is one of the names in %$names, which are in lower
+# case.  Undef when $hosts is not hashed.  ssh hashes a name with HMAC-SHA1,
+# keyed with the salt: |1|salt|hash.
+my sub hashed_match ( $hosts, $names ) {
+    my ( $salt, $hash ) = $hosts =~ m{\A\|1\|([^|]+)\|([^|]+)\z} or return undef;
+    my ( $key,  $want ) = ( decode_base64($salt), decode_base64($hash) );
+    foreach my $name ( keys %$names ) {
+        return 1 if Digest::SHA::hmac_sha1( $name, $key ) eq $want;
+    }
+    return 0;
+}
+
 =head2 merge($text, @entries)
 
 =over 4
@@ -231,19 +249,13 @@ sub merge {
 
     my @kept;
     foreach my $line ( split( m{^}m, $text ) ) {
-        my ( $hosts, $rest ) = $line =~ m{\A ([^\s\#\@]\S*) (\s.*)\z}s;
+        my ( $hosts, $rest ) = hosts_of($line);
         if ( !defined $hosts ) {
             push @kept, $line;
             next;
         }
 
-        # ssh hashes a name with HMAC-SHA1, keyed with the salt: |1|salt|hash.
-        if ( my ( $salt, $hash ) = $hosts =~ m{\A\|1\|([^|]+)\|([^|]+)\z} ) {
-            my ( $key, $want ) = ( decode_base64($salt), decode_base64($hash) );
-            my $matched = 0;
-            foreach my $name ( keys %ours ) {
-                $matched ||= Digest::SHA::hmac_sha1( $name, $key ) eq $want;
-            }
+        if ( defined( my $matched = hashed_match( $hosts, \%ours ) ) ) {
             push @kept, $line unless $matched;
             next;
         }
@@ -257,6 +269,38 @@ sub merge {
         $out .= $class->line($entry);
     }
     return $out;
+}
+
+=head2 pins($text, $name)
+
+=over 4
+
+=item text - Str - a known_hosts file, or an empty string
+
+=item name - Str - the name of a machine
+
+=back
+
+Returns 1 when a line of C<$text> holds a key for C<$name>, plain or hashed,
+and 0 when none does.  Names compare as in C<merge>.  A connection that checks
+the host key against C<$text> under that name with C<HostKeyAlias> fails
+without one, and this tells that apart from a key that does not match.
+
+    my $pinned = Trog::KnownHosts->pins( $text, 'web.test.test' );
+
+=cut
+
+sub pins {
+    my ( $class, $text, $name ) = @_;
+
+    my %wanted = ( lc($name) => 1 );
+    foreach my $line ( split( m{^}m, $text ) ) {
+        my ($hosts) = hosts_of($line);
+        next unless defined $hosts;
+        my $matched = hashed_match( $hosts, \%wanted ) // ( List::Util::any { $wanted{ lc($_) } } split( m{,}, $hosts ) );
+        return 1 if $matched;
+    }
+    return 0;
 }
 
 =head2 update($file, @entries)

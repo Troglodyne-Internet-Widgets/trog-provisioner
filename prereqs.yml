@@ -15,8 +15,10 @@ runtime:
     # the control socket a short name.  Before it, a TMPDIR under a
     # group-writable directory, or a deep one, failed every attempt with
     # "ctl_dir ... is not secure" or "ctl_path ... is too long", as it does in
-    # the work directory of a bot run.
-    Net::OpenSSH::More: '1.06'
+    # the work directory of a bot run.  1.08 passes the master_opts of the
+    # caller to ssh, ahead of its own.  Before it, bin/health was unable to
+    # check the host key of a guest, so bin/health refuses an older one.
+    Net::OpenSSH::More: '1.08'
     # 0.006 has do_with_update_hook, which counts the rows that a write through
     # the view ips writes.  0.003 also waits for a write lock before it sets WAL
     # on a new database, so that provisions that start together do not die
