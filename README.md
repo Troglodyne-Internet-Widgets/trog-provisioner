@@ -383,12 +383,14 @@ serial port, the boot menu and the kernel command line all back.
 
 ### Which guests built, and which are out of date
 
-`bin/health` logs in to each guest and prints one line for it: whether its last
-build finished, when it was provisioned, and whether it may need to be
-provisioned again, with the reason.
+`bin/health` logs in to each guest and prints one short line for it: the
+domain, whether its last build finished, and whether it may need to be
+provisioned again.  With `--verbose`, the line also says when the guest was
+provisioned, and the reason for each answer.  `--json` gives all of it.
 
 ```
 bin/health
+bin/health --verbose
 bin/health --json vm.example.test
 ```
 

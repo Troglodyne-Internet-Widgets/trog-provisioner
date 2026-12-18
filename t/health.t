@@ -287,9 +287,41 @@ subtest 'main: every domain, in parallel, as JSON' => sub {
     my ($legacy) = grep { $_->{domain} eq 'legacy.test.test' } @$reports;
     is( $legacy->{detail}, 'Host key verification failed.', 'a guest whose host key does not match its pin is not asked' );
 
-    ( $out, $err, $rc ) = capture { Trog::Bin::Health::main('web.test.test') };
+    my ($web) = grep { $_->{domain} eq 'web.test.test' } @$reports;
+    is( $web->{freshness},   'current', 'the JSON has the freshness of the short line' );
+    is( $web->{provisioned}, $BUILT,    'and the time of the build of the long one' );
+
+    ( $out, $err, $rc ) = capture { Trog::Bin::Health::main( '--workers', 2 ) };
+    is( $out, <<'LINES', 'without an option, one short line for each domain, in columns' );
+legacy.test.test  UNREACHABLE  unknown
+lost.test.test    UNREACHABLE  unknown
+tenant.test.test  NOT OK       current?
+web.test.test     OK           current
+LINES
+
+    ( $out, $err, $rc ) = capture { Trog::Bin::Health::main( '--verbose', 'web.test.test' ) };
     is( $rc,  0,                                                      'and 0 when every guest asked is OK' ) or diag $err;
-    is( $out, "web.test.test OK, provisioned 2025-12-06 05:46 UTC\n", 'with a line for each' );
+    is( $out, "web.test.test OK, provisioned 2025-12-06 05:46 UTC\n", 'with --verbose, the long line for each' );
+};
+
+subtest 'freshness: whether the guest may need to be provisioned again, in one word' => sub {
+    my %ok = ( state => 'OK', provisioned => $BUILT, reprovision => [] );
+    is( Trog::Bin::Health::freshness( {%ok} ),                                                  'current',  'a build that nothing changed since is current' );
+    is( Trog::Bin::Health::freshness( { %ok, reprovision => ['the configuration changed'] } ),  'stale',    'a reason to provision again is stale' );
+    is( Trog::Bin::Health::freshness( { %ok, approximate => 1 } ),                              'current?', 'a guess without a build record has a question mark' );
+    is( Trog::Bin::Health::freshness( { %ok, approximate => 1, reprovision => ['x'] } ),        'stale?',   'when it says stale too' );
+    is( Trog::Bin::Health::freshness( { state => 'NOT OK', reprovision => [] } ),               'unknown',  'a guest that never built has nothing to be current with' );
+    is( Trog::Bin::Health::freshness( { state => 'NOT OK', record => {}, reprovision => [] } ), 'current',  'but a build record alone says what it was built from' );
+    is( Trog::Bin::Health::freshness( { state => 'UNREACHABLE', reprovision => [] } ),          'unknown',  'and a guest that cannot be asked is unknown' );
+};
+
+subtest 'summary_lines: the columns fit the longest domain and state' => sub {
+    is_deeply(
+        [ Trog::Bin::Health::summary_lines( { domain => 'a.test.test', state => 'OK', freshness => 'current' }, { domain => 'long.a.test.test', state => 'NOT OK', freshness => 'stale' } ) ],
+        [ "a.test.test       OK      current\n", "long.a.test.test  NOT OK  stale\n" ],
+        'two spaces after the widest of each column'
+    );
+    is_deeply( [ Trog::Bin::Health::summary_lines() ], [], 'and no reports are no lines' );
 };
 
 done_testing();
