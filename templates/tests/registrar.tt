@@ -11,9 +11,10 @@ like( `dig +norec +time=3 +tries=1 SOA [% domain %] \@[% authority_address %] 2>
 [%# Through the system resolver, as the CA on the guest checks a challenge. -%]
 like( `resolvectl query --legend=no -t TXT [% domain %] 2>&1`, qr/v=spf1/, 'the guest asks the authority for the names of this domain' );
 [% END -%]
-[% IF upstream -%]
-like( `/opt/lexicon/upstream/[% domain %] list NS --name=[% domain %] --output=JSON 2>&1`, qr/"content":\s*"\Q[% authority %]\E[.]?"/, 'the zone above delegates the zone of this domain to the authority' );
 [% END -%]
+[%# A guest that holds its own zone has no authority, and is delegated too. -%]
+[% IF upstream -%]
+like( `/opt/lexicon/upstream/[% domain %] list NS --name=[% domain %] --output=JSON 2>&1`, qr/"content":\s*"\Q[% nameserver %]\E[.]?"/, 'the zone above delegates the zone of this domain to its nameserver' );
 [% END -%]
 [% IF fleet_anchor -%]
 ok(-f '/usr/local/share/ca-certificates/trog-acmeca.crt', 'the authority that the API of the pdns guest chains to is a trust anchor');

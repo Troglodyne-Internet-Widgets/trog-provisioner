@@ -2,13 +2,12 @@
     Provisioner::Recipe::registrar. -%]
 [%# The resolver target installs the drop-in for the authority.  See
     resolver_files in Provisioner::Recipe. -%]
-[% IF authority -%]
 [% IF fleet_anchor -%]
 [%# The authority that the API of the pdns guest chains to, at the path where
-    acmeca installs the same one. -%]
+    acmeca installs the same one.  The pdns guest is the authority, or the one
+    that holds the zone above. -%]
 install -o root -g root -m 0644 registrar-anchor.crt /usr/local/share/ca-certificates/trog-acmeca.crt
 update-ca-certificates >/dev/null
-[% END -%]
 [% END -%]
 [% IF upstream -%]
 [%# The registrar of the zone above, where the NS record of the zone of this

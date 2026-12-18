@@ -416,8 +416,8 @@ subtest 'a domain in a zone of an account relies on the authority of the account
     my %own = ( %ACCOUNT_CONF, 'www.customer.example' => { registrar => { authority => 'web.sub.ours.example' } } );
     is_deeply(
         [ map { "$_->{guest} @{ $_->{uses} // [] }" } $registrar->relies_on( 'www.customer.example', \%own, %{ Provisioner::Cookbook->domain_config( 'www.customer.example', \%own )->{registrar} } ) ],
-        ['web.sub.ours.example address service zone'],
-        'and an authority of the domain itself wins over the account, as its credentials do'
+        [ 'ns.ours.example address service zone', 'web.sub.ours.example address service zone' ],
+        'and an authority of the domain itself wins over the account, as its credentials do, but the zone above it is still the zone of the account'
     );
 
     is_deeply(
@@ -1052,6 +1052,88 @@ subtest 'a zone of an account wins over the default of a reserved TLD, and the d
 
     $cookbook->redefine( domain_config => sub { my ( undef, $domain ) = @_; return { ( $domain eq $authority ? ( pdns => { secondary_of => 'primary.zone.test' } ) : () ), registrar => { accounts => \%accounts } } } );
     like( exception { fresh('registrar')->validate(%common) }, qr/is[ ]a[ ]secondary[ ]of[ ]primary[.]zone[.]test/, 'and so is an authority that is a secondary, whose zones are written on its primary' );
+};
+
+subtest 'a domain delegated in a zone of an account writes its NS records with a token that the authority of the account issues' => sub {
+    my $zone      = 'customer.example.net';    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $name      = "lab.$zone";               ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a literal, which every match that uses it quotes with \Q
+    my $authority = 'ns.zone.test';
+    my %accounts  = ( ours  => { authority => $authority, zones => [$zone] } );
+    my %own       = ( $name => $name );
+
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine(
+        domain_config => sub {
+            my ( undef, $domain ) = @_;
+            my $pdns = $domain eq $authority || ( $own{$domain} // q{} ) eq $domain;
+            return { ( $pdns ? ( pdns => {} ) : () ), registrar => { accounts => \%accounts, ( $own{$domain} ? ( authority => $own{$domain} ) : () ) } };
+        }
+    );
+    $cookbook->redefine( host_of => sub { return } );
+    $cookbook->redefine( domains => sub { return ( $authority, sort keys %own ) } );
+
+    my $registrar = fresh('registrar');
+    is_deeply( [ $registrar->upstream_authority($name) ],      [ $authority, $zone ], 'a domain that holds its own zone under a zone of an account writes its delegation on the authority of the account' );
+    is_deeply( [ $registrar->upstream_authority($authority) ], [],                    'and the authority, under a reserved TLD, delegates nothing' );
+
+    my $grant = { recipe => 'pdns', guest => $authority, client => $name, zones => [$zone], delegation => 1 };
+    is_deeply( [ $registrar->grants($name) ], [$grant], 'the authority grants it a token for the delegation, and nothing for its own zone, which it holds' );
+    my %terms = $registrar->grant_terms($grant);
+    is_deeply( \%terms, { names => { $zone => ["ns1.$name"] } }, 'for its ns1 as well, which is inside its zone and needs glue' );
+
+    my $pdns    = Provisioner::Cookbook->load('pdns');
+    my $token   = "/etc/lexicon/$name.upstream.token";
+    my %secrets = $pdns->issue_grant( $grant, %terms );
+    is_deeply( [ keys %secrets ], [$token], 'the token goes where the shortcut of the zone above reads it, apart from the token of its own zone' );
+    my $delegate = qr{/pdns_client[ ]delegate[ ]\Q$zone\E[ ]};
+    like( $secrets{$token}{issue}{command}, qr{$delegate\Q$name\E[ ]ns1[.]\Q$name\E\z}, 'and the authority issues it for the NS records of the domain and the glue of ns1 alone' );
+    is( $secrets{$token}{issue}{guest}, $authority, 'on the authority' );
+    like( { $pdns->revoke_grant($grant) }->{command}, qr{/pdns_client[ ]revoke[ ]\Q$zone\E[ ]\Q$name\E\z}, 'and bin/destroy revokes it there' );
+
+    # The domain calls the API of the authority with that token, so the vhost
+    # there must allow its address.  See "The API proxy" in
+    # Provisioner::Recipe::pdns.
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( guest_address => sub ($domain) { return ( $domain, $domain eq $name ? '192.0.2.6' : undef ) } );
+    my %allowed = $registrar->grant_terms($grant);
+    is( $allowed{address}, '192.0.2.6', 'the terms of the delegation have the address of its guest too' );
+    my $address = qr{192[.]0[.]2[.]6};
+    my $allow   = qr{\A\S*/pdns_client[ ]allow[ ]\Q$name\E[ ]$address[ ]&&[ ]};
+    like( { $pdns->issue_grant( $grant, %allowed ) }->{$token}{issue}{command}, qr{$allow\S*$delegate},'and the vhost of the authority allows it before the authority issues the token' );
+    like( { $pdns->revoke_grant($grant) }->{command}, qr{\A\S*/pdns_client[ ]disallow[ ]\Q$name\E[ ];}, 'and bin/destroy takes the address back first' );
+    $pool->unmock('guest_address');
+
+    my %common = ( domain => $name, install_dir => '/bogus', admin_user => 'someadmin', script_dir => '/bogus/bin', main_ip => '192.0.2.6', ipmap => { $name => '192.0.2.6', $authority => '192.0.2.53' }, accounts => \%accounts, authority => $name );
+    my %opts   = fresh('registrar')->validate(%common);
+    is( $opts{upstream}{key_file},        $token,                      'the shortcut of the zone above reads that token' );
+    is( $opts{upstream}{zone},            $zone,                       'and writes the zone of the account' );
+    is( $opts{upstream}{extra}[0]{value}, "https://dnsapi.$authority", 'through the API of the authority' );
+    is( $opts{upstream_authority},        $authority,                  'the guest knows the authority of the zone above' );
+    is( $opts{fleet_anchor},              1,                           'and trusts the CA of an authority under a reserved TLD' );
+    ok( !exists $opts{routing_domains}, 'and its own recursor, not a drop-in, asks the authority for the zone above' );
+
+    is_deeply(
+        [ map { "$_->{guest} @{ $_->{uses} }" } $registrar->relies_on( $name, undef, authority => $name ) ],
+        ["$authority address service zone"],
+        'the domain relies on the authority, which is built first, and refuses to go while the delegation is there'
+    );
+    is_deeply( [ map { "$_->{guest} $_->{weak} @{ $_->{uses} }" } $pdns->relies_on( $authority, undef ) ], ["$name 1 address"], 'and the authority lets it call the API from its address' );
+
+    # A domain whose zone the authority holds as well asks it for both.
+    my $web = "web.$zone";
+    $own{$web} = $authority;
+    is_deeply( [ $registrar->grants($web) ], [ { recipe => 'pdns', guest => $authority, client => $web }, { %$grant, client => $web } ], 'a domain whose zone the authority holds gets the token of its zone and the token of its delegation' );
+    my %held = fresh('registrar')->validate( %common, domain => $web, authority => $authority );
+    is( $held{routing_domains}, "~$web ~$authority ~$zone", 'and its drop-in routes the zone above to the authority as well' );
+
+    # A drop-in names one server.
+    $own{$web} = 'ns.other.test';
+    $cookbook->redefine( domain_config => sub { my ( undef, $domain ) = @_; return { ( $domain eq 'ns.other.test' || $domain eq $authority ? ( pdns => {} ) : () ), registrar => { accounts => \%accounts, ( $own{$domain} ? ( authority => $own{$domain} ) : () ) } } } );
+    like(
+        exception { fresh('registrar')->validate( %common, domain => $web, authority => 'ns.other.test', ipmap => { %{ $common{ipmap} }, 'ns.other.test' => '192.0.2.54' } ) },
+        qr/asks[ ]one[ ]authority[ ]for[ ]both/,
+        'a domain whose zone another guest holds is refused, because its resolver cannot ask two'
+    );
 };
 
 Test::NoWarnings::had_no_warnings();
