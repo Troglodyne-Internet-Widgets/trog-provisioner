@@ -15,6 +15,7 @@ t/health.t - bin/health: what each guest says about its last build, and whether 
 use Test::More;
 use Capture::Tiny    qw{capture};
 use Test::MockModule qw{strict};
+use Test::Fatal      qw{exception};
 
 use FindBin;
 use FindBin::libs;
@@ -94,15 +95,14 @@ sub answer_git ( $mock, %changes ) {
 }
 
 # Makes $mock, of Trog::Bin::Health, answer for the guest at each address
-# about each domain, keyed by the address and the domain: the exit code of
-# ssh, its output, and what it said on standard error.  A guest that is not
-# there does not answer.
+# about each domain, keyed by the address and the domain: the exit code and
+# the output, which holds standard error too.  A guest that is not there does
+# not answer.
 sub answer_ssh ( $mock, %answers ) {
     $mock->redefine(
-        run_ssh => sub (@argv) {
-            my ($domain) = $argv[-1] =~ m/\bd=\W*([\w.-]+)/;
-            my ($answer) = map { $answers{"$_ $domain"} // () } @argv;
-            return @{ $answer // [ 255, q{}, "ssh: connect to host port 22: No route to host\n" ] };
+        run_on_guest => sub ( $ask, $timeout, @command ) {
+            my ($domain) = $command[-1] =~ m/\bd=\W*([\w.-]+)/;
+            return @{ $answers{"$ask->{address} $domain"} // [ 255, 'nothing answered on port 22' ] };
         }
     );
     return $mock;
@@ -128,14 +128,45 @@ subtest 'ask_for: the guest that runs the domain, at its address in the database
     ok( !exists ask('web.test.test')->{unreachable}, 'but a guest with both can' );
 };
 
-subtest 'ssh_command: by address, with the pin of the machine, and never a question' => sub {
-    my $argv = join q{ }, Trog::Bin::Health::ssh_command( ask('tenant.test.test'), 5, 'true' );
-    like( $argv, qr/-o[ ]HostKeyAlias=web[.]test[.]test[ ]/,           'the host key of the machine, by its name' );
-    like( $argv, qr/-o[ ]UserKnownHostsFile=\Q$dir\E\/known_hosts[ ]/, 'from known_hosts of the configuration' );
-    like( $argv, qr/-o[ ]StrictHostKeyChecking=yes[ ]/,                'and a key that does not match is refused' );
-    like( $argv, qr/-o[ ]BatchMode=yes[ ]/,                            'it asks nobody for anything' );
-    like( $argv, qr/-o[ ]ConnectTimeout=5[ ]/,                         'and gives up on a dead guest soon' );
-    like( $argv, qr/-l[ ]admin[ ]192[.]0[.]2[.]10[ ]--[ ]true\z/,      'and runs the command at the address' );
+subtest 'ssh_options: the pin of the machine, one attempt, and never a question' => sub {
+    my %opts   = Trog::Bin::Health::ssh_options( ask('tenant.test.test'), 5 );
+    my $master = join q{ }, @{ $opts{master_opts} };
+    like( $master, qr/-o[ ]HostKeyAlias=web[.]test[.]test\b/,           'the host key of the machine, by its name' );
+    like( $master, qr/-o[ ]UserKnownHostsFile=\Q$dir\E\/known_hosts\b/, 'from known_hosts of the configuration' );
+    like( $master, qr/-o[ ]StrictHostKeyChecking=yes\b/,                'and a key that does not match is refused' );
+    like( $master, qr/-o[ ]ConnectTimeout=5\b/,                         'it gives up on a dead guest soon' );
+    is( $opts{batch_mode}, 1, 'it asks nobody for anything' );
+    is( $opts{retry_max},  1, 'and tries once' );
+};
+
+# A connection that runs each command with what %answer says, as
+# Net::OpenSSH::More's cmd returns it.
+package Fake::Connection {
+    sub cmd ( $self, @command ) { push @{ $self->{ran} }, \@command; return @{ $self->{answer} } }
+}
+
+subtest 'run_on_guest: the command on the guest, or what the connection said' => sub {
+    my $machine = Test::MockModule->new('Trog::Machine');
+    my ( %got, $connection );
+    $machine->redefine(
+        ssh => sub ( $self, %opts ) {
+            %got = ( host => $self->ssh_host, user => $self->ssh_user, %opts );
+            print "Attempt 1 of 1 to reach the guest failed\n";
+            return $connection // die
+              "[FATAL] Failed to establish SSH connection after 1 attempts.  The last attempt said: unable to establish master SSH connection: master process exited unexpectedly @@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@ Offending ED25519 key in /bogus/known_hosts:13 Host key for web.test.test has changed and you have requested strict checking. Host key verification failed..  Stopping here.\n";
+        }
+    );
+
+    my ( $out, $err, @got ) = capture { Trog::Bin::Health::run_on_guest( ask('tenant.test.test'), 5, 'true' ) };
+    is_deeply( \@got, [ 255, 'Host key verification failed.' ], 'no connection is 255, with the reason the library gave' );
+    is( "$out$err", q{}, 'and what the library printed on the way does not reach the terminal' );
+    is_deeply( [ @got{qw{host user}} ], [ '192.0.2.10', 'admin' ], 'it connects to the address of the machine, as its admin_user' );
+    like( join( q{ }, @{ $got{master_opts} } ), qr/HostKeyAlias=web[.]test[.]test/, 'with ssh_options' );
+
+    $connection = bless { answer => [ "out\nsudo: a password is required", q{}, 3 ] }, 'Fake::Connection';
+    ( undef, undef, @got ) = capture { Trog::Bin::Health::run_on_guest( ask('tenant.test.test'), 5, qw{sudo -n true} ) };
+    is_deeply( \@got,              [ 3, "out\nsudo: a password is required" ], 'a connection gives the exit code and the output of the command' );
+    is_deeply( $connection->{ran}, [ [qw{sudo -n true}] ],                     'which it ran as the words it was given' );
 };
 
 subtest 'report: the status file says how the last build ended' => sub {
@@ -175,11 +206,11 @@ subtest 'report: a missing status file says why it is missing' => sub {
 };
 
 subtest 'report: a guest that cannot be asked is UNREACHABLE, with the reason' => sub {
-    my $down = Trog::Bin::Health::report( 'web.test.test', state_of( 'web.test.test', [ 255, q{}, "ssh: connect to host 192.0.2.10 port 22: Connection timed out\n" ] ) );
+    my $down = Trog::Bin::Health::report( 'web.test.test', state_of( 'web.test.test', [ 255, "ssh: connect to host 192.0.2.10 port 22: Connection timed out\n" ] ) );
     is( $down->{state},  'UNREACHABLE',                                                   'ssh exiting 255 is no connection' );
     is( $down->{detail}, 'ssh: connect to host 192.0.2.10 port 22: Connection timed out', 'and what ssh said is the reason' );
 
-    my $no_sudo = Trog::Bin::Health::report( 'web.test.test', state_of( 'web.test.test', [ 1, q{}, "sudo: a password is required\n" ] ) );
+    my $no_sudo = Trog::Bin::Health::report( 'web.test.test', state_of( 'web.test.test', [ 1, "sudo: a password is required\n" ] ) );
     is( $no_sudo->{state}, 'UNREACHABLE', 'a check that fails on the guest has no answer either' );
     like( $no_sudo->{detail}, qr/a[ ]password[ ]is[ ]required/, 'and says why' );
 };
@@ -236,8 +267,14 @@ subtest 'main: every domain, in parallel, as JSON' => sub {
         $guests,
         '192.0.2.10 web.test.test'    => [ 0,   "status\t$BUILT\t0\nrecord\n" . record_of('web.test.test') ],
         '192.0.2.10 tenant.test.test' => [ 0,   "log\t$BUILT\t0\n" ],
-        '192.0.2.11 legacy.test.test' => [ 255, q{}, "Host key verification failed.\n" ],
+        '192.0.2.11 legacy.test.test' => [ 255, "Host key verification failed.\n" ],
     );
+
+    {
+        local $Net::OpenSSH::More::VERSION = '1.07';
+        like( exception { Trog::Bin::Health::main('web.test.test') }, qr/needs[ ]Net::OpenSSH::More[ ]1[.]08/, 'a library that throws master_opts away is refused before any guest is asked, because no host key would be checked' );
+    }
+    local $Net::OpenSSH::More::VERSION = '1.08';
 
     my ( $out, $err, $rc ) = capture { Trog::Bin::Health::main( '--json', '--workers', 2 ) };
     is( $rc, 1, 'it exits 1 when a guest is not OK' ) or diag $err;

@@ -13,24 +13,26 @@ no autovivification;
 
 use FindBin::libs;
 
+use Capture::Tiny();
 use Cpanel::JSON::XS();
 use Cwd();
 use File::Basename();
 use File::Spec();
 use File::Temp();
 use Getopt::Long qw{GetOptionsFromArray};
-use IPC::Run3();
-use List::Util qw{any uniq};
+use List::Util   qw{any uniq};
 use POSIX();
 use Pod::Usage qw{pod2usage};
 
 use File::Slurper();
 use File::Slurper::Temp();
+use Net::OpenSSH::More();
 
 use Provisioner::BuildRecord();
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
 use Trog::Config();
+use Trog::Guest();
 use Trog::KnownHosts();
 use Trog::Utils();
 
@@ -64,7 +66,9 @@ How many guests to ask at once.  The default is 8.
 =item B<--connect-timeout> SECONDS
 
 How long ssh waits for a guest to answer.  The default is 5.  A guest that
-answers and then goes silent is given up after three times as long.
+answers and then goes silent is given up after three times as long.  A guest
+whose port 22 does not answer at all takes 30 seconds, because
+L<Net::OpenSSH::More> waits that long for the port before ssh starts.
 
 =item B<--against> REF
 
@@ -160,6 +164,9 @@ sub main {
 
     my ($code) = Provisioner::BuildRecord::git( checkout(), 'rev-parse', '--verify', "$opt{against}^{commit}" );
     die "This checkout has no commit $opt{against} to compare the guests with.\n" if $code;
+
+    # Before 1.08 the library threw master_opts away, so no host key was checked.
+    eval { Net::OpenSSH::More->VERSION('1.08') } or die "bin/health needs Net::OpenSSH::More 1.08, which can check the host key of a guest: $@";
 
     my $ipmap = Provisioner::IPPool::assignments();
     my $pins  = -e Trog::KnownHosts->path() ? File::Slurper::read_binary( Trog::KnownHosts->path() ) : q{};
@@ -280,14 +287,15 @@ sub in_parallel ( $workers, $code, @items ) {
     return @results;
 }
 
-=head2 ssh_command($ask, $timeout, @command)
+=head2 ssh_options($ask, $timeout)
 
-The ssh command that runs C<@command> on the guest of C<$ask>, from
-C<ask_for>.  It connects to the address, checks the host key against the pin of
-the machine in F<known_hosts>, and never asks anything.
+The options of the connection to the guest of C<$ask>, from C<ask_for>, for
+L<Trog::Machine/ssh>.  The connection checks the host key against the pin of
+the machine in F<known_hosts>, tries once, and never asks anything.
 
-It is plain ssh, and not the connection of L<Trog::Machine>, because
-L<Net::OpenSSH::More> under it turns off the check of the host key.
+L<Net::OpenSSH::More> turns off the check of the host key unless C<master_opts>
+names one, and before 1.08 it threw C<master_opts> away.  So C<main> refuses an
+older one.
 
 =over 4
 
@@ -295,49 +303,76 @@ L<Net::OpenSSH::More> under it turns off the check of the host key.
 
 =item timeout - Int - the seconds of the connect timeout
 
-=item command - Str - the command, as words for the shell of the guest
-
 =back
 
-Returns a list of Str, the command.
+Returns a list, the options.
 
-    my @argv = ssh_command( $ask, 5, 'true' );
+    my $ssh = $guest->ssh( ssh_options( $ask, 5 ) );
 
 =cut
 
-sub ssh_command ( $ask, $timeout, @command ) {
+sub ssh_options ( $ask, $timeout ) {
     return (
-        'ssh',
-        -o => 'BatchMode=yes',
-        -o => "ConnectTimeout=$timeout",
-        -o => 'ServerAliveInterval=' . $timeout,
-        -o => 'ServerAliveCountMax=3',
-        -o => 'StrictHostKeyChecking=yes',
-        -o => "HostKeyAlias=$ask->{machine}",
-        -o => 'UserKnownHostsFile=' . Trog::KnownHosts->path(),
-        -l => $ask->{user},
-        $ask->{address},
-        '--', @command,
+        retry_max   => 1,
+        batch_mode  => 1,
+        master_opts => [
+            -o => "ConnectTimeout=$timeout",
+            -o => "ServerAliveInterval=$timeout",
+            -o => 'ServerAliveCountMax=3',
+            -o => 'StrictHostKeyChecking=yes',
+            -o => "HostKeyAlias=$ask->{machine}",
+            -o => 'UserKnownHostsFile=' . Trog::KnownHosts->path(),
+        ],
     );
 }
 
-=head2 run_ssh(@argv)
+=head2 run_on_guest($ask, $timeout, @command)
 
-Runs C<@argv>, and returns its exit code, its standard output and its standard
-error.  The one place that this program runs ssh, so that a test can answer
-for the guests.
+Runs C<@command> on the guest of C<$ask>, over a connection with
+C<ssh_options>.  The guest runs it in a pseudo-terminal, so its standard error comes in its
+output, in order.
 
-Returns a list: Int, Str, Str.
+=over 4
 
-    my ( $code, $out, $err ) = run_ssh( ssh_command( $ask, 5, 'true' ) );
+=item ask - HashRef - from C<ask_for>
+
+=item timeout - Int - the seconds of the connect timeout
+
+=item command - Str - each word of the command
+
+=back
+
+Returns a list: Int, the exit code, or 255 when there is no connection; and
+Str, the output, or what the connection said when there is none.
+
+    my ( $code, $out ) = run_on_guest( $ask, 5, 'true' );
 
 =cut
 
-sub run_ssh (@argv) {
-    my ( $out, $err ) = ( q{}, q{} );
-    my $ran = eval { IPC::Run3::run3( \@argv, \undef, \$out, \$err ); 1 };
-    return ( -1,      q{},         "could not run ssh: $@" ) unless $ran;
-    return ( $? >> 8, $out // q{}, $err // q{} );
+# What Net::OpenSSH::More puts before what ssh said, when the master does not start.
+our $NO_MASTER = 'unable to establish master SSH connection: master process exited unexpectedly ';
+
+sub run_on_guest ( $ask, $timeout, @command ) {
+    my $guest = Trog::Guest->new( name => $ask->{machine}, host => $ask->{address}, user => $ask->{user} );
+
+    # The library reports each failed attempt on standard output, and the
+    # reason is in what it dies with.
+    my ( undef, $ssh, $why ) = Capture::Tiny::capture_merged(
+        sub {
+            my $connection = eval { $guest->ssh( ssh_options( $ask, $timeout ) ) };
+            return ( $connection, $@ );
+        }
+    );
+    if ( !$ssh ) {
+        my ($said) = $why =~ m/The[ ]last[ ]attempt[ ]said:[ ](.*?)[.]?[ ]+Stopping[ ]here/;
+        $said //= $why;
+        substr( $said, 0, length $NO_MASTER, q{} ) if index( $said, $NO_MASTER ) == 0;
+
+        # The last sentence of ssh says why, after any banner of warnings.
+        return ( 255, ( split m/(?<=[.!])[ ]+/, $said )[-1] );
+    }
+    my ( $out, undef, $code ) = $ssh->cmd(@command);
+    return ( $code, $out );
 }
 
 # What the guest says about the last build of the domain in DOMAIN, one fact to
@@ -377,16 +412,14 @@ one.
 =cut
 
 sub remote_state ( $ask, $timeout ) {
-    my $script = $REMOTE =~ s/DOMAIN/Trog::Utils::shell_quote( $ask->{domain} )/er;
-    my ( $code, $out, $err ) = run_ssh( ssh_command( $ask, $timeout, qw{sudo -n sh -c}, Trog::Utils::shell_quote($script) ) );
+    my $domain = Trog::Utils::shell_quote( $ask->{domain} );
+    my $script = $REMOTE =~ s/DOMAIN/$domain/r;
+    my ( $code, $out ) = run_on_guest( $ask, $timeout, qw{sudo -n sh -c}, $script );
 
     # 255 is ssh itself: no connection, or a host key that does not match.
-    if ( $code == 255 || $code < 0 ) {
-        my ($why) = reverse grep { $_ ne q{} } split m/\n/, $err;
-        return { reachable => 0, reason => $why // "ssh exited $code" };
-    }
+    my ($why) = reverse grep { $_ ne q{} } split m/\n/, $out;
+    return { reachable => 0, reason => $why // "ssh exited $code" } if $code == 255;
     if ($code) {
-        my ($why) = reverse grep { $_ ne q{} } split m/\n/, $err;
         return { reachable => 0, reason => "the check exited $code on the guest" . ( defined $why ? ": $why" : q{} ) };
     }
 
