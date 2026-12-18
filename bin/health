@@ -20,7 +20,7 @@ use File::Basename();
 use File::Spec();
 use File::Temp();
 use Getopt::Long qw{GetOptionsFromArray};
-use List::Util   qw{any uniq};
+use List::Util   qw{any max uniq};
 use POSIX();
 use Pod::Usage qw{pod2usage};
 
@@ -43,6 +43,7 @@ health - a quick report on each guest of the configuration
 =head1 SYNOPSIS
 
     bin/health
+    bin/health --verbose
     bin/health --json web.test.test mail.test.test
     bin/health --workers 4 --connect-timeout 3 --against origin/master
 
@@ -55,9 +56,16 @@ health - a quick report on each guest of the configuration
 The recipe configuration to read.  The default is F<recipes.yaml> in the
 directory of L<Trog::Config>, with the files of F<recipes.d> beside it.
 
+=item B<--verbose>
+
+Print the long line of each domain, with the reason for its state, the time of
+its build, and why it may need to be provisioned again.
+
 =item B<--json>
 
-Print a JSON array, one object for each domain, in place of the lines.
+Print a JSON array, one object for each domain, in place of the lines.  Each
+object holds everything that the two kinds of line say: it is what C<report>
+returns, with C<freshness>.
 
 =item B<--workers> N
 
@@ -83,7 +91,31 @@ configuration is asked.
 =head1 DESCRIPTION
 
 Logs in to the guest of each domain over ssh, reads the status file of its
-last build, F</var/log/$domain.setup.status>, and prints one line:
+last build, F</var/log/$domain.setup.status>, and prints one line for each
+domain: the domain, its state and its freshness, in columns.
+
+    web.test.test   OK           current
+    mail.test.test  NOT OK       stale
+    old.test.test   OK           stale?
+    dead.test.test  UNREACHABLE  unknown
+
+The state is C<OK>, C<NOT OK> or C<UNREACHABLE>.  The freshness says whether
+the guest may need to be provisioned again:
+
+=over 4
+
+=item * C<current>: nothing changed since its build.
+
+=item * C<stale>: something changed, and C<--verbose> says what.
+
+=item * C<unknown>: the guest cannot be asked, or never built.
+
+=back
+
+A question mark after C<current> or C<stale> marks a guess for a guest with no
+build record, which is described below.
+
+With C<--verbose>, the line says why, and when the guest was built:
 
     web.test.test OK, provisioned 2026-12-01 10:00 UTC
     mail.test.test NOT OK (status 2), provisioned 2026-12-01 10:00 UTC
@@ -151,7 +183,7 @@ sub main {
     my @args = @_;
 
     my %opt = ( workers => 8, 'connect-timeout' => 5, against => 'HEAD' );
-    GetOptionsFromArray( \@args, \%opt, qw{recipes=s json workers=i connect-timeout=i against=s help} )
+    GetOptionsFromArray( \@args, \%opt, qw{recipes=s json verbose workers=i connect-timeout=i against=s help} )
       or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $opt{help};
     pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => '--workers takes a number above 0' ) if $opt{workers} < 1;
@@ -180,14 +212,20 @@ sub main {
         @asks
     );
 
-    my @reports = map { report( $domains[$_], $found[$_], %opt ) } 0 .. $#domains;
+    my @reports = map {
+        my $report = report( $domains[$_], $found[$_], %opt );
+        +{ %$report, freshness => freshness($report) }
+    } 0 .. $#domains;
 
     if ( $opt{json} ) {
         my $json = Cpanel::JSON::XS->new->canonical->pretty;
         print $json->encode( \@reports );
     }
-    else {
+    elsif ( $opt{verbose} ) {
         print map { line($_) . "\n" } @reports;
+    }
+    else {
+        print summary_lines(@reports);
     }
 
     return ( any { $_->{state} ne 'OK' } @reports ) ? 1 : 0;
@@ -627,6 +665,46 @@ sub line ($report) {
 
     my $kind = $report->{approximate} ? 'may need reprovision (approximate, no build record)' : 'may need reprovision';
     return "$line; $kind: " . join( '; ', @{ $report->{reprovision} } );
+}
+
+=head2 freshness($report)
+
+Whether the guest of C<$report>, from C<report>, may need to be provisioned again, in one word:
+C<current>, C<stale> or C<unknown>, as the L</DESCRIPTION> says.  The word is
+C<current?> or C<stale?> when C<approximate> is true.
+
+Returns Str.
+
+    my $word = freshness($report);
+
+=cut
+
+sub freshness ($report) {
+    return 'unknown' if $report->{state} eq 'UNREACHABLE';
+    my $word = @{ $report->{reprovision} } ? 'stale' : 'current';
+    return 'unknown' if $word eq 'current' && !defined $report->{provisioned} && !defined $report->{record};
+    return $report->{approximate} ? "$word?" : $word;
+}
+
+=head2 summary_lines(@reports)
+
+The short line of each of C<@reports>, which C<report> returned with
+C<freshness>: the domain, the state and the freshness, padded into columns.
+Each line ends with a line break.
+
+Returns a list of Str.
+
+    print summary_lines(@reports);
+
+=cut
+
+sub summary_lines (@reports) {
+    my $domains = max map { length $_->{domain} } @reports;
+    my $states  = max map { length $_->{state} } @reports;
+    return map {
+        my ( $domain, $state, $freshness ) = @{$_}{qw{domain state freshness}};
+        sprintf "%-*s  %-*s  %s\n", $domains, $domain, $states, $state, $freshness
+    } @reports;
 }
 
 exit main(@ARGV) unless caller;
