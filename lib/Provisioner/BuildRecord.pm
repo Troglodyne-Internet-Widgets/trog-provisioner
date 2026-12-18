@@ -364,7 +364,7 @@ sub changed_after ( $checkout, $epoch, $to, @paths ) {
 
 =head1 SEE ALSO
 
-L<Provisioner::Cookbook>, F<bin/health>
+L<Provisioner::Cookbook>
 
 =cut
 
