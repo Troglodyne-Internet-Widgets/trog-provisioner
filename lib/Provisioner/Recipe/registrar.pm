@@ -198,7 +198,7 @@ account, and the zone of the authority where the authority holds its own, to
 the address of the authority.  So lexicon finds the API of the authority, and
 the zone, before any public resolver knows of them.  Its lexicon shortcut
 names the zone of the account, so lexicon writes there.  An authority under a
-reserved TLD gives its trust anchor as well.  See C<route>.
+reserved TLD gives its trust anchor as well.  See C<authority_route>.
 
 This holds under a reserved TLD too.  A zone that an account lists comes
 before the default that a guest under a reserved TLD holds its own zone.
@@ -1273,7 +1273,7 @@ sub publication {
 Adds what C<publication> says this recipe publishes.
 
 With an C<authority> on another guest, or a zone of an account whose
-C<authority> is another guest, adds what C<route> returns for that guest.  An
+C<authority> is another guest, adds what C<authority_route> returns for that guest.  An
 C<authority> that names the guest itself is dropped.  Dies on C<accounts> that
 C<account_zones> refuses.
 
@@ -1321,7 +1321,7 @@ sub enrich {
             Provisioner::Cookbook->needs_recipe( $domain, $guest, 'pdns', "the authority of the account that lists the zone $zone" );
             my $primary = Provisioner::Cookbook->domain_config($guest)->{pdns}{secondary_of};
             die "The account that lists the zone $zone of $domain names $guest as its authority, but $guest is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
-            %opts = ( %opts, $self->route( $domain, $guest, $zone, %opts ) );
+            %opts = ( %opts, $self->authority_route( $domain, $guest, $zone, %opts ) );
         }
         return ( %opts, $self->publication(%opts) );
     }
@@ -1334,7 +1334,7 @@ sub enrich {
     my $primary = Provisioner::Cookbook->domain_config($holder)->{pdns}{secondary_of};
     die "$domain names $holder as the authority of its registrar, but $holder is a secondary of $primary, and the zones of a secondary are written on its primary.  Name $primary.\n" if defined $primary;
 
-    %opts = ( %opts, $self->route( $domain, $holder, $domain, %opts ) ) if $holder ne $server;
+    %opts = ( %opts, $self->authority_route( $domain, $holder, $domain, %opts ) ) if $holder ne $server;
     my %publication = $self->publication( %opts, own_zone => $holder eq $domain );
     return ( %opts, %publication ) unless $delegated;
 
@@ -1388,7 +1388,7 @@ sub upstream_route ( $self, $domain, $holder, %opts ) {
     return ( %route, routing_domains => join( q{ }, uniq( split( m/[ ]/, $opts{routing_domains} // q{} ), "~$above" ) ) );
 }
 
-=head2 $recipe->route($domain, $holder, $zone, %opts)
+=head2 $recipe->authority_route($domain, $holder, $zone, %opts)
 
 The route that the resolver of the guest of C<$domain> takes to C<$holder>, the
 other guest whose pdns holds C<$zone>, in which the domain writes its records.
@@ -1408,11 +1408,11 @@ C<$holder> where it holds its own; and C<fleet_anchor>, which is true where C<$h
 under a reserved TLD.  As a list of key and value pairs.  Dies where C<ipmap>
 has no address of C<$holder>.
 
-    my %route = $recipe->route( 'www.customer.test', 'ns.test.test', 'customer.test', ipmap => { 'ns.test.test' => '192.0.2.53' } );
+    my %route = $recipe->authority_route( 'www.customer.test', 'ns.test.test', 'customer.test', ipmap => { 'ns.test.test' => '192.0.2.53' } );
 
 =cut
 
-sub route ( $self, $domain, $holder, $zone, %opts ) {
+sub authority_route ( $self, $domain, $holder, $zone, %opts ) {
     my $address = ( $opts{ipmap} // {} )->{$holder};
     die "$domain writes its records on $holder, and the installation gave $holder no address to ask it at.  Give it an address of the pool, or run bin/new_config for $holder on a hypervisor that gives it one, so that its address is recorded.\n"
       unless $address;
