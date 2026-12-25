@@ -85,6 +85,15 @@ subtest 'modprobe refuses each blocked module' => sub {
     }
 };
 
+subtest 'fwupd stays off the guest' => sub {
+    my @conflicts = $recipe->dep_conflicts();
+    ok( ( grep { $_ eq 'fwupd' } @conflicts ), 'the packager keeps fwupd out' ) or diag "@conflicts";
+
+    # The image ships it, so the pin alone does not take it out.
+    my $fragment = $recipe->render_raw( 'hardening.global.tt', $validate->(), packager_remove_invocation => 'apt-get remove -y' );
+    like( $fragment, qr{^apt-get[ ]remove[ ]-y[ ]--autoremove[ ]fwupd$}m, 'and the global fragment removes it' ) or diag $fragment;
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

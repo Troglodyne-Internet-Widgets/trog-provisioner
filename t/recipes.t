@@ -2749,10 +2749,10 @@ subtest 'an archive that names the release follows the release of the domain' =>
 
 # Every package goes in deps, and every package that must stay out in
 # dep_conflicts, so cloud-init does the work once, before the makefile runs apt
-# beside itself.  Two cannot: nosnap takes out a package that the image ships,
-# and claude installs a .deb that no archive has.
-subtest 'no fragment installs or removes a package, but the two that must' => sub {
-    my %may      = map { $_ => 1 } qw{nosnap.global.tt claude.tt};
+# beside itself.  Three cannot: nosnap and hardening take out a package that
+# the image ships, and claude installs a .deb that no archive has.
+subtest 'no fragment installs or removes a package, but the three that must' => sub {
+    my %may      = map { $_ => 1 } qw{nosnap.global.tt hardening.global.tt claude.tt};
     my $packager = qr{packager_(?:remove_)?invocation};
     my $apt      = qr{\bapt(?:-get)?[ ]+(?:-\S+[ ]+)*(?:install|remove|purge)\b};
     my @found    = fragments();
