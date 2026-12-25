@@ -188,16 +188,44 @@ sub datadirs {
     return qw{gogs};
 }
 
+=head2 $recipe->kept(%opts)
+
+F<data/gogs.db> in C<$install_dir/git.$domain>, the database of the users,
+the issues and the settings.  Gogs writes it at any time, so the salvage takes
+the C<.backup> of C<sqlite3>.  See C<kept> in L<Provisioner::Recipe>.
+
+It has no owner and no mode.  The account of gogs does not exist yet when the
+C<data> target restores it, and the C<chown -R> and C<chmod -R> of this recipe
+cover it with the rest of the tree.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>
+
+=back
+
+Returns one pair, from C<gogs.db> to the path of the database.
+
+    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test' );
+
+=cut
+
+sub kept {
+    my ( $self, %opts ) = @_;
+    return ( 'gogs.db' => { path => "$opts{install_dir}/git.$opts{domain}/data/gogs.db", sqlite => 1 } );
+}
+
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged C<gogs> directory back at C<$install_dir/git.$domain>.  That
-is every repository, the issue database and the users.  The C<data> target does
-the restore before the target of this recipe runs.
+is every repository and the configuration.  Then the database goes back from
+the copy of C<kept>.  The C<data> target does the restore before the target of
+this recipe runs.
 
 C<%opts> must hold C<install_dir> and C<domain>.
 
 Returns the pair C<$install_dir/git.$domain> and a hash reference whose
-C<from> is C<$install_dir/$domain/gogs>.
+C<from> is C<$install_dir/$domain/gogs>, and the pairs of C<kept_restores>.
 
     my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test' );
 
@@ -209,14 +237,15 @@ sub restores {
 
     # No owner: this recipe makes the account after data runs, and its chown -R
     # covers the restored tree.
-    return ( "$install_dir/git.$domain" => { from => "$install_dir/$domain/gogs" } );
+    return ( "$install_dir/git.$domain" => { from => "$install_dir/$domain/gogs" }, $self->kept_restores(%opts) );
 }
 
 =head2 $recipe->remote_files($install_dir, $domain)
 
-Salvages all of C<$install_dir/git.$domain>.  That is every repository, the
-issue database and the accounts that can push to them.  None of it can be made
-again.  See C<restores> above for where it goes back.
+Salvages all of C<$install_dir/git.$domain>, but for the database, which
+C<kept> copies.  That is every repository, and the stage of C<kept>, which
+holds the issues and the accounts that can push.  None of it can be made again.
+See C<restores> above for where it goes back.
 
 F<custom/conf/app.ini> is in that directory, so C<SECRET_KEY> survives a
 rebuild.  See C<args> above.
@@ -230,7 +259,7 @@ rebuild.  See C<args> above.
 =back
 
 Returns the pair C<$install_dir/git.$domain/> and C<gogs/>, the path on the
-guest and where its salvage goes.
+guest and where its salvage goes, and the pair of C<kept_files>.
 
     my %path_map = $recipe->remote_files( '/opt/domains', 'test.test' );
 
@@ -240,6 +269,7 @@ sub remote_files {
     my ( $self, $install_dir, $domain ) = @_;
     return (
         "$install_dir/git.$domain/" => 'gogs/',
+        $self->kept_files( $install_dir, $domain ),
     );
 }
 

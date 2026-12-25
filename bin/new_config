@@ -1501,6 +1501,7 @@ sub handle_domain {
             my $salvage_dir = salvage_dir($global_config);
             my %tg          = $builder->remote_files( $salvage_dir, $fqdn );
             my @skip        = $builder->remote_skip();
+            my %hide        = $builder->kept_hide( $salvage_dir, $fqdn );
 
             # What lives on a remote mount is backed up where it lives.
             foreach my $remote ( sort keys %tg ) {
@@ -1532,6 +1533,7 @@ sub handle_domain {
                     destination => "$data_dir/$tg{$to_fetch}",
                     deleted_to  => "$deleted_to/$tg{$to_fetch}",
                     exclude     => [ @skip, @inner ],
+                    hide        => $hide{$to_fetch} // [],
                 );
                 next unless $gap;
 
@@ -2136,11 +2138,44 @@ sub pack_scripts {
     return @packed;
 }
 
+=head2 salvage_gap_question($remote, @patterns)
+
+The command that asks a guest whether C<$remote> holds a file that a fetch
+with C<@patterns> as its excludes would take.  It asks rsync, in a dry run with
+the same patterns, so that the question matches them as the fetch does.  A
+symlink counts, as in C<salvage_path>.
+
+The command exits 0 when there is such a file, 1 when there is none or the path
+is not there, and 2 when rsync could not read the path.  rsync that
+says that files vanished during the walk counts as a run that read the path.
+
+Returns the list of the command and its arguments, for C<run_sudo> of
+L<Trog::Guest>, which escapes each one.
+
+    my @argv = salvage_gap_question( '/opt/domains/matrix.test.test', 'homeserver.signing.key', '/homeserver.db' );
+
+=cut
+
+sub salvage_gap_question ( $remote, @patterns ) {
+    my $script = <<'SH';
+d="$1"; shift
+[ -e "$d" ] || exit 1
+for p in "$@"; do set -- "$@" "--exclude=$p"; shift; done
+listed=$(rsync -n -r -l --out-format=%n "$@" "$d/" /nonexistent-salvage-gap/)
+rc=$?
+[ "$rc" = 0 ] || [ "$rc" = 24 ] || exit 2
+printf '%s\n' "$listed" | grep -q -v -e '/$' -e '^$'
+SH
+    return ( 'sh', '-c', $script, 'salvage-gap', $remote, @patterns );
+}
+
 =head2 salvage_path(%args)
 
 Fetches C<remote> from C<guest>, a L<Trog::Guest>, into C<destination>, as
 root, and says whether the salvage lost state.  C<exclude> lists what stays on
-the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<recipe>, C<host>
+the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<hide> lists what
+does not come down, and what our copy then no longer has: see C<kept_hide> in
+L<Provisioner::Recipe>.  C<recipe>, C<host>
 and C<user> name the recipe, the guest and the user for the message.
 
 C<destination> mirrors the path on the guest.  A file that the guest no longer
@@ -2163,10 +2198,12 @@ nothing from a guest that did not change.  It counts files, not directories,
 because a fetch that cannot read makes the directories anyway.  A symlink
 counts, and is not followed, because it can point anywhere.
 
-An empty destination has three causes.  The path is not on the guest, or it is
-empty, or it holds files that did not come down.  Only the last one is
-alarming.  The guest is asked as root, because only the service can open the
-path.
+An empty destination has three causes.  The path is not on the guest, or it
+holds nothing that the fetch takes, or it holds files that did not come down.
+Only the last one is alarming.  The guest is asked as root, because only the
+service can open the path.  It is asked with the C<exclude> and C<hide> of the
+fetch, so a tree that holds only a skipped key and a kept database, as a new
+homeserver does, is not a fetch that failed.  See C<salvage_gap_question>.
 
     my $gap = salvage_path(%args);
 
@@ -2186,6 +2223,9 @@ sub salvage_path (%args) {
 
         # Left on the live guest, not fetched and then deleted.
         exclude => $args{exclude} // [],
+
+        # Not fetched, and our copy moves out as if the guest had dropped it.
+        ( @{ $args{hide} // [] } ? ( hide => $args{hide} ) : () ),
 
         deleted_to => $args{deleted_to},
 
@@ -2226,12 +2266,7 @@ sub salvage_path (%args) {
     # data target would give the new guest a path that the old one did not have.
     remove_tree($made) if defined $made;
 
-    # The path as an argument, because run_sudo escapes each one.  find prints
-    # nothing for an absent path, so one question covers both quiet causes.
-    my $rc = $args{guest}->run_sudo(
-        'sh',          '-c', 'test -n "$(find "$1" -type f -print -quit 2>/dev/null)"',
-        'salvage-gap', $args{remote},
-    );
+    my $rc = $args{guest}->run_sudo( salvage_gap_question( $args{remote}, @{ $args{exclude} // [] }, @{ $args{hide} // [] } ) );
 
     my %gap = ( recipe => $args{recipe}, remote => $args{remote} );
 
