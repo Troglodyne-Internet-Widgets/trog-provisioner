@@ -22,12 +22,14 @@ chown [% user %]: '[% install_dir %]/[% domain %]/.gitconfig'
 chown -R [% user %]:www-data '[% install_dir %]/[% domain %]/www'
 chown -R [% user %]:www-data '[% install_dir %]/[% domain %]/run'
 chown -R [% user %]: '[% install_dir %]/[% domain %]/log'
-ln -s [% install_dir %]/[% domain %]/service/tpsgi.service /usr/lib/systemd/system/[% domain %].service
 [%# PATH gets the perl that the perl recipe built, for starman, and the
     checkout, for build_service.  The task finds that perl when it runs,
     because the perl does not exist yet when this line is queued.  The
     backslash keeps the substitution out of the shell that queues the line. -%]
 [% script_dir %]/queue_postrun_task "PATH=\$$(ls -d /opt/perl5/*/bin 2>/dev/null | tail -n1):[% install_dir %]/[% domain %]/bin:$$PATH build_service [% domain %]"
+[%# The link comes after build_service, which writes the file that it points
+    at.  See THE UNIT in Provisioner::Recipe::tpsgi. -%]
+[% script_dir %]/queue_postrun_task ln -sfn '[% install_dir %]/[% domain %]/service/tpsgi.service' '/usr/lib/systemd/system/[% domain %].service'
 [% script_dir %]/queue_postrun_task systemctl daemon-reload
 [% script_dir %]/queue_postrun_task systemctl enable [% domain %]
 [% script_dir %]/queue_postrun_task systemctl start [% domain %]
