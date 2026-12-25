@@ -21,4 +21,10 @@ use Test::More;
 }
 [% END -%]
 
+{
+    # Provisioner::Recipe::hardening says why.  No unit, so no timer starts it.
+    my $units = `systemctl list-unit-files --no-legend fwupd.service fwupd-refresh.timer 2>&1`;
+    is( $units, q{}, 'no fwupd probes the devices of the guest' ) or diag $units;
+}
+
 done_testing();

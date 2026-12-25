@@ -2,3 +2,6 @@
 install -o root -g root -m 0644 hardening_sysctl.conf /etc/sysctl.d/60-hardening.conf
 sysctl -p /etc/sysctl.d/60-hardening.conf
 install -o root -g root -m 0644 hardening_modprobe.conf /etc/modprobe.d/hardening.conf
+[%# The image ships fwupd, so the pin of dep_conflicts alone leaves it.  apt
+    exits 0 when the package is not there. -%]
+[% packager_remove_invocation | mark_raw %] --autoremove fwupd

@@ -9,6 +9,7 @@ AIO
 AVX
 AppArmor
 BACKEND
+BPF
 BackPAN
 CHANGEME
 CHECKSUMS
@@ -23,6 +24,7 @@ Checksumming
 Configd
 Crons
 CryptX
+DCCP
 DCV
 DDL
 DHCP
@@ -44,6 +46,7 @@ Filesystem
 GDM
 GECOS
 GiB
+fwupd
 gofmt
 Gogs
 Grafana
@@ -51,6 +54,7 @@ GraphQL
 gRPC
 HTTPS
 HV
+ICMP
 IMAP
 INI
 IOMMU
@@ -60,8 +64,10 @@ ImageMagick
 InfluxDB
 InfluxQL
 InnoDB
+JIT
 JSON
 KDBX
+KRNL
 KeePass
 KiB
 KVM
@@ -86,6 +92,7 @@ Memoised
 Memoized
 MetaCPAN
 MiB
+NETW
 NIC
 NSS
 NTP
@@ -119,6 +126,7 @@ PyYAML
 RBLs
 RDB
 REACHABILITY
+modprobe
 rebase
 RPC
 RSA
@@ -128,6 +136,7 @@ Roundcube
 RTK
 ruamel
 SATA
+SCTP
 SHA
 SIGALRM
 SIGILLs
@@ -148,12 +157,14 @@ Subclasses
 Subclusters
 Substitutable
 TCP
+TIPC
 TLD
 TLDs
 TLS
 TODO
 TPM
 TPSGI
+TTY
 TXT
 Terraform
 ToS
@@ -279,6 +290,7 @@ dryrun
 DUID
 setuid
 subnets
+udisks
 uid
 virtiofs
 dzil
