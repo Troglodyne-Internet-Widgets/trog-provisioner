@@ -241,6 +241,15 @@ worktree of its own, to leave the main checkout alone, and to remove the
 worktree after its branch merges.  A run of App::Clod already starts in a
 worktree, and the file tells the agent to work there.
 
+=head2 REBOOTS
+
+The recipe installs a reboot check that holds a reboot while any process
+named C<claude> runs on the guest, whoever runs it.  A reboot ends a session in
+the middle of its work.  The check counts a session that waits at its prompt
+too, so a session that nobody closes holds every reboot until somebody closes
+it.  F<reboot_if_needed> logs the hold once an hour, with the count.  See
+Reboot checks in L<Provisioner::Recipe>.
+
 =head2 RTK
 
 L<rtk|https://github.com/rtk-ai/rtk> filters the output of a shell command
@@ -500,8 +509,8 @@ sub cache_classes {
 =head2 $recipe->template_files()
 
 The settings, the settings of the restricted agent, the two scripts of tmux
-and of the status line, the configuration of tmux, and the rule about
-worktrees, the same on every guest.
+and of the status line, the configuration of tmux, the rule about worktrees,
+the same on every guest, and the reboot check.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -518,6 +527,7 @@ sub template_files {
         'claude.statusline.sh.tt'            => 'claude-statusline',
         'claude.tmux.conf.tt'                => 'claude.tmux.conf',
         'claude.WORKTREES.md.tt'             => 'claude.WORKTREES.md',
+        'claude.reboot-check.tt'             => 'claude-reboot-check',
     );
 }
 
