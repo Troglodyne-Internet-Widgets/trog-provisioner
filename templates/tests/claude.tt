@@ -223,4 +223,6 @@ SKIP: {
 }
 [% END %]
 
+[% INCLUDE "files/reboot_check.test.tt" WITH name = "claude-" _ domain, reason = "^claude sessions running: [0-9]+$", may_pass = 1 %]
+
 done_testing();

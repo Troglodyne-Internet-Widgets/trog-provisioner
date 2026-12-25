@@ -713,4 +713,39 @@ subtest 'the status line' => sub {
 
 Test::NoWarnings::had_no_warnings();
 
+# The check asks pgrep for the count, so a fake pgrep, first on the PATH,
+# answers with FAKE_COUNT, and fails unless it is asked for processes named
+# claude.
+subtest 'a running session holds the reboot' => sub {
+    my %files = recipe()->template_files();
+    is( $files{'claude.reboot-check.tt'}, 'claude-reboot-check', 'the recipe renders the check into the configuration directory' );
+    my $install = "install -D -o root -g root -m 0755 claude-reboot-check /etc/provisioner/reboot-checks.d/claude-agent.test.test\n";
+    ok( index( recipe()->render(%G), $install ) >= 0, 'and the fragment installs it for root, named for the domain' );
+
+    my $dir = tempdir( CLEANUP => 1 );
+    File::Path::make_path("$dir/bin");
+    my $write = sub {
+        my ( $file, $text ) = @_;
+        open( my $fh, '>', $file ) or die "$file: $!";
+        print {$fh} $text;
+        close $fh or die "$file: $!";
+        chmod 0755, $file or die "$file: $!";
+    };
+    $write->( "$dir/bin/pgrep", qq{#!/bin/sh\n[ "\$*" = '-cx claude' ] || exit 2\necho "\$FAKE_COUNT"\n[ "\$FAKE_COUNT" -gt 0 ]\n} );
+    $write->( "$dir/check",     recipe()->render_file( 'files/claude.reboot-check.tt', %G ) );
+
+    my $ask = sub {
+        my ($count) = @_;
+        local $ENV{PATH}       = "$dir/bin:$ENV{PATH}";
+        local $ENV{FAKE_COUNT} = $count;
+        IPC::Run3::run3( ["$dir/check"], \undef, \my $out, \my $err );
+        my $status = $? >> 8;
+        is( $err, q{}, 'it writes nothing to stderr' );
+        chomp $out;
+        return [ $status, $out ];
+    };
+    is_deeply( $ask->(0), [ 0, q{} ],                          'with no session, it says yes' );
+    is_deeply( $ask->(2), [ 1, 'claude sessions running: 2' ], 'with two, it holds the reboot and says how many' );
+};
+
 done_testing();
