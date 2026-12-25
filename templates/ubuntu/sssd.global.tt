@@ -18,6 +18,11 @@ install -m 0644 -o root -g root sssd.sshd.conf /etc/ssh/sshd_config.d/50-sssd.co
 visudo -cf sssd.sudoers
 install -m 0440 -o root -g root sssd.sudoers /etc/sudoers.d/sssd
 
+# sssd starts the responders that services in sssd.conf names, so their
+# sockets go off, or each one fails at every start of sssd.
+systemctl disable sssd-nss.socket sssd-pam.socket sssd-pam-priv.socket sssd-ssh.socket
+systemctl reset-failed sssd-nss.socket sssd-pam.socket sssd-pam-priv.socket sssd-ssh.socket; /bin/true
+
 [% script_dir %]/queue_postrun_task systemctl enable sssd
 [% script_dir %]/queue_postrun_task systemctl restart sssd
 [% script_dir %]/queue_postrun_task systemctl try-reload-or-restart ssh
