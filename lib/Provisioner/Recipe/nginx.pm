@@ -100,8 +100,12 @@ C<X-Forwarded-For>.  Its listeners
 on 443 and 80 stay as they are for the LAN.  A vhost that no public name names
 does not listen for the proxy at all, and a name that no vhost claims on those
 ports gets no answer.  The ufw application profile C<nginx-proxy> opens the two
-ports.  They listen on IPv4 only, because the proxy reaches the guest through
-the IPv4 tunnel of openvpn, so they need nothing from a guest that turns IPv6
+ports to the networks of C<proxy_from> alone, through its file in
+F</etc/ufw/ingress.d>.  A client anywhere else has no PROXY header to send on
+8443, so it only fills the error log, and on 8080 it would reach the vhost past
+the bans of the relay.  See F<scripts/setup-ufw-rules>.  The two ports listen
+on IPv4 only, because the proxy reaches the guest through the IPv4 tunnel of
+openvpn, so they need nothing from a guest that turns IPv6
 off.
 
 A public name inside the zone of the domain joins the names that this recipe
