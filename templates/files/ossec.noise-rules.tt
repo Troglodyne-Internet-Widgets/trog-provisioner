@@ -1,0 +1,40 @@
+<!-- The lines that rule 1002 of the package takes for a fault, and that are
+     not one.  1002 raises an alert for any line with a word such as "error"
+     or "failed" in it, from any program.  Each rule here is a child of 1002
+     at level 0, so it takes such a line and raises nothing.  It names the
+     program and the form of the line, so that a real error of the same
+     program still raises 1002.  Provisioner::Recipe::ossec has the whole
+     account. -->
+<group name="noise,">
+
+  <!-- The periodic statistics of pdns-recursor.  One of the counters is
+       named failed-host-entries. -->
+  <rule id="100200" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^pdns[-_]recursor$</program_name_pcre2>
+    <pcre2>^msg="Periodic statistics report" subsystem="stats" </pcre2>
+    <description>pdns-recursor reported its statistics, which count failed hosts.</description>
+  </rule>
+
+  <!-- The timer of update-notifier starts and stops a service whose
+       description is "Download data for packages that failed at package
+       install time".  A failure of that service starts with other words. -->
+  <rule id="100201" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^systemd$</program_name_pcre2>
+    <pcre2>^(?:Starting|Started|Finished|Stopping|Stopped) update-notifier-download\.(?:service|timer) - Download data for packages that failed at package install time\.*$</pcre2>
+    <description>update-notifier-download started or stopped, and its description says failed.</description>
+  </rule>
+
+  <!-- The findings of Lynis, which scripts/lynis_audit sends with the tag
+       lynis, and which the dashboard of Provisioner::Recipe::grafanalynis
+       shows: each of its warnings and suggestions.  Its summary names no
+       fault. -->
+  <rule id="100202" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^lynis$</program_name_pcre2>
+    <pcre2>^(?:(?:warning|suggestion) [A-Z0-9]+-[0-9]+: )</pcre2>
+    <description>A finding of Lynis, which its dashboard shows.</description>
+  </rule>
+
+</group>

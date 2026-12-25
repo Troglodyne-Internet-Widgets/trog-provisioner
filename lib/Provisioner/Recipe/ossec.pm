@@ -179,6 +179,31 @@ package, which takes a change without an alert, and marks it to end when that
 scan completes.  The manager then raises alerts from the second scan on.
 F<ossec-agent-revoke> removes the marker of an agent that never scanned.
 
+=head2 The lines that are not faults
+
+Rule 1002 of the package raises an alert for any line with a word such as
+C<error> or C<failed> in it, from any program.  Some programs of the fleet
+write such a word in lines that report no fault.  F<noise_rules.xml> has a rule
+for each, a child of 1002 at level 0, so that the line raises nothing.  The
+configuration adds it after F<watchers_rules.xml>.
+
+=over 4
+
+=item * The periodic statistics of pdns-recursor, because one counter is
+named C<failed-host-entries>.
+
+=item * The start and the stop of C<update-notifier-download>, whose
+description says "packages that failed at package install time".
+
+=item * The warnings and the suggestions of L<Provisioner::Recipe::lynis>,
+which L<Provisioner::Recipe::grafanalynis> shows on its dashboard.
+
+=back
+
+Each rule names the program and the form of its line, and not only a word.
+A line of the same program in another form is still an alert of 1002, such as
+an error of pdns-recursor, or C<update-notifier-download> that failed to start.
+
 =head2 The package comes from Atomicorp
 
 OSSEC is not in the Ubuntu archive.  Atomicorp, who maintain OSSEC, publish
@@ -522,7 +547,8 @@ sub cache_classes {
 
 =head2 $recipe->template_files()
 
-The configuration of the manager, its rules for the log watchers, the scripts
+The configuration of the manager, its rules for the log watchers and for the
+lines that are not faults, the scripts
 that issue and revoke the keys of the agents, and the firewall profile for the
 agents.
 
@@ -537,6 +563,7 @@ sub template_files {
     return (
         'ossec.conf.tt'            => 'ossec.conf',
         'ossec.rules.tt'           => 'watchers_rules.xml',
+        'ossec.noise-rules.tt'     => 'noise_rules.xml',
         'ossec.agent-key.tt'       => 'ossec-agent-key',
         'ossec.agent-revoke.tt'    => 'ossec-agent-revoke',
         'ossec.ufw.conf.tt'        => 'ossec_ufw.conf',

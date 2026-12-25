@@ -4,6 +4,7 @@ use 5.041;
 use strict;
 use warnings FATAL => 'all';
 use re '/aasx';
+no autovivification;
 
 =head1 NAME
 
@@ -175,6 +176,34 @@ subtest 'watches' => sub {
 
     $conf = { 'logs.test.test' => {%collector}, 'guest.test.test' => {} };
     is( 'Provisioner::Recipe::ossec'->watches('guest.test.test'), 0, 'nor one that ships nowhere' );
+};
+
+# The guest test proves the same with ossec-logtest.  This one reads the
+# patterns with perl, which reads these as PCRE2 does, so a pattern that no
+# longer takes its line fails before a guest is built.
+subtest 'each rule of the lines that are not faults silences one form of line of one program' => sub {
+    my $xml   = read_text( Provisioner::Cookbook->template_dir . '/files/ossec.noise-rules.tt' );
+    my %rules = map { m/\A\s*id="(\d+)"\s+level="(\d+)">(.*)\z/s ? ( $1 => { level => $2, body => $3 } ) : () } $xml =~ m{<rule([^>]*>.*?)</rule>}gs;
+    is_deeply( [ sort keys %rules ], [qw{100200 100201 100202}], 'a rule for pdns-recursor, update-notifier-download and lynis' );
+
+    my %cases = (
+        100200 => [ 'pdns-recursor', 'msg="Periodic statistics report" subsystem="stats" failed-host-entries="0"',                                  'msg="Failed to update the security status" prio="Error"' ],
+        100201 => [ 'systemd',       'Finished update-notifier-download.service - Download data for packages that failed at package install time.', 'Failed to start update-notifier-download.service - Download data for packages that failed at package install time.' ],
+        100202 => [ 'lynis',         'suggestion HTTP-6714: Check your nginx error_log statements',                                                 'Fatal error: the report file could not be written' ],
+    );
+    foreach my $id ( sort keys %rules ) {
+        my $body = $rules{$id}{body};
+        is( $rules{$id}{level}, 0, "$id raises nothing" );
+        like( $body, qr{<if_sid>1002</if_sid>}, "$id is a child of 1002, so it takes only what 1002 takes" );
+        my ($program) = $body =~ m{<program_name_pcre2>([^<]+)</program_name_pcre2>};
+        my ($form)    = $body =~ m{<pcre2>([^<]+)</pcre2>};
+        ok( defined $program && defined $form, "$id names a program and the form of its line" ) or next;
+
+        my ( $name, $noise, $fault ) = @{ $cases{$id} };
+        like( $name,  qr/(?^:$program)/, "$id names $name" );
+        like( $noise, qr/(?^:$form)/,    "$id takes the line that is not a fault" );
+        unlike( $fault, qr/(?^:$form)/, "and leaves an error of $name to 1002" );
+    }
 };
 
 subtest 'manager_of' => sub {

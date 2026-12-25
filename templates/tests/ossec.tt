@@ -38,14 +38,14 @@ sub conf {
     return $xml;
 }
 
-subtest 'configd makes ossec.conf, with the rule files of the package in its order, and the rules of the watchers last' => sub {
+subtest 'configd makes ossec.conf, with the rule files of the package in its order, and the rules of this recipe last' => sub {
     my %includes;
     foreach my $file (qw{ossec.conf.d/00-original ossec.conf}) {
         my ($rules) = conf($file) =~ m{<rules>(.*?)</rules>}s;
         $includes{$file} = [ ( $rules // q{} ) =~ m{<include>([^<]+)</include>}g ];
     }
     ok( scalar @{ $includes{'ossec.conf.d/00-original'} }, 'the file of the package is the first fragment, with its list' ) or return;
-    is_deeply( $includes{'ossec.conf'}, [ @{ $includes{'ossec.conf.d/00-original'} }, 'watchers_rules.xml' ], 'and the file that the manager reads has the same list, then the rules of the watchers' );
+    is_deeply( $includes{'ossec.conf'}, [ @{ $includes{'ossec.conf.d/00-original'} }, 'watchers_rules.xml', 'noise_rules.xml' ], 'and the file that the manager reads has the same list, then the rules of the watchers and of the lines that are not faults' );
 
     my $dropins = `systemctl show ossec -p DropInPaths --value 2>&1`;
     like( $dropins, qr{configd}, 'configd makes it again each time the manager starts' ) or diag $dropins;
@@ -128,6 +128,36 @@ subtest 'the manager listens for agents, and issues and revokes their keys' => s
     $keys = do { local ( @ARGV, $/ ) = '/var/ossec/etc/client.keys'; <> } // q{};
     ok( $keys !~ m/^\d+ \Q$agent\E /m, 'and removes the agent' ) or diag $names->($keys);
     ok( !-e "/var/ossec/queue/syscheck/.($agent) any.maint", 'and its FIM maintenance, which a scan never ended' );
+};
+
+# Each rule of noise_rules.xml takes the line that it is for, and leaves a line
+# of the same program in another form to rule 1002.  The lines are of the forms
+# that the fleet sends.  ossec-logtest reads the rules that the manager reads.
+subtest 'a line that is not a fault raises nothing, and an error of the same program still does' => sub {
+    my @cases = (
+        [ 100200, 'pdns-recursor[1]: msg="Periodic statistics report" subsystem="stats" level="0" prio="Info" tid="0" edns-entries="31" failed-host-entries="0" throttle-entries="0"' ],
+        [ 1002,   'pdns-recursor[1]: msg="Failed to update the security status" subsystem="housekeeping" level="0" prio="Error" error="timeout"' ],
+        [ 1002,   'other[1]: msg="Periodic statistics report" subsystem="stats" failed-host-entries="0"' ],
+        [ 100201, 'systemd[1]: Starting update-notifier-download.service - Download data for packages that failed at package install time...' ],
+        [ 100201, 'systemd[1]: Finished update-notifier-download.service - Download data for packages that failed at package install time.' ],
+        [ 100201, 'systemd[1]: Stopped update-notifier-download.timer - Download data for packages that failed at package install time.' ],
+        [ 1002,   'systemd[1]: Failed to start update-notifier-download.service - Download data for packages that failed at package install time.' ],
+        [ 1002,   q{systemd[1]: update-notifier-download.service: Failed with result 'exit-code'.} ],
+        [ 100202, 'lynis: suggestion HTTP-6714: Check your nginx error_log statements' ],
+        [ 100202, 'lynis: warning AUTH-9216: grpck binary found errors in one or more group files' ],
+        [ 1002,   'lynis: Fatal error: the report file could not be written' ],
+    );
+    foreach my $case (@cases) {
+        my ( $want, $line ) = @$case;
+        my $in = "/tmp/ossec-noise-$$.log";
+        open( my $fh, '>', $in ) or return fail("$in: $!");
+        print {$fh} "2026-01-01T00:00:00+00:00 noise.test.test $line\n";
+        close($fh);
+        my $out = `/var/ossec/bin/ossec-logtest < $in 2>&1`;
+        unlink $in;
+        my ($rule) = $out =~ m/Rule id: '(\d+)'/;
+        is( $rule // q{}, $want, "rule $want takes: $line" ) or diag $out;
+    }
 };
 
 # What segfaults.sh mailed: the line of a guest goes through the collector to

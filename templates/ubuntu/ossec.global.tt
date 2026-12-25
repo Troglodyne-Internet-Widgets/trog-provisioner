@@ -9,6 +9,7 @@
 install -d -m 0750 -o root -g ossec /var/ossec/etc/ossec.conf.d
 install -m 0640 -o root -g ossec ossec.conf /var/ossec/etc/ossec.conf.d/50-ossec
 install -m 0640 -o root -g ossec watchers_rules.xml /var/ossec/rules/watchers_rules.xml
+install -m 0640 -o root -g ossec noise_rules.xml /var/ossec/rules/noise_rules.xml
 [%# bin/provision runs these over ssh, to issue and revoke the keys of the
     agents.  See issue_grant in Provisioner::Recipe::ossec. -%]
 install -m 0700 -o root -g root ossec-agent-key /usr/local/sbin/ossec-agent-key
