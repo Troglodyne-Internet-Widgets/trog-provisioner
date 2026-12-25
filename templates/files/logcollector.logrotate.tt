@@ -7,7 +7,9 @@
 [% END -%]
     missingok
     notifempty
-    create 0640 root adm
+[%# Owned by syslog, the user that rsyslog runs as, because group adm can only
+    read.  Provisioner::Recipe::logcollector has the whole account. -%]
+    create 0640 syslog adm
     sharedscripts
 [%# This tells rsyslog to reopen its files.  Without it, rsyslog continues to
     write to the renamed file. -%]

@@ -51,6 +51,18 @@ subtest 'rotation is configured and logrotate will read it' => sub {
     # rotated".
     my $body = do { open( my $fh, '<', $conf ) or die $!; local $/; <$fh> };
     like( $body, qr{postrotate\s+/usr/lib/rsyslog/rsyslog-rotate}s, 'and rotation signals rsyslog, so it reopens the files it was writing' );
+
+    # logrotate makes the new file, and rsyslog then reopens it.  A file that
+    # rsyslog cannot write loses every message for its sender after the first
+    # rotation.  The test reads the configuration rather than rotating, because
+    # this test also runs on a collector in service, and a forced rotation
+    # there spends one of the rotations that it keeps.
+    chomp( my $runs_as = `ps -o user= -C rsyslogd 2>/dev/null | head -1` );
+    my ( $mode, $owner, $group ) = $body =~ m/^\s*create\s+([0-7]+)\s+(\S+)\s+(\S+)\s*$/m;
+    ok( defined $mode, 'rotation says who owns the file that it creates' ) or return;
+    my $member   = grep { $_ eq $runs_as } split( m/\s+/, ( getgrnam($group) )[3] // q{} );
+    my $writable = ( $owner eq $runs_as && oct($mode) & 0200 ) || ( $member && oct($mode) & 020 );
+    ok( $writable, "rsyslog, as $runs_as, can write the file that rotation creates as $owner:$group $mode" );
 };
 
 # The full path on one machine: a message goes over the port, through the

@@ -113,6 +113,12 @@ the port does enter it.  The guest test sends one to test the full path.
 The logrotate configuration ends with a C<postrotate> that signals rsyslog.  This
 makes rsyslog reopen the files that logrotate moved.
 
+logrotate creates the new file before the signal, so rsyslog opens a file that
+logrotate made.  So C<create> names C<syslog> as the owner, the user that rsyslog
+runs as.  Group C<adm> can only read, so a file that root owns is a file that
+rsyslog cannot write.  It reports C<open error: Permission denied> to its own
+log, and loses each message for that sender until the file is removed.
+
 =head2 It wants a guest of its own
 
 This is not a requirement, but know it.  The collector listens on a privileged
