@@ -1,0 +1,25 @@
+[%# The part of a guest test that tests a rule of logrotate.  Include it with
+    conf, the file of the rule in /etc/logrotate.d, and log, a path that the
+    rule must rotate, or the directory of the logs that it rotates.
+
+    It asks logrotate about /etc/logrotate.conf, as the nightly run does, and
+    not about the rule alone.  logrotate skips a rule that root does not own,
+    or that another user can change, and it says so only in its debug output.
+    The su of /etc/logrotate.conf is what lets logrotate rotate a log in
+    /var/log, which the group syslog can write.  A rule read alone does not
+    get it, so logrotate refuses every log in /var/log. -%]
+{
+    my $conf = '[% conf %]';
+    my $log  = '[% log %]';
+    ok( -f $conf, "the logrotate rule $conf is installed" );
+    my @st = stat $conf;
+    is( $st[4] // -1, 0, 'and root owns it' );
+    is( ( $st[2] // 0 ) & 022, 0, 'and only root can change it' );
+
+    my ($name) = $conf =~ m{([^/]+)\z};
+    my $debug = `logrotate -d /etc/logrotate.conf 2>&1`;
+    unlike( $debug, qr/Ignoring \Q$name\E\b/, 'logrotate does not ignore it' ) or diag $debug;
+    like( $debug, qr/^rotating\ pattern:\ [^\n]*\Q$log\E/m, "and it rotates $log" ) or diag $debug;
+    my @complaints = grep { m/error:/i && m/\Q$log\E/ } split m/\n/, $debug;
+    is_deeply( \@complaints, [], 'and finds nothing to complain about in it' ) or diag $debug;
+}

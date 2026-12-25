@@ -42,22 +42,7 @@ ok(-d '/var/log/rsyncd', 'the log directory exists');
 ok(-w '/var/log/rsyncd', 'and is writable');
 
 # Without rotation, the log fills the disk.
-my $rotate = '/etc/logrotate.d/rsyncd-backup';
-ok(-f $rotate, 'a logrotate config for it is installed');
-
-# See backup.global.tt for why the owner and mode matter.
-my @st = stat $rotate;
-is(scalar getpwuid($st[4] // -1), 'root', 'and is owned by root');
-is($st[2] & 022, 0, 'and is not group or world writable');
-
-# The real question: logrotate reads the file and understands what it finds.
-my $debug = `logrotate -d $rotate 2>&1`;
-unlike($debug, qr/Ignoring/, 'logrotate does not ignore it') or diag $debug;
-# Ignore errors about the state file of logrotate.  A run as a user other
-# than root always gets one.
-my @complaints = grep { m/error:/i && !m/state file/i } split m/\n/, $debug;
-is_deeply(\@complaints, [], 'and finds nothing to complain about in it') or diag $debug;
-like($debug, qr{/var/log/rsyncd/}, 'and it is the rsyncd log it rotates') or diag $debug;
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/rsyncd-backup", log = "/var/log/rsyncd/" %]
 
 [% INCLUDE "files/reboot_check.test.tt" WITH name = "backup-" _ domain %]
 
