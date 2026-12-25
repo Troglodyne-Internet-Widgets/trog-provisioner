@@ -21,12 +21,15 @@ install -m 0644 -o root -g root mail_spamassassin.cf /etc/spamassassin/60-trog-m
     well, so that a new guest does not score with the rules of the package for
     a day.  sa-update exits 0 when it updated and 1 when there was nothing to
     update; any other status is a failure.  Egress is port 80, 443 and 53, which
-    the APT profile of ufw opens for every guest. -%]
+    the APT profile of ufw opens for every guest.  The update here runs as
+    debian-spamd, with the keys and the clean environment that the timer gives
+    it, because the directory of the rules belongs to whoever made it.  Made by
+    root, it stays closed to the timer, and the rules never change again. -%]
 install -d -m 0755 -o root -g root /etc/systemd/system/spamassassin-maintenance.service.d
 install -m 0644 -o root -g root mail_spamassassin_update.conf /etc/systemd/system/spamassassin-maintenance.service.d/trog-mail.conf
 systemctl daemon-reload
 systemctl enable --now spamassassin-maintenance.timer
-sa-update || test $$? -eq 1
+runuser -u debian-spamd -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sa-update --gpghomedir /var/lib/spamassassin/sa-update-keys || test $$? -eq 1
 install -d -m 0755 -o root -g root /etc/dovecot/sieve
 install -m 0644 -o root -g root junk.sieve /etc/dovecot/sieve/junk.sieve
 sievec /etc/dovecot/sieve/junk.sieve

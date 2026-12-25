@@ -774,6 +774,16 @@ subtest 'the rules are updated every day, and were updated by the build' => sub 
 
     my @rules = glob '/var/lib/spamassassin/*/updates_spamassassin_org/*.cf';
     ok( scalar @rules, 'sa-update ran during the build, and left its rules in /var/lib/spamassassin' ) or diag `ls -R /var/lib/spamassassin 2>&1`;
+
+    # The timer runs sa-update as debian-spamd.  A directory of the rules that
+    # another account owns is one that the timer cannot write, so every later
+    # update fails with "could not find working mirror".
+    my @dirs = grep { -d } glob '/var/lib/spamassassin/[0-9]* /var/lib/spamassassin/*/updates_spamassassin_org';
+    ok( scalar @dirs, 'the directories of the rules are there' );
+    for my $dir (@dirs) {
+        my $owner = getpwuid( ( stat $dir )[4] ) // 'nobody';
+        is( $owner, 'debian-spamd', "$dir belongs to debian-spamd, as whom the timer updates the rules" );
+    }
 };
 
 # SpamAssassin asks one resolver.  URIBL answers 127.0.0.14 for its test point
