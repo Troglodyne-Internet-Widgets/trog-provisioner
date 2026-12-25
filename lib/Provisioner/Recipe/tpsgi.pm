@@ -50,6 +50,18 @@ C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.
 The checkout is the head of the default branch of tPSGI.  You cannot choose a
 commit.
 
+=head2 THE UNIT
+
+The unit of the service is F<service/tpsgi.service> in the checkout.
+C<build_service> of tPSGI writes it in the postrun, because it needs the perl
+that the C<perl> recipe builds.  Git ignores the file, so a new checkout has
+none.  The link F</usr/lib/systemd/system/$domain.service> is made in the
+postrun too, after C<build_service>.  systemd reads every link in that
+directory at each C<daemon-reload>, and a link to a file that is not there
+yet makes it log C<Failed to open> for the unit.  Recipes that come earlier
+in the postrun, such as C<tcms>, reload systemd and start units that want
+this one.  The guest test asks the journal of the boot for that message.
+
 tPSGI declares the system packages that it needs under C<x_system_packages> in
 the F<metamerge.yml> of its repository.  C<deps> of the subclass for a
 distribution installs those that C<master> declares, with
