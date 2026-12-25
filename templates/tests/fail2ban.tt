@@ -28,4 +28,15 @@ foreach my $jail (sort 'sshd', qw{[% FOR name IN jails.keys().sort() %] [% name 
     like($actions, qr/\bufw\b/, "and bans through ufw") or diag $actions;
 }
 
+# The fragments queue a restart each, and the postrun runs them one after the
+# other.  The second stops the server that the first started, which works only
+# when the first waited for the server to answer.
+my $since = time;
+system('systemctl restart fail2ban && systemctl restart fail2ban');
+my $journal = `journalctl -u fail2ban --since \@$since --no-pager -o cat 2>&1`;
+unlike($journal, qr/Control process exited|Failed with result/, 'a restart right after a restart stops the server cleanly') or diag $journal;
+$status = `systemctl is-active fail2ban 2>/dev/null`;
+chomp $status;
+is($status, 'active', 'and fail2ban runs after it');
+
 done_testing();

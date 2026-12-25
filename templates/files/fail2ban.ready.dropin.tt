@@ -1,0 +1,8 @@
+[%# A start of fail2ban is done when its server answers on the socket, and
+    not when the server process starts.  Without this, a restart that comes
+    soon after another runs fail2ban-client stop before the new server has
+    made its socket, and the unit fails.  See DESCRIPTION in
+    Provisioner::Recipe::fail2ban.  The start timeout of systemd bounds the
+    wait. -%]
+[Service]
+ExecStartPost=/bin/sh -c 'until /usr/bin/fail2ban-client ping >/dev/null 2>&1; do sleep 0.1; done'
