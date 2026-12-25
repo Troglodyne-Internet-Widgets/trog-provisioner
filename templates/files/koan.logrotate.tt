@@ -1,0 +1,1 @@
+[% INCLUDE "files/logrotate.tt" WITH log = install_dir _ "/" _ domain _ "/koan/logs/run.log " _ install_dir _ "/" _ domain _ "/koan/logs/awake.log", copytruncate = 1 %]

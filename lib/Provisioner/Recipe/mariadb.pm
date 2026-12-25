@@ -139,7 +139,8 @@ sub enrich {
 =head2 template_files()
 
 The SQL that secures the server, the drop-in of the server, the C<.my.cnf>
-files, and the backup and restore scripts with the cron file of the backup.
+files, and the backup and restore scripts with the cron file of the backup and
+the logrotate rule of its log.
 It ignores the loaded recipes that the caller passes.
 
 Returns a map from each template to the file that it renders, as a list of
@@ -159,6 +160,7 @@ sub template_files {
         'mariadb.client.service.cnf.tt' => 'mariadb-client-service.cnf',
         'mariadb.backup.sh.tt'          => 'mariadb-backup.sh',
         'mariadb.backup.cron.tt'        => 'mariadb-backup.cron',
+        'mariadb.backup.logrotate.tt'   => 'mariadb-backup.logrotate',
         'mariadb.restore.sh.tt'         => 'mariadb-restore.sh',
     );
 }

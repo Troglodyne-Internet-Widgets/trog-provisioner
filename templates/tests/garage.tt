@@ -69,4 +69,7 @@ foreach my $what (sort keys %garage_dirs) {
     }
 }
 
+# The nightly snapshot appends to its log.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/garage-snapshot", log = "/var/log/garage-snapshot.log" %]
+
 done_testing();

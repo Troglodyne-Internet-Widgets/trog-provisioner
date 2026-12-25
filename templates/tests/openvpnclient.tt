@@ -83,4 +83,7 @@ isnt($remote // q{}, '[% ipmap.$server %]', '[% server %], which the tunnel conn
 [% END -%]
 # Nothing is salvaged off this guest.  Provisioner::Recipe::openvpnclient says why.
 
+# The tunnel appends to its log for as long as it runs.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/openvpn-client-[% domain %]", log = "/var/log/openvpn/openvpn-client-" _ domain _ ".log" %]
+
 done_testing();

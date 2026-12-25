@@ -1,0 +1,32 @@
+[%# A rule of logrotate for a log that a recipe writes and no package rotates.
+    Include it with log, the path of the log, or several paths with a space
+    between them.  Set copytruncate where the writer keeps the log open and
+    never reopens it, as openvpn and the append: of systemd do.  Set rsyslog
+    where rsyslog writes the log, so that rotation tells rsyslog to reopen it.
+    A job of cron that appends with >> opens the log again on each run, and
+    needs neither.
+
+    Twelve weekly rotations, as the logs of the backups keep.  With no create
+    here, the create of /etc/logrotate.conf gives the new log the owner and the
+    mode of the old one, which is what a writer that is not root needs.
+
+    Install the rule with install -o root -g root -m 0644.  logrotate skips a
+    rule that root does not own, and a file moved out of the payload keeps the
+    owner recorded in the tarball, which is the user who built it. -%]
+[% log %] {
+    rotate 12
+    weekly
+    compress
+    delaycompress
+    missingok
+    notifempty
+[% IF copytruncate -%]
+    copytruncate
+[% END -%]
+[% IF rsyslog -%]
+    sharedscripts
+    postrotate
+        /usr/lib/rsyslog/rsyslog-rotate
+    endscript
+[% END -%]
+}

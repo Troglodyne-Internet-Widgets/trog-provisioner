@@ -184,4 +184,7 @@ like(sql("SHOW GRANTS FOR '$grantee'\@'localhost'"), qr/GRANT SELECT ON `$grante
 system(qq{mariadb -e "DROP DATABASE IF EXISTS $probe; DROP DATABASE IF EXISTS $grantee; DROP USER IF EXISTS '$grantee'\@'localhost'"});
 system("rm -rf $half $accounts");
 
+# The nightly backup appends to its log.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/mariadb-backup", log = "/var/log/mariadb-backup.log" %]
+
 done_testing();

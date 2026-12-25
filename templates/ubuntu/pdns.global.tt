@@ -62,6 +62,7 @@ install -o root -g root -m 0644 pdns-chroot.dropin.conf /etc/systemd/system/pdns
 mkdir -p /var/spool/powerdns/run/pdns/; /bin/true
 chown -R pdns:pdns /var/spool/powerdns/run
 mv 10-powerdns.conf /etc/rsyslog.d/10-powerdns.conf
+install -o root -g root -m 0644 pdns.logrotate /etc/logrotate.d/pdns
 [%# The proxy that other guests reach the API through, one for the guest.  See
     "The API proxy" in Provisioner::Recipe::pdns.  pdns owns the database of
     tokens, because the proxy runs as pdns to reach the API socket, and reads

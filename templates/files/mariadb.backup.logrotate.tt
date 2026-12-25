@@ -1,0 +1,1 @@
+[% INCLUDE "files/logrotate.tt" WITH log = "/var/log/mariadb-backup.log" %]
