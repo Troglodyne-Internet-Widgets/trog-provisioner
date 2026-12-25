@@ -8,6 +8,13 @@ what the code is and how it is written.  This file points at them below.
 Everything else is a recipe, a template that a recipe renders, or a library
 that those three share.
 
+A change to a recipe or a template is not done until it builds on a throwaway
+guest.  That build is part of making the change, not a step of the commit, and
+you have permission for it in advance.  So start it in the background when the
+unit tests pass, without asking.  Do this also when you will not commit yet.
+"A recipe is tested on a guest" below says how, and when you must stop and
+ask.
+
 ## Which skills, and when
 
 The hooks of the perl-slop plugin hold you to the procedure.  They refuse an
@@ -64,7 +71,10 @@ guest that ran a recipe that listens.
 `t/recipes.t` proves that a template renders.  It does not prove that the
 package exists, that the service starts, or that the makefile target succeeds.
 So build a change under `lib/Provisioner/Recipe/` or `templates/` on a guest
-before you commit it.  The `provisioning-recipes` skill says how.
+as soon as its unit tests pass, and before you commit it.  The
+`provisioning-recipes` skill says how.  The skill also names the cases where
+you must stop and ask, such as no passwordless sudo, or a hypervisor that
+needs a credential.  In every other case, build the guest without asking.
 
 After every run, tear the guest down, also after a failure.  If a run ended
 without a teardown, this command finds what it left:
