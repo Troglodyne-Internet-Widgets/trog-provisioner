@@ -72,8 +72,8 @@ subtest 'a destination the pool knows is pinned to its address' => sub {
     # An address, not the name.  The logs that would tell you DNS is broken
     # should not need DNS to arrive.
     like( conf($dir), qr/\Qtarget="192.0.2.9"\E/, 'resolved out of the ip pool' );
-    like( conf($dir), qr/\Qport="514"\E/,         'on the default syslog port' );
-    like( conf($dir), qr/\Qprotocol="tcp"\E/,     'over tcp, which can be checked for' );
+    like( conf($dir), qr/\Qtype="omrelp"\E/,      'over RELP, which the collector acknowledges' );
+    like( conf($dir), qr/\Qport="2514"\E/,        'on the RELP port, not the plain one' );
     like( conf($dir), qr/^\Q*.*\E\s+action/m,     'forwarding everything by default' );
 
     # The collector files a message under the name the sender put in it, and
@@ -115,13 +115,36 @@ subtest 'a destination named as a URL fails the build' => sub {
 subtest 'the three constants that were hardcoded are settings now' => sub {
     my ($dir) = generated( port => 5514, protocol => 'udp', selector => '*.warn;auth,authpriv.*' );
 
-    like( conf($dir), qr/\Qport="5514"\E/,                       'the port' );
-    like( conf($dir), qr/\Qprotocol="udp"\E/,                    'the protocol' );
+    like( conf($dir), qr/\Qtype="omfwd"\E/,   'a plain transport is sent with omfwd' );
+    like( conf($dir), qr/\Qport="5514"\E/,    'to the port' );
+    like( conf($dir), qr/\Qprotocol="udp"\E/, 'the protocol' );
+    unlike( conf($dir), qr/omrelp/, 'and RELP is not loaded for it' );
     like( conf($dir), qr/^\Q*.warn;auth,authpriv.*\E\s+action/m, 'and which facilities are sent at all' );
 };
 
+subtest 'the queue outlives a restart and a long outage' => sub {
+    my ( $dir, $recipe, $vars ) = generated();
+    my $conf = conf($dir);
+
+    # A memory queue is lost when rsyslog stops, and a finite retry count drops
+    # the queue when it runs out.  The disk bound is what makes forever safe.
+    like( $conf, qr/\Qqueue.filename="logshipper"\E/,                  'the queue spills to files of its own' );
+    like( $conf, qr/\Qqueue.spoolDirectory="\/var\/spool\/rsyslog"\E/, 'in the spool of rsyslog' );
+    like( $conf, qr/\Qqueue.saveOnShutdown="on"\E/,                    'and the memory part is written there on a stop' );
+    like( $conf, qr/\Qqueue.maxDiskSpace="512m"\E/,                    'bounded on disk by default' );
+    like( $conf, qr/\Qaction.resumeRetryCount="-1"\E/,                 'so it retries forever rather than discarding the queue' );
+
+    like( conf( ( generated( queue_disk_space => '2g' ) )[0] ), qr/\Qqueue.maxDiskSpace="2g"\E/, 'the bound is a setting' );
+    like( exception { generated( queue_disk_space => '2gb' ) }, qr/queue_disk_space/, 'which refuses a size that rsyslog does not read' );
+    like( exception { generated( queue_disk_space => '0m' ) },  qr/queue_disk_space/, 'or no disk at all' );
+
+    # Ubuntu runs rsyslog as syslog.  A queue file it cannot create leaves the
+    # queue in memory.
+    like( $recipe->render_global(%$vars), qr{install[ ]-d[ ]-o[ ]syslog[ ]-g[ ]adm[ ]-m[ ]0700[ ]/var/spool/rsyslog}, 'and the fragment makes the spool writable by rsyslog' );    ## no critic (RegularExpressions::ProhibitComplexRegexes)
+};
+
 subtest 'the firewall is opened outwards, which is the half a sender needs' => sub {
-    my ( $dir, $recipe, $vars ) = generated( port => 5514 );
+    my ( $dir, $recipe, $vars ) = generated( port => 5514, protocol => 'tcp' );
 
     # These guests default to deny (outgoing), and setup-ufw-rules issues an
     # allow out for every profile in /etc/ufw/applications.d.  Without one
@@ -133,6 +156,10 @@ subtest 'the firewall is opened outwards, which is the half a sender needs' => s
     like( $profile, qr{^ports=5514/tcp$}m, 'naming the port it sends to' );
 
     like( $recipe->render_global(%$vars), qr{/etc/ufw/applications\.d/logshipper}, 'and the fragment installs it' );
+
+    # RELP is tcp on the wire, to its own port.
+    my ($relp) = generated( port => 5514, relp_port => 2600 );
+    like( File::Slurper::read_text("$relp/logshipper_ufw.conf"), qr{^ports=2600/tcp$}m, 'over RELP, the RELP port over tcp' );
 };
 
 subtest 'a guest that would ship to itself ships nowhere' => sub {
@@ -172,7 +199,7 @@ subtest 'machine_wide' => sub {
 
     is_deeply(
         { $recipe->machine_wide( host => 'logs.test.test' ) },
-        { host => 'logs.test.test', port => 514, protocol => 'tcp', selector => '*.*', retry => 100, queue_size => 10000 },
+        { host => 'logs.test.test', port => 514, relp_port => 2514, protocol => 'relp', selector => '*.*', retry => -1, queue_size => 10000, queue_disk_space => '512m' },
         'every setting goes into the one forwarder of the machine, with the defaults of the schema for what is left out'
     );
     is( { $recipe->machine_wide( host => 'logs.test.test', selector => 'auth.*' ) }->{selector}, 'auth.*', 'and what the configuration names' );

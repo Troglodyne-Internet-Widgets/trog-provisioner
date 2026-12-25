@@ -9,12 +9,11 @@ our $TODO;
 # The point of this file is the connection test below.
 #
 # From the guest, a destination that listens and one that does not look the
-# same.  rsyslog queues, retries, suspends the action and discards the messages.
-# It logs nothing about any of it.  Provisioner::Recipe::logshipper has the
-# whole account.
+# same.  rsyslog queues the messages and retries, and logs little about it that a
+# person reads.  Provisioner::Recipe::logshipper has the whole account.
 
 my $target   = '[% target %]';
-my $port     = '[% port %]';
+my $port     = '[% send_port %]';
 my $protocol = '[% protocol %]';
 my $conf     = '/etc/rsyslog.d/10-logshipper.conf';
 
@@ -25,7 +24,12 @@ subtest 'the forwarder is installed and says where it is sending' => sub {
     my $body = do { open( my $fh, '<', $conf ) or die $!; local $/; <$fh> };
     like( $body, qr/\Qtarget="$target"\E/,     'naming the destination it was configured with' );
     like( $body, qr/\Qport="$port"\E/,         'on the configured port' );
+[% IF protocol == 'relp' %]
+    like( $body, qr/\Qtype="omrelp"\E/, 'over RELP' );
+[% ELSE %]
     like( $body, qr/\Qprotocol="$protocol"\E/, 'over the configured protocol' );
+[% END %]
+    like( $body, qr/\Qqueue.saveOnShutdown="on"\E/, 'keeping its queue on disk across a stop' );
     like( $body, qr/^\$RepeatedMsgReduction[ ]off$/m, 'and not merging repeated lines' );
 };
 
@@ -37,6 +41,17 @@ subtest 'rsyslog accepts the configuration' => sub {
     my $out = `rsyslogd -N1 2>&1`;
     unlike( $out, qr/error|could not|unknown|invalid/i, 'rsyslogd -N1 finds nothing to complain about' )
       or diag $out;
+};
+
+subtest 'rsyslog can write its queue to disk' => sub {
+
+    # rsyslog runs as syslog.  It cannot make a queue file in a directory that it
+    # cannot write, and then it keeps the queue in memory, where a reboot loses
+    # it.
+    my $spool = '/var/spool/rsyslog';
+    ok( -d $spool, "$spool exists" ) or return;
+    my $owner = getpwuid( ( stat $spool )[4] );
+    is( $owner, 'syslog', 'and the user rsyslog runs as owns it' );
 };
 
 subtest 'a repeated line is kept every time' => sub {
@@ -74,7 +89,7 @@ subtest 'and something is actually listening at the other end' => sub {
     local $TODO = "$target is built after this guest when a loop of guests puts it later";
     my $sock = IO::Socket::INET->new( PeerAddr => $target, PeerPort => $port, Proto => 'tcp', Timeout => 10 );
     ok( $sock, "$target:$port accepts a connection" )
-      or diag "Could not reach $target:$port -- $!.  If $target is up, this is its listener or a firewall between the two.  rsyslog will queue, retry, suspend and then drop every message, silently, so nothing else on this guest will ever tell you.";
+      or diag "Could not reach $target:$port -- $!.  If $target is up, this is its listener or a firewall between the two.  rsyslog will queue and retry until its queue is full, and then drop every new message, so nothing else on this guest will tell you.";
     close($sock) if $sock;
 [% END %]
 };

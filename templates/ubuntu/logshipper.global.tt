@@ -1,6 +1,10 @@
 [%# A guest that is its own destination installs nothing, and its generated
     file is empty.  See Provisioner::Recipe::logshipper. -%]
 [% IF target -%]
+[%# The spool of the disk queue.  Owned by syslog, because Ubuntu ships
+    PrivDropToUser syslog, and rsyslog cannot write a queue file in a directory
+    that root owns.  Group adm and mode 0700, as the package makes it. -%]
+install -d -o syslog -g adm -m 0700 /var/spool/rsyslog
 install -o root -g root -m 0644 logshipper.conf /etc/rsyslog.d/10-logshipper.conf
 [%# The outbound hole.  These guests deny outgoing traffic by default, and
     setup-ufw-rules issues an allow out for every profile it finds. -%]
@@ -9,7 +13,7 @@ install -o root -g root -m 0644 logshipper_ufw.conf /etc/ufw/applications.d/logs
     runs before the guest tests, so rsyslog restarts before a test asks if the
     destination is reachable. -%]
 [% script_dir %]/queue_postrun_task systemctl restart rsyslog
-echo 'logshipper: forwarding [% selector %] to [% target %]:[% port %] over [% protocol %].'
+echo 'logshipper: forwarding [% selector %] to [% target %]:[% send_port %] over [% protocol %].'
 [% ELSE -%]
 echo 'logshipper: this guest is its own log destination, so it keeps its logs.'
 [% END -%]

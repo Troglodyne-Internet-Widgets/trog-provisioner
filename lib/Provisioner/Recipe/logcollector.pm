@@ -34,6 +34,29 @@ This recipe opens a syslog listener.  It writes the messages that arrive to one
 file for each sending host, and it rotates those files.  The sending half is
 L<Provisioner::Recipe::logshipper>, which you configure separately.
 
+=head2 Two listeners, until every guest speaks RELP
+
+The collector listens for RELP on C<relp_port>, 2514 by default, with
+C<imrelp>.  L<Provisioner::Recipe::logshipper> sends over RELP by default, so
+that a restart of this guest loses no message that was in flight.
+
+It also keeps the plain listener on C<port>, over C<protocol>.  A guest built
+before the shipper spoke RELP still sends plain TCP to 514, and it does so until
+it is built again.  The guests are rebuilt one at a time, so for a while the
+collector gets both.  Both inputs go to the one ruleset, so a message is filed,
+copied and stopped the same way, whichever way it came.
+
+The plain listener can go when no guest sends to it any more.  To find out, look
+for connections to C<port> on the collector, for example with
+C<ss -tn state established '( sport = :514 )'>.  When the list stays empty, take
+the plain input out of this recipe, with its port in the firewall profile and in
+C<rate_limits>.  Until then, a guest whose shipper an operator set to C<tcp> or
+C<udp> also needs it.
+
+C<allowed_senders> limits the plain listener only.  rsyslog has no list of
+allowed senders for RELP without TLS, so only the firewall limits who can send
+over RELP.
+
 =head2 No sender depends on this
 
 No recipe puts C<logcollector> in its C<required_recipes> to ship logs to it.
@@ -115,8 +138,8 @@ makes rsyslog reopen the files that logrotate moved.
 
 =head2 It wants a guest of its own
 
-This is not a requirement, but know it.  The collector listens on a privileged
-port for the full fleet.  Its data grows without limit, in proportion to how much
+This is not a requirement, but know it.  The collector listens on two ports
+for the full fleet, one of them privileged.  Its data grows without limit, in proportion to how much
 the other guests log.  Only C<retain> and C<rotate> limit the size, and only
 C<allowed_senders> limits who can send.
 
@@ -163,13 +186,20 @@ sub args {
                 default     => 514,
                 minimum     => 1,
                 maximum     => 65535,
-                description => 'Port to listen on.  Must match the logshipper port at the other end.',
+                description => 'Port of the plain listener, over protocol.  Must match the logshipper port at the other end.  Kept for the guests built before logshipper sent RELP; see "Two listeners, until every guest speaks RELP".',
+            },
+            relp_port => {
+                type        => 'integer',
+                default     => 2514,
+                minimum     => 1,
+                maximum     => 65535,
+                description => 'Port of the RELP listener.  Must match the logshipper relp_port at the other end.  2514, the port of the examples of rsyslog; RELP has no port of its own from IANA.',
             },
             protocol => {
                 type        => 'string',
                 default     => 'tcp',
                 enum        => [qw{tcp udp both}],
-                description => 'Transport to accept.  tcp by default, matching what logshipper sends.',
+                description => 'Transport of the plain listener on port.  tcp by default, which is what logshipper sent before it sent RELP.',
             },
             log_dir => {
                 type        => 'string',
@@ -197,7 +227,7 @@ sub args {
                 type        => 'array',
                 items       => { type => 'string' },
                 default     => [],
-                description => 'CIDRs allowed to log here, as rsyslog AllowedSender entries.  Empty accepts whatever the firewall let through.',
+                description => 'CIDRs allowed to log to the plain listener, as rsyslog AllowedSender entries.  Empty accepts whatever the firewall let through.  RELP has no such list without TLS, so only the firewall limits the RELP listener.',
             },
             forward => {
                 type => 'array',
@@ -262,13 +292,13 @@ sub required_recipes {
 
 =head2 $recipe->rate_limits(%opts)
 
-Returns a limit of 256 on the configured port and protocol, not on 514.  So a
-collector on a different port gets the limit where it listens.  A busy fleet
-keeps its connections open and does not open one for each message, so this
-limit is generous.  C<port> is 514 and C<protocol> is C<tcp> when C<%opts> does
-not give them.
+Returns a limit of 256 on the configured port and protocol, not on 514, and on
+C<relp_port> over tcp.  So a collector on a different port gets the limit where
+it listens.  A busy fleet keeps its connections open and does not open one for
+each message, so this limit is generous.  C<port> is 514, C<relp_port> is 2514
+and C<protocol> is C<tcp> when C<%opts> does not give them.
 
-    my %limits = $recipe->rate_limits( port => 514, protocol => 'both' );
+    my %limits = $recipe->rate_limits( port => 514, relp_port => 2514, protocol => 'both' );
 
 =cut
 
@@ -277,12 +307,15 @@ sub rate_limits {
 
     # Defaulted here and in args, because required_recipes asks for these
     # limits before validation.
-    my $port = $opts{port}     // 514;
-    my $prot = $opts{protocol} // 'tcp';
+    my $port = $opts{port}      // 514;
+    my $relp = $opts{relp_port} // 2514;
+    my $prot = $opts{protocol}  // 'tcp';
 
-    return ( "$port/udp" => 256 )                     if $prot eq 'udp';
-    return ( $port       => 256, "$port/udp" => 256 ) if $prot eq 'both';
-    return ( $port       => 256 );
+    my %plain =
+        $prot eq 'udp'  ? ( "$port/udp" => 256 )
+      : $prot eq 'both' ? ( $port => 256, "$port/udp" => 256 )
+      :                   ( $port => 256 );
+    return ( %plain, $relp => 256 );
 }
 
 =head2 $recipe->template_files()

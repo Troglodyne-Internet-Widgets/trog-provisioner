@@ -2839,8 +2839,13 @@ subtest 'the two halves of the log path agree about the port' => sub {
     my %ship    = Provisioner::Cookbook->defaults('logshipper');
     my %collect = Provisioner::Cookbook->defaults('logcollector');
 
-    is( $ship{port},     $collect{port},     'logshipper sends where logcollector listens' );
-    is( $ship{protocol}, $collect{protocol}, 'over the transport it is accepting' );
+    is( $ship{relp_port}, $collect{relp_port}, 'logshipper sends RELP where logcollector listens for it' );
+    is( $ship{protocol},  'relp',              'which is what logshipper sends by default' );
+
+    # The plain listener stays for the guests built before logshipper sent
+    # RELP.  A guest set to tcp sends where the collector still accepts it.
+    is( $ship{port},        $collect{port}, 'and a guest set to a plain transport sends where the plain listener is' );
+    is( $collect{protocol}, 'tcp',          'which accepts tcp, what logshipper sent before RELP' );
 };
 
 subtest 'the two halves of the dashboard agree about the datasource' => sub {

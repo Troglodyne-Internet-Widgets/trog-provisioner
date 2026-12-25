@@ -1,6 +1,6 @@
 [%# The rsyslog forwarder for this guest.  Provisioner::Recipe::logshipper
-    explains how the destination is chosen, and why the guest test opens a
-    socket to it.
+    explains how the destination is chosen, why it is RELP, why the queue is on
+    disk, and why the guest test opens a socket to it.
 
     target is empty for a guest that is its own destination.  Then this file
     renders empty, and the guest does not forward to its own listener. -%]
@@ -17,7 +17,16 @@ $RepeatedMsgReduction off
     staging.example.test and staging.example.org both go into staging.log, and
     neither file is complete. -%]
 global(preserveFQDN="on")
-[% selector %]  action(type="omfwd" target="[% target %]" port="[% port %]" protocol="[% protocol %]"
+[% IF protocol == 'relp' -%]
+module(load="omrelp")
+[% selector %]  action(type="omrelp" target="[% target %]" port="[% send_port %]"
+[% ELSE -%]
+[% selector %]  action(type="omfwd" target="[% target %]" port="[% send_port %]" protocol="[% protocol %]"
+[% END -%]
             action.resumeRetryCount="[% retry %]"
-            queue.type="linkedList" queue.size="[% queue_size %]")
+[%# Disk-assisted: memory first, then files named logshipper in the spool
+    directory, and the memory written there on a stop. -%]
+            queue.type="linkedList" queue.size="[% queue_size %]"
+            queue.filename="logshipper" queue.spoolDirectory="/var/spool/rsyslog"
+            queue.maxDiskSpace="[% queue_disk_space %]" queue.saveOnShutdown="on")
 [% END -%]

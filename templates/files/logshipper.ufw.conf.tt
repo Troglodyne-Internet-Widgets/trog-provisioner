@@ -9,4 +9,5 @@
 [logshipper]
 title=Log shipper
 description=Outbound syslog to the collector this guest was configured with
-ports=[% port %]/[% protocol %]
+[%# RELP runs over tcp. -%]
+ports=[% send_port %]/[% protocol == 'udp' ? 'udp' : 'tcp' %]
