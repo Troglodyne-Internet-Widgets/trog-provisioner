@@ -65,7 +65,7 @@ The case for this rests on one question: is it better to die or to ignore?  It i
 
 `machine_wide` names the settings that the global half applies to the whole machine.  `bin/new_config` refuses a tenant whose values for them differ from those of its host, and names each setting with both values.  A tenant that inherits the same values from `_base` passes.
 
-Name a setting here when the global half writes it into something that the machine has one of.  logshipper names all six of its settings, because each one goes into the one forwarder file of rsyslog.  ossecagent names `manager`, because the one agent of the machine sends to one manager.  A recipe that is not `is_multi_tenant` needs none, because its tenant is refused anyway.
+Name a setting here when the global half writes it into something that the machine has one of.  logshipper names all eight of its settings, because each one goes into the one forwarder file of rsyslog.  ossecagent names `manager`, because the one agent of the machine sends to one manager.  A recipe that is not `is_multi_tenant` needs none, because its tenant is refused anyway.
 
 ### Work outside the makefile
 

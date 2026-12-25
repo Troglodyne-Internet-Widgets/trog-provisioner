@@ -11,4 +11,4 @@ install -o root -g root -m 0644 logcollector.conf /etc/rsyslog.d/09-logcollector
 install -o root -g root -m 0644 logcollector.logrotate /etc/logrotate.d/logcollector
 install -o root -g root -m 0644 logcollector_ufw.conf /etc/ufw/applications.d/logcollector
 [% script_dir %]/queue_postrun_task systemctl restart rsyslog
-echo 'logcollector: listening on [% port %]/[% protocol %], one file per sender under [% log_dir %].'
+echo 'logcollector: listening for RELP on [% relp_port %]/tcp and on [% port %]/[% protocol %], one file per sender under [% log_dir %].'

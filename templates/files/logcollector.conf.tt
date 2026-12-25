@@ -8,7 +8,13 @@
 
     secpath-replace is necessary.  HOSTNAME is the name that the sender put in the
     message.  Without secpath-replace, a sender can call itself
-    ../../etc/cron.d/oops and choose where this guest writes. -%]
+    ../../etc/cron.d/oops and choose where this guest writes.
+
+    RELP and the plain listener go to the same ruleset.  The plain one is for
+    the guests built before logshipper sent RELP; Provisioner::Recipe::logcollector
+    says when it can go. -%]
+module(load="imrelp")
+input(type="imrelp" port="[% relp_port %]" ruleset="logcollector")
 [% IF protocol == 'tcp' || protocol == 'both' -%]
 module(load="imtcp")
 input(type="imtcp" port="[% port %]" ruleset="logcollector")

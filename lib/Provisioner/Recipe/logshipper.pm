@@ -78,15 +78,52 @@ The profile also opens the port inbound, because that script does so for every
 profile it finds.  Nothing listens on the port here, so inbound traffic reaches
 a closed port.
 
+=head2 RELP, so that a closed connection loses nothing
+
+The forwarder speaks RELP by default, with C<omrelp> on port C<relp_port>.
+Over plain TCP, rsyslog counts a message as sent once the kernel takes it.  When
+the collector closes the connection, for a reboot or a restart of rsyslog after
+an upgrade, the messages that were in flight are gone, and the sender never
+learns it.  RELP acknowledges each message, and the sender keeps a message until
+the collector says it has it.  So a restart of the collector costs nothing.
+
+C<protocol> can still be C<tcp> or C<udp>, which send with C<omfwd> to C<port>,
+for a destination that does not speak RELP, such as a syslog service run by
+somebody else.  RELP has its own port, and not C<port>, because a collector
+listens for both during the migration.  See
+L<Provisioner::Recipe::logcollector/Two listeners, until every guest speaks RELP>.
+
+There is no TLS on either transport.  The guests send over the network of the
+installation, as they did before.
+
+=head2 The queue is on disk, so a reboot loses nothing
+
+The action has a disk-assisted queue.  rsyslog keeps up to C<queue_size>
+messages in memory, and spills the rest to files in F</var/spool/rsyslog>, up to
+C<queue_disk_space>.  With C<queue.saveOnShutdown>, a stop of rsyslog writes the
+messages in memory to the same files, and the next start sends them.  So a
+guest that reboots, or restarts rsyslog, while the collector is away keeps what
+it had not sent.
+
+C<retry> is -1 by default, which retries the destination forever.  The queue
+has a bound on disk, so an outage of the collector fills the queue, and then
+rsyslog discards new messages, and not the ones it holds.  A finite count
+suspends the action after that many tries, and discards what is queued, which
+is the loss that the disk queue is for.
+
+The directory is created as user C<syslog>, because Ubuntu ships
+C<PrivDropToUser syslog>, and rsyslog cannot write a queue file in a directory
+that root owns.
+
 =head2 The failure that the guest test makes visible
 
 From the guest, a misconfigured destination and a working one look the same.
-Because of C<action.resumeRetryCount> and a memory queue, rsyslog retries a dead
-destination, suspends the action and discards the messages.  It logs nothing
-about any of it.
+rsyslog queues the messages for a dead destination, and retries it.  It logs
+little about any of it, and nothing that a person reads.
 
-So the guest test opens a TCP connection to C<host:port> and fails if nothing
-answers.  That one assertion is the only one that catches a dead destination.
+So the guest test opens a TCP connection to the port that the guest sends to,
+and fails if nothing answers.  That one assertion is the only one that catches a
+dead destination.
 
 =head2 Repeated lines are kept
 
@@ -132,10 +169,13 @@ notation of rsyslog.  Defaults to C<*.*>, which is everything.  It is a setting
 because somebody must decide the volume and the contents of the whole log stream
 of a guest.
 
-=item * C<retry> and C<queue_size> -- how hard rsyslog tries a destination that
-does not answer, and how much it holds in memory in the meantime.  They are
-named here because these two numbers make a total failure invisible.  See
-L</The failure that the guest test makes visible>.
+=item * C<retry>, C<queue_size> and C<queue_disk_space> -- how hard rsyslog
+tries a destination that does not answer, and how much it holds in memory and
+on disk in the meantime.  See L</The queue is on disk, so a reboot loses
+nothing>.
+
+=item * C<protocol>, C<port> and C<relp_port> -- how the messages go.  See
+L</RELP, so that a closed connection loses nothing>.
 
 =back
 
@@ -169,9 +209,9 @@ forwarder file of the machine.  So F<bin/new_config> refuses a tenant that
 asks for another destination, other logs or another queue than its host.  See
 C<machine_wide()> of L<Provisioner::Recipe>.
 
-Returns a list of pairs, from each of C<host>, C<port>, C<protocol>,
-C<selector>, C<retry> and C<queue_size> to its value in C<%opts>, or else its
-default.
+Returns a list of pairs, from each of C<host>, C<port>, C<relp_port>,
+C<protocol>, C<selector>, C<retry>, C<queue_size> and C<queue_disk_space> to its
+value in C<%opts>, or else its default.
 
     my %settings = $recipe->machine_wide( host => 'logs.test.test' );
 
@@ -181,7 +221,7 @@ sub machine_wide {
     my ( $self, %opts ) = @_;
 
     my %default = Provisioner::Cookbook->defaults('logshipper');
-    return map { $_ => $opts{$_} // $default{$_} } qw{host port protocol selector retry queue_size};
+    return map { $_ => $opts{$_} // $default{$_} } qw{host port relp_port protocol selector retry queue_size queue_disk_space};
 }
 
 =head2 $recipe->required_recipes(%opts)
@@ -205,6 +245,9 @@ sub required_recipes {
     return ( ossecagent => sub { ( manager => $opts{host} ) } );
 }
 
+# A size as rsyslog takes it in queue.maxDiskSpace, in k, m or g.
+my $QUEUE_SIZE_ON_DISK = qr/\A [1-9] [[:digit:]]* [kmg] \z/;
+
 sub args {
     return (
         type       => 'object',
@@ -221,13 +264,20 @@ sub args {
                 default     => 514,
                 minimum     => 1,
                 maximum     => 65535,
-                description => 'Port the destination listens on.  Must match the logcollector port at the other end.',
+                description => 'Port of the plain tcp or udp listener of the destination, for a protocol of tcp or udp.  Must match the logcollector port at the other end.  Not used over relp, which sends to relp_port.',
+            },
+            relp_port => {
+                type        => 'integer',
+                default     => 2514,
+                minimum     => 1,
+                maximum     => 65535,
+                description => 'Port of the RELP listener of the destination, for a protocol of relp.  Must match the logcollector relp_port at the other end.  2514, the port of the examples of rsyslog; RELP has no port of its own from IANA.',
             },
             protocol => {
                 type        => 'string',
-                default     => 'tcp',
-                enum        => [qw{tcp udp}],
-                description => 'Transport.  tcp, because a dropped log line is not worth the datagram it saved -- and because a udp destination cannot be checked for, so the guest test can say far less about it.',
+                default     => 'relp',
+                enum        => [qw{relp tcp udp}],
+                description => 'Transport.  relp, because the collector acknowledges each message, so a restart of the collector loses none that were in flight.  tcp or udp for a destination that does not speak RELP: tcp loses what is in flight when the connection closes, and a udp destination cannot be checked for, so the guest test can say far less about it.',
             },
             selector => {
                 type        => 'string',
@@ -236,15 +286,21 @@ sub args {
             },
             retry => {
                 type        => 'integer',
-                default     => 100,
+                default     => -1,
                 minimum     => -1,
-                description => 'How many times rsyslog retries a destination that is refusing before suspending the action.  -1 is forever.',
+                description => 'How many times rsyslog retries a destination that is refusing before suspending the action and discarding what is queued.  -1, the default, is forever: the queue is bounded on disk by queue_disk_space, so an outage fills it rather than emptying it.',
             },
             queue_size => {
                 type        => 'integer',
                 default     => 10000,
                 minimum     => 1,
-                description => 'Messages held in memory while the destination is unreachable.  Not disk-assisted, so this much is what a reboot can lose.',
+                description => 'Messages held in memory while the destination is unreachable, before rsyslog spills to disk.  rsyslog writes them to disk when it stops, so a reboot does not lose them.',
+            },
+            queue_disk_space => {
+                type        => 'string',
+                default     => '512m',
+                pattern     => "$QUEUE_SIZE_ON_DISK",
+                description => 'Most disk the queue may take in /var/spool/rsyslog while the destination is unreachable, as rsyslog writes a size: a number and k, m or g.  Then rsyslog discards new messages.  512m holds days of the logs of a quiet guest, and does not fill its disk.',
             },
         },
     );
@@ -286,18 +342,21 @@ sub tests { return ('logshipper.tt') }
 
 =head2 $recipe->enrich(%opts)
 
-Returns C<%opts> with C<target> added, as the C<target> method returns it.  The
-templates test C<target> and not C<host>, because C<target> is empty for a guest
-that is its own destination.  Dies when C<target> dies.
+Returns C<%opts> with C<target> added, as the C<target> method returns it, and
+C<send_port>, the port that the guest sends to: C<relp_port> over RELP, and
+C<port> otherwise.  The templates test C<target> and not C<host>, because
+C<target> is empty for a guest that is its own destination.  Dies when C<target>
+dies.
 
-    my %enriched = $recipe->enrich( host => 'logs.test.test', domain => 'test.test' );
+    my %enriched = $recipe->enrich( host => 'logs.test.test', domain => 'test.test', protocol => 'relp', relp_port => 2514, port => 514 );
 
 =cut
 
 sub enrich {
     my ( $self, %opts ) = @_;
 
-    $opts{target} = $self->target(%opts);
+    $opts{target}    = $self->target(%opts);
+    $opts{send_port} = $opts{protocol} eq 'relp' ? $opts{relp_port} : $opts{port};
     return %opts;
 }
 
@@ -327,16 +386,16 @@ sub target {
         return q{};
     }
 
-    # The omfwd action of rsyslog takes a host name or an address in target=,
-    # and has protocol= and port= for the rest of what a URL says.
+    # The omrelp and omfwd actions of rsyslog take a host name or an address in
+    # target=, and the rest of what a URL says from settings of their own.
     die <<"NOPE" if $kind eq 'url';
 '$opts{host}' is a URL, and $domain ships its logs to a host.  rsyslog takes the
 host alone, and the transport and port from their own settings:
 
     logshipper:
         host: logs.example.test
-        protocol: tcp
-        port: 514
+        protocol: relp
+        relp_port: 2514
 NOPE
 
     return $value;
