@@ -18,6 +18,7 @@ rm -f /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
 [%# The way out.  These guests deny outgoing traffic by default, and
     setup-ufw-rules issues an allow out for every profile it finds. -%]
 install -o root -g root -m 0644 mailsender_ufw.conf /etc/ufw/applications.d/mailsender
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'mailsender' -%]
 [%# The key that signs the mail of the machine.  guest_secrets placed it before
     the makefile ran, as root, because opendkim was not installed yet. -%]
 install -m 0644 -o root -g root mailsender.opendkim.conf /etc/opendkim.conf

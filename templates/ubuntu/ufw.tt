@@ -4,6 +4,9 @@ install -d -o root -g root -m 0750 /etc/ufw/after.init.d
 mv ufw/* /etc/ufw/applications.d/
 chmod 0644 /etc/ufw/applications.d/*
 chown root:root /etc/ufw/applications.d/*
+[%# APT and timesyncd only connect out, so nothing may reach them here. -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'APT' -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'timesyncd' -%]
 [% script_dir %]/queue_postrun_task systemctl restart ufw
 [%# No admin_networks here, because setup-ufw-rules limits nothing.  They go
     to setup-ufw-ratelimits below, which writes the limits. -%]
