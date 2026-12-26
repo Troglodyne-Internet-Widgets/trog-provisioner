@@ -24,6 +24,17 @@ ok( scalar(@listening), 'postfix listens on 25' );
 my @outside = grep { !m/\s(?:127[.]0[.]0[.]1|\[::1\]):25\s/ } @listening;
 is_deeply( \@outside, [], 'on the loopback addresses only, so it takes no mail from another host' ) or diag join "\n", @listening;
 
+# The package of postfix ships profiles for 25, 465 and 587, which ufw would
+# let in from anywhere, and this postfix takes no mail from another host.
+my $rules = `ufw status verbose 2>/dev/null`;
+foreach my $app ( 'Postfix', 'Postfix SMTPS', 'Postfix Submission' ) {
+    ok( -e "/etc/ufw/ingress.d/$app" && -z _, "$app has an empty file in /etc/ufw/ingress.d" );
+    SKIP: {
+        skip( 'ufw is not active on this guest', 1 ) unless $rules =~ m/^Status:[ ]active/m;
+        unlike( $rules, qr/[(]\Q$app\E(?:[ ][(]v6[)])?[)]\s+ALLOW[ ]IN\s/m, "and ufw lets nothing in on $app" ) or diag $rules;
+    }
+}
+
 is( system('systemctl is-active --quiet opendkim'), 0, 'opendkim runs' );
 my $true = `dpkg-divert --truename /usr/sbin/sendmail 2>&1`;
 chomp $true;

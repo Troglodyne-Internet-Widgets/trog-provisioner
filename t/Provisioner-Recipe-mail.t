@@ -476,6 +476,19 @@ subtest 'the build installs a timer that empties the quarantine of amavis each m
     }
 };
 
+# Provisioner::Recipe::mail has the whole account, under The firewall.
+subtest 'ufw opens nothing for amavis, and lets the guest only out to a relay outside on 25025' => sub {
+    my $profile  = $recipe->render_raw('files/ufw.mail.tt');
+    my @sections = $profile =~ m/^\[([^\]]+)\]$/mg;
+    is_deeply( \@sections, ['postfix-relay'], 'the profile of the ufw recipe for mail has no amavis, which listens on loopback' );
+    like( $profile, qr{^ports=25025$}m, 'and keeps 25025' );
+
+    my $global = $recipe->render_raw( 'ubuntu/mail.global.tt', $recipe->enrich( $recipe->validate( %BASE, script_dir => '/nonexistent' ) ) );
+    my $empty  = qr{/dev/null[ ]'/etc/ufw/ingress[.]d/postfix-relay'};
+    like( $global, qr{^install[ ].*[ ]$empty$}m, 'which the global half makes outbound only' );
+    unlike( $global, qr{ingress[.]d/Postfix}, 'and the profiles of postfix stay open, because this guest takes mail' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 subtest 'mailbox_aliases maps the names that other clients make to the flagged folders' => sub {

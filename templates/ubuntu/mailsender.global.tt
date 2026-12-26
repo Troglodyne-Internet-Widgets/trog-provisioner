@@ -19,6 +19,13 @@ rm -f /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
     setup-ufw-rules issues an allow out for every profile it finds. -%]
 install -o root -g root -m 0644 mailsender_ufw.conf /etc/ufw/applications.d/mailsender
 [% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'mailsender' -%]
+[%# The package of postfix ships the profiles of 25, 465 and 587, and
+    setup-ufw-rules lets every profile in.  This postfix listens on the loopback
+    addresses only, and nothing from outside sends mail to it, so nothing may
+    reach them here.  Provisioner::Recipe::mailsender has the whole account. -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'Postfix' -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'Postfix SMTPS' -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'Postfix Submission' -%]
 [%# The key that signs the mail of the machine.  guest_secrets placed it before
     the makefile ran, as root, because opendkim was not installed yet. -%]
 install -m 0644 -o root -g root mailsender.opendkim.conf /etc/opendkim.conf

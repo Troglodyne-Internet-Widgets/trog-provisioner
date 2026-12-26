@@ -472,6 +472,20 @@ of message files in its maildir. A store that was restored with the wrong owner
 fails there. The test does not log in with the password, because the guest holds
 only the hash, and the test would need the plain text.
 
+=head3 The firewall
+
+F<scripts/setup-ufw-rules> lets every profile in from anywhere, unless a file
+of its name in F</etc/ufw/ingress.d> names who may reach it.  Here the
+profiles of the packages of postfix and dovecot stay open to every host: mail
+from the internet comes in on 25, and the users submit on 465 and 587 and read
+their mail on 110, 143, 993 and 995.
+
+amavis, on 10024 and 10026, has no profile.  It listens on loopback, and only
+the postfix of this guest gives it mail.  C<postfix-relay>, the profile of
+F<ufw.mail.tt> for a relay outside on 25025, gets an empty file there, because
+the guest only connects out on it.  The C<proxied_ports> take only the mail
+relays, see L</Sending through a mail relay>.
+
 =head3 Sending through a mail relay
 
     somedomain:
