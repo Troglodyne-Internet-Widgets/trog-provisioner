@@ -41,6 +41,10 @@ on them either.  It delivers to the guest itself the mail for the name of the
 machine, and so applies F</etc/aliases>, which sends the mail of root to the
 C<contact_email>.
 
+The greeting on port 25 names the host and C<ESMTP>, and no software, and
+C<VRFY> is off, as on a mail guest and a mail relay.  Lynis warns MAIL-8818 on
+the default greeting of postfix, which names it.
+
 L<Provisioner::Recipe> requires this recipe for every recipe, as it requires
 L<Provisioner::Recipe::ufw> for a recipe that listens.  So every guest gets it,
 with no line in the configuration.

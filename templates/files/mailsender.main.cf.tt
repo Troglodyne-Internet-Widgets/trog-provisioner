@@ -12,6 +12,11 @@ inet_interfaces = loopback-only
 mynetworks = 127.0.0.0/8 [::1]/128
 smtpd_relay_restrictions = permit_mynetworks, reject
 
+# The greeting names the host and no software, as on a mail guest and a mail
+# relay.  postfix adds $mail_name by default, and Lynis warns on it.
+smtpd_banner = $myhostname ESMTP
+disable_vrfy_command = yes
+
 # opendkim signs every message, also the bounces and notices of postfix.  A
 # message waits in the queue while opendkim does not answer, because a
 # receiver can refuse it without the signature.
