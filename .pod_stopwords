@@ -53,6 +53,7 @@ HTTPS
 HV
 IMAP
 INI
+IOMMU
 IPs
 IPv
 ImageMagick
@@ -621,3 +622,12 @@ sysstat
 TSIG
 autoprimary
 autosecondary
+CMake
+OpenSSL
+cpp
+CUDA
+prebuilt
+DKMS
+OpenAI
+Anthropic
+llamacpp

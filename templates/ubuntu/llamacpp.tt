@@ -1,0 +1,46 @@
+[%# llama.cpp, built here against CUDA, and the models that it serves.
+    DESCRIPTION in Provisioner::Recipe::llamacpp says what each step is for.
+
+    Re-entrant: the build runs again only for another commit, and a model is
+    fetched again only when the file on disk does not have its SHA-256.  A
+    download that stops keeps its .part, and the next run resumes it.  A
+    download below the speed limit for a minute counts as stopped, and curl
+    retries it from where it was.
+
+    No apostrophes in an Xslate comment.  The lexer reads one as the start of
+    a string, and takes the template up to the next quote into it. -%]
+install -d -o [% user %] -g [% admin_user %] -m 0750 '[% src_dir %]' '[% model_dir %]'
+[%# Only the pinned commit is fetched, by its id, and not the history, which
+    is large: a pinned commit need not be the tip of any branch any more.  A
+    transfer that stalls fails after a minute below the low speed limit,
+    because git sets no timeout of its own and waits on a dead connection for
+    as long as the build runs.  The build runs as the service user, so the
+    checkout and the build tree stay the property of that user. -%]
+if [ "$$(cat '[% src_dir %]/build/.commit' 2>/dev/null)" != '[% llamacpp_commit %]' ] || [ ! -x '[% src_dir %]/build/bin/llama' ]; then \
+    ( [ -d '[% src_dir %]/.git' ] || sudo -u [% user %] git init --quiet '[% src_dir %]' ) \
+    && sudo -u [% user %] git -C '[% src_dir %]' -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch --quiet --depth 1 https://github.com/ggml-org/llama.cpp.git '[% llamacpp_commit %]' \
+    && sudo -u [% user %] git -C '[% src_dir %]' checkout --quiet --detach FETCH_HEAD \
+    && sudo -u [% user %] cmake -S '[% src_dir %]' -B '[% src_dir %]/build' -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES='[% cuda_arch %]' -DGGML_CUDA_FA_QUANTS='[% fa_quants %]' -DLLAMA_BUILD_TESTS=OFF \
+    && sudo -u [% user %] cmake --build '[% src_dir %]/build' --config Release --target llama-app -j "$$(nproc)" \
+    && echo '[% llamacpp_commit %]' | sudo -u [% user %] tee '[% src_dir %]/build/.commit' > /dev/null; \
+fi
+[% FOR file IN model_files -%]
+if ! echo '[% file.sha256 %]  [% model_dir %]/[% file.name %]' | sha256sum -c --quiet - 2>/dev/null; then \
+    sudo -u [% user %] curl -fL --retry 5 --retry-all-errors --speed-limit 1000 --speed-time 60 -C - -sS -o '[% model_dir %]/[% file.name %].part' 'https://huggingface.co/[% file.repo %]/resolve/[% file.revision %]/[% file.name %]' \
+    && { echo '[% file.sha256 %]  [% model_dir %]/[% file.name %].part' | sha256sum -c --quiet - || { rm -f '[% model_dir %]/[% file.name %].part'; false; }; } \
+    && mv '[% model_dir %]/[% file.name %].part' '[% model_dir %]/[% file.name %]'; \
+fi
+[% END -%]
+install -m 0640 -o root -g [% user %] presets.ini /etc/llamacpp-presets.ini
+[% IF api_key -%]
+[%# The key goes in an environment file that only root reads.  systemd hands
+    it to the server, and it never reaches a command line that ps shows. -%]
+install -m 0600 -o root -g root llamacpp.env /etc/llamacpp.env
+[% END -%]
+install -m 0644 -o root -g root llamacpp.service /etc/systemd/system/llamacpp.service
+[% IF !loopback -%]
+install -m 0644 -o root -g root llamacpp_ufw.conf /etc/ufw/applications.d/llamacpp
+[% END -%]
+[% script_dir %]/queue_postrun_task systemctl daemon-reload
+[% script_dir %]/queue_postrun_task systemctl enable llamacpp
+[% script_dir %]/queue_postrun_task systemctl restart llamacpp

@@ -1,0 +1,31 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+# The module of the running kernel, not only a package of it.  The prebuilt
+# modules are for one kernel, and a guest that did not reboot into it after
+# the first boot has the package and no module.
+my $uname = `uname -r`;
+chomp $uname;
+is( system("modinfo -k $uname nvidia > /dev/null 2>&1"), 0, "a module of the NVIDIA driver is there for the running kernel, $uname" );
+
+my $modules = do { local ( @ARGV, $/ ) = '/proc/modules'; <> } // q{};
+like( $modules, qr/^nvidia\s/m, 'and the kernel loaded it' );
+
+# The driver answers only when it found a GPU, so this is the test that the
+# hypervisor gave the guest one.  See hostdev in Provisioner::Recipe::vm.
+my $gpus = `nvidia-smi -L 2>&1`;
+like( $gpus, qr/^GPU 0:/m, 'nvidia-smi sees a GPU' ) or diag $gpus;
+
+my $persist = `systemctl is-active nvidia-persistenced 2>&1`;
+chomp $persist;
+is( $persist, 'active', 'the persistence daemon runs' );
+[% IF toolkit -%]
+
+# A compiler that is there is not a compiler that runs.
+my $nvcc = `nvcc --version 2>&1`;
+like( $nvcc, qr/Cuda compilation tools/, 'nvcc runs' ) or diag $nvcc;
+[% END -%]
+
+done_testing();

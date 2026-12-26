@@ -1,0 +1,6 @@
+[%# Rendered only when bind is not loopback.  The recipe refuses that without
+    an api_key, so the port that this opens asks every client for the key. -%]
+[llamacpp]
+title=llama.cpp
+description=llama.cpp model server, on the port this guest configured
+ports=[% port %]/tcp
