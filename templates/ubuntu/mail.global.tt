@@ -20,6 +20,13 @@ freshclam --stdout
 systemctl enable --now clamav-freshclam
 systemctl enable clamav-daemon
 [% script_dir %]/queue_postrun_task systemctl restart clamav-daemon
+[%# amavis keeps a copy of each virus that it discards, and nothing else cleans
+    the quarantine, so a timer empties it each month. -%]
+install -m 0644 -o root -g root mail_virusmails_clean.service /etc/systemd/system/amavis-virusmails-clean.service
+install -m 0644 -o root -g root mail_virusmails_clean.timer /etc/systemd/system/amavis-virusmails-clean.timer
+systemctl daemon-reload
+systemctl enable amavis-virusmails-clean.timer
+[% script_dir %]/queue_postrun_task systemctl start amavis-virusmails-clean.timer
 [%# SpamAssassin.  The scores of the Validity lists and, where this guest has
     a resolver of its own, the address that SpamAssassin asks.  The file is in
     /etc/spamassassin, which amavis reads when it starts, and the restart of

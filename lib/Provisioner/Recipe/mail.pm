@@ -169,6 +169,12 @@ C<$final_virus_destiny> says, and amavis keeps a copy in
 F</var/lib/amavis/virusmails>.  The package of amavis turns the check off for
 all mail, and the recipe turns it back on.
 
+Nothing in the package cleans that quarantine.  So
+C<amavis-virusmails-clean.timer> runs C<amavis-virusmails-clean.service> once
+a month, which deletes, as C<amavis>, every regular file under the directory.
+It leaves the directory, and any directory in it, for amavis to write into.  A
+copy lives a month at most, which is the time there is to look at one.
+
 Which mail is inbound is decided by where it comes in, not by what it says.
 postfix gives the mail of port 25 to amavis on 10024.  It gives the mail of the
 submission ports, 587, 465 and the proxied submission port, and the mail of
@@ -1109,8 +1115,8 @@ sub grant_terms {
 =head2 $recipe->template_files(@recipes)
 
 The configuration of postfix, dovecot, opendkim, opendmarc, amavis,
-spamassassin, the files that tell a mail client its settings, and
-the files for a mail relay.  It ignores C<@recipes>, the loaded recipes.
+spamassassin, the units that empty the quarantine of amavis, the files
+that tell a mail client its settings, and the files for a mail relay.  It ignores C<@recipes>, the loaded recipes.
 
 Returns a map from each template to the file that it renders or copies, as a list.
 
@@ -1122,41 +1128,43 @@ sub template_files {
     my ( $self, undef ) = @_;
 
     return (
-        'mail.aliases.tt'                => 'aliases',
-        'mail.header_checks.tt'          => 'header_checks',
-        'mail.virtual_maps.tt'           => 'virtual_maps',
-        'mail.virtual_aliases.tt'        => 'virtual_aliases',
-        'mail.transport_maps.tt'         => 'transport_maps',
-        'mail.sdd_relay_maps.tt'         => 'sdd_relay_maps',
-        'mail.sender_login.tt'           => 'sender_login',
-        'mail.dovecot.tt'                => 'dovecot.conf',
-        'mail.dovecot.domain.tt'         => 'dovecot.domain.conf',
-        'mail.passwd.tt'                 => 'mailpasswd',
-        'mail.opendkim.tt'               => 'opendkim.conf',
-        'mail.opendkim-trustedhosts.tt'  => 'TrustedHosts',
-        'mail.opendkim-signingtable.tt'  => 'SigningTable',
-        'mail.opendkim-keytable.tt'      => 'KeyTable',
-        'mail.opendkim-internalhosts.tt' => 'InternalHosts',
-        'mail.opendkim-removearfrom.tt'  => 'RemoveARFrom',
-        'mail.opendmarc.tt'              => 'opendmarc.conf',
-        'mail.opendmarc-ignorehosts.tt'  => 'ignore.hosts',
-        'mail.postfix.master.tt'         => 'master.cf',
-        'mail.postfix.main.global.tt'    => 'main.cf.global',
-        'mail.postfix.main.tt'           => 'main.cf.domain',
-        'mail.amavis.tt'                 => 'amavis.domain',
-        'mail.amavis.global.tt'          => 'amavis.global',
-        'mail.autodiscover.tt'           => 'autodiscover.xml',
-        'mail.autoconfig.tt'             => 'config-v1.1.xml',
-        'mail.autodiscover_vhost.tt'     => 'autodiscover_vhost',
-        'mail.cron.tt'                   => 'mailcron',
-        'mail.spamassassin.tt'           => 'mail_spamassassin.cf',
-        'mail.spamassassin-update.tt'    => 'mail_spamassassin_update.conf',
-        'mail.junk.sieve'                => 'junk.sieve',
-        'mail.mailrelay_tls_policy.tt'   => 'mailrelay_tls_policy',
-        'mail.mailrelay_ufw.tt'          => 'mail_mailrelay_ufw.conf',
-        'mail.mailrelay_jail.tt'         => 'mail_mailrelay.jail',
-        'relay.action.tt'                => 'mail_relay.action',
-        'mail.proxy_from.tt'             => 'mail_proxy_from',
+        'mail.aliases.tt'                  => 'aliases',
+        'mail.header_checks.tt'            => 'header_checks',
+        'mail.virtual_maps.tt'             => 'virtual_maps',
+        'mail.virtual_aliases.tt'          => 'virtual_aliases',
+        'mail.transport_maps.tt'           => 'transport_maps',
+        'mail.sdd_relay_maps.tt'           => 'sdd_relay_maps',
+        'mail.sender_login.tt'             => 'sender_login',
+        'mail.dovecot.tt'                  => 'dovecot.conf',
+        'mail.dovecot.domain.tt'           => 'dovecot.domain.conf',
+        'mail.passwd.tt'                   => 'mailpasswd',
+        'mail.opendkim.tt'                 => 'opendkim.conf',
+        'mail.opendkim-trustedhosts.tt'    => 'TrustedHosts',
+        'mail.opendkim-signingtable.tt'    => 'SigningTable',
+        'mail.opendkim-keytable.tt'        => 'KeyTable',
+        'mail.opendkim-internalhosts.tt'   => 'InternalHosts',
+        'mail.opendkim-removearfrom.tt'    => 'RemoveARFrom',
+        'mail.opendmarc.tt'                => 'opendmarc.conf',
+        'mail.opendmarc-ignorehosts.tt'    => 'ignore.hosts',
+        'mail.postfix.master.tt'           => 'master.cf',
+        'mail.postfix.main.global.tt'      => 'main.cf.global',
+        'mail.postfix.main.tt'             => 'main.cf.domain',
+        'mail.amavis.tt'                   => 'amavis.domain',
+        'mail.amavis.global.tt'            => 'amavis.global',
+        'mail.autodiscover.tt'             => 'autodiscover.xml',
+        'mail.autoconfig.tt'               => 'config-v1.1.xml',
+        'mail.autodiscover_vhost.tt'       => 'autodiscover_vhost',
+        'mail.cron.tt'                     => 'mailcron',
+        'mail.spamassassin.tt'             => 'mail_spamassassin.cf',
+        'mail.spamassassin-update.tt'      => 'mail_spamassassin_update.conf',
+        'mail.virusmails-clean.service.tt' => 'mail_virusmails_clean.service',
+        'mail.virusmails-clean.timer.tt'   => 'mail_virusmails_clean.timer',
+        'mail.junk.sieve'                  => 'junk.sieve',
+        'mail.mailrelay_tls_policy.tt'     => 'mailrelay_tls_policy',
+        'mail.mailrelay_ufw.tt'            => 'mail_mailrelay_ufw.conf',
+        'mail.mailrelay_jail.tt'           => 'mail_mailrelay.jail',
+        'relay.action.tt'                  => 'mail_relay.action',
+        'mail.proxy_from.tt'               => 'mail_proxy_from',
     );
 }
 

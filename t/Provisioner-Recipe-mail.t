@@ -27,6 +27,7 @@ use FindBin::libs;
 use File::Slurper();
 use File::Slurper::Temp();
 use File::Temp();
+use File::Which();
 use IPC::Run3();
 
 use Provisioner::Cookbook();
@@ -441,6 +442,38 @@ subtest 'the cron job trains each account with its own spam folders' => sub {
     my $target  = $recipe->render_raw( 'mail.tt', $recipe->enrich(%opts) );
     my $doubled = qr{--spam-folder[ ]'INBOX[.][\$][\$]spam'[ ]};
     like( $target, qr{^/scripts/sa_train_amavis[ ]$doubled}m, 'the build seeds the database, with the dollar sign doubled for make' ) or diag $target;
+};
+
+# amavis keeps a copy of each virus that it discards, and nothing else cleans
+# the quarantine.  The guest test runs the cleanup.
+subtest 'the build installs a timer that empties the quarantine of amavis each month' => sub {
+    my %files = $recipe->template_files();
+    is( $files{'mail.virusmails-clean.service.tt'}, 'mail_virusmails_clean.service', 'a service that empties it' );
+    is( $files{'mail.virusmails-clean.timer.tt'},   'mail_virusmails_clean.timer',   'and a timer that runs it' );
+
+    my $global = $recipe->render_raw( 'ubuntu/mail.global.tt', $recipe->enrich( $recipe->validate( %BASE, script_dir => '/nonexistent' ) ) );
+    my $unit   = qr{/etc/systemd/system/amavis-virusmails-clean[.]timer};
+    like( $global, qr{^install[ ].*[ ]mail_virusmails_clean[.]timer[ ]$unit$}m, 'the global half installs the timer' );
+    like( $global, qr{^systemctl[ ]enable[ ]amavis-virusmails-clean[.]timer$}m, 'and enables it' );
+
+    my $service = $recipe->render_raw('files/mail.virusmails-clean.service.tt');
+    my ($exec) = $service =~ m/^ExecStart=([^\n]*)$/m;
+    is( $exec, '/usr/bin/find /var/lib/amavis/virusmails -xdev -mindepth 1 -type f -delete', 'it deletes the regular files under the quarantine, and no directory' );
+    like( $service,                                                    qr/^User=amavis$/m,                               'as amavis, which owns them' );
+    like( $service,                                                    qr{^ReadWritePaths=/var/lib/amavis/virusmails$}m, 'with nothing else to write' );
+    like( $recipe->render_raw('files/mail.virusmails-clean.timer.tt'), qr/^OnCalendar=monthly$/m,                        'once a month' );
+
+    my $analyze = File::Which::which('systemd-analyze');
+  SKIP: {
+        skip( 'no systemd-analyze here to read the units', 2 ) unless $analyze;
+        my $tmp = File::Temp::tempdir( CLEANUP => 1 );
+        foreach my $unit (qw{service timer}) {
+            File::Slurper::Temp::write_text( "$tmp/amavis-virusmails-clean.$unit", $recipe->render_raw("files/mail.virusmails-clean.$unit.tt") );
+        }
+        IPC::Run3::run3( [ $analyze, 'verify', '--man=no', "$tmp/amavis-virusmails-clean.timer", "$tmp/amavis-virusmails-clean.service" ], \undef, \my $out, \my $err );
+        is( $? >> 8, 0, 'systemd-analyze verify takes both' ) or diag $out, $err;
+        like( $err // q{}, qr/\A\s*\z/, 'and says nothing about either' );
+    }
 };
 
 Test::NoWarnings::had_no_warnings();
