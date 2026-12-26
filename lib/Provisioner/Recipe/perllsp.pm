@@ -132,9 +132,6 @@ pairs.
 
 =cut
 
-# The full sha of a git commit, in lower case.
-my $COMMIT = qr/\A [[:digit:]a-f]{40} \z/;
-
 my $SHA256 = qr/\A [[:digit:]a-f]{64} \z/;
 
 # An https URL with nothing in it that the quotes of the fragment do not hold.
@@ -149,7 +146,7 @@ my %PLUGIN = (
     required   => [qw{repo ref}],
     properties => {
         repo => { type => 'string', pattern => "$Trog::Patterns::GITHUB_REPO" },
-        ref  => { type => 'string', pattern => "$COMMIT" },
+        ref  => { type => 'string', pattern => "$Trog::Patterns::GIT_COMMIT" },
     },
 );
 

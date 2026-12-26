@@ -107,6 +107,13 @@ C<remote_files> salvages F</var/lib/darkpan>, and C<restores> puts it back.
 The mirror is a copy of CPAN, and a rebuilt mirror syncs again.  Its spool is
 outside C<install_dir> for the reason that aptmirror gives.
 
+=head2 What other recipes serve beside it
+
+Both server blocks of the vhost include each F</etc/nginx/cpanmirror.d/*.conf>.
+A recipe that serves something from the same name, such as the MCP server of
+L<Provisioner::Recipe::perldocmcp>, writes its C<location> there, and needs no
+vhost of its own to collide with this one.
+
 =head2 The firewall
 
 ufw denies outgoing traffic.  The application profile of nginx opens ports 80
@@ -129,9 +136,10 @@ Returns 0.
 sub is_multi_tenant { return 0 }
 
 # Where the upload application keeps the darkpan, and the file of uploaders that
-# it reads.  Fixed, because remote_files gets no configuration.
-my $DARKPAN_DIR = '/var/lib/darkpan';
-my $USERS_FILE  = '/etc/cpanmirror/darkpan.users';
+# it reads.  Fixed, because remote_files gets no configuration.  perldocmcp
+# indexes the darkpan, and reads its directory here.
+our $DARKPAN_DIR = '/var/lib/darkpan';
+my $USERS_FILE = '/etc/cpanmirror/darkpan.users';
 
 # An http or https URL with no port and no user info: see "The firewall".
 my $REMOTE = qr{\A https?:// [[:alnum:].-]+ (?: / [^\s'"\\]* )? \z};

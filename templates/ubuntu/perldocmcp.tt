@@ -1,0 +1,33 @@
+[%# The account of the server and of the indexer.  It owns the index, and
+    nothing else. -%]
+id -u perldoc-mcp >/dev/null 2>&1 || useradd -r -d '[% index_dir %]' -s /usr/sbin/nologin perldoc-mcp
+install -d -o perldoc-mcp -g perldoc-mcp -m 0750 '[% index_dir %]'
+[%# The checkout belongs to root, so that the service cannot change the code
+    that it runs.  A clone, and not git init, because a clone takes the object
+    format of the repository, and perldoc-mcp names its commits in SHA-256.
+    The commit is then fetched by its name, so a rebuild that names another
+    ref moves the checkout to it.  HOME, because atd starts the makefile
+    without one. -%]
+test -d /opt/perldoc-mcp/.git || HOME=/root git clone -q --depth 1 --no-checkout '[% repo_url %]' /opt/perldoc-mcp
+cd /opt/perldoc-mcp && HOME=/root git remote set-url origin '[% repo_url %]'
+cd /opt/perldoc-mcp && HOME=/root git fetch -q --depth 1 origin '[% ref %]'
+cd /opt/perldoc-mcp && HOME=/root git checkout -q --force --detach '[% ref %]'
+install -d -o root -g root -m 0755 /etc/perldoc-mcp
+install -o root -g root -m 0644 perldocmcp.psgi /etc/perldoc-mcp/perldoc-mcp.psgi
+install -o root -g root -m 0755 perldocmcp.index.sh /usr/local/sbin/perldoc-mcp-index
+install -o root -g root -m 0644 perldocmcp.service /etc/systemd/system/perldoc-mcp.service
+install -o root -g root -m 0644 perldocmcp.index.service /etc/systemd/system/perldoc-mcp-index.service
+install -d -o root -g root -m 0755 /etc/systemd/system/cpanmirror.service.d
+install -o root -g root -m 0644 perldocmcp.onsuccess.conf /etc/systemd/system/cpanmirror.service.d/perldoc-mcp.conf
+systemctl daemon-reload
+systemctl enable perldoc-mcp.service
+[%# Deferred.  Starman and the prerequisites of the checkout come with the
+    target of the perl recipe, which runs after this one. -%]
+[% script_dir %]/queue_postrun_task systemctl restart perldoc-mcp.service
+install -d -o root -g root -m 0755 /etc/nginx/cpanmirror.d
+install -o root -g root -m 0644 perldocmcp.nginx.conf /etc/nginx/cpanmirror.d/perldoc-mcp.conf
+[%# Deferred, as in cpanmirror: the global configuration of nginx is not in
+    place until its own target runs. -%]
+[% script_dir %]/queue_postrun_task systemctl restart nginx
+echo 'perldocmcp: the index is built after the first sync of the mirror finishes.'
+echo 'perldocmcp: watch it with "journalctl -u perldoc-mcp-index -f" here.'

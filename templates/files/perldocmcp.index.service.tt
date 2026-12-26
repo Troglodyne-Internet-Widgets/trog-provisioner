@@ -1,0 +1,20 @@
+[Unit]
+Description=Bring the perldoc index up to date with the CPAN mirror
+[%# Not After=cpanmirror.service.  The drop-in of cpanmirror starts this unit
+    when a sync succeeds, and an operator may start it by hand at any time. -%]
+
+[Service]
+Type=oneshot
+User=perldoc-mcp
+Group=perldoc-mcp
+UMask=0022
+ExecStart=/usr/local/sbin/perldoc-mcp-index
+[%# The default is ninety seconds, and a first index takes half an hour. -%]
+TimeoutStartSec=0
+Nice=10
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=[% index_dir %]

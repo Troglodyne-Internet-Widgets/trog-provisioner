@@ -1,0 +1,18 @@
+# The MCP server of the perldocmcp recipe.  Provisioner::Recipe::perldocmcp
+# says what it serves, and to whom.
+use strict;
+use warnings;
+
+use lib '/opt/perldoc-mcp/lib';
+
+use Perldoc::MCP::PSGI;
+
+# The unit sets umask 0000 so that nginx can write to the socket, which the
+# master of Starman makes.  Each worker loads this, so the files that SQLite
+# makes beside the index get 022.
+umask 022;
+
+Perldoc::MCP::PSGI->new(
+    index_path => '[% index_dir %]/index.sqlite',
+    origins    => [[% FOR origin IN origins %] '[% origin %]',[% END %] ],
+)->to_app();

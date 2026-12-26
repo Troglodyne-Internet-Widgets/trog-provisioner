@@ -1,0 +1,5 @@
+[%# A drop-in for cpanmirror.service.  A oneshot succeeds only when every
+    ExecStart succeeded, so the index is refreshed after each sync that
+    finished, and never while one runs. -%]
+[Unit]
+OnSuccess=perldoc-mcp-index.service

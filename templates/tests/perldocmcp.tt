@@ -1,0 +1,93 @@
+use strict;
+use warnings;
+
+use Test::More;
+use File::Temp qw{tempdir};
+
+# This asserts the server, the checkout and the indexer, and asks the index
+# only when there is one.  The first index runs after the first sync of the
+# mirror, hours after the build.
+
+my $domain = '[% domain %]';
+my $path   = '[% path %]';
+my $index  = '[% index_dir %]/index.sqlite';
+my $work   = tempdir( CLEANUP => 1 );
+
+# --- the checkout -------------------------------------------------------------
+chomp( my $head = `git -C /opt/perldoc-mcp rev-parse HEAD 2>/dev/null` );
+is( $head, '[% ref %]', 'the checkout is at the configured commit' );
+my @checkout = stat('/opt/perldoc-mcp/lib/Perldoc/MCP/PSGI.pm');
+is( $checkout[4] // -1, 0, 'and belongs to root, so the service cannot change its own code' );
+
+chomp( my $loads = `/opt/perl5/current/bin/perl -I/opt/perldoc-mcp/lib -MPerldoc::MCP::PSGI -MPerldoc::Index::Ingest -e 'print "ok"' 2>&1` );
+is( $loads, 'ok', 'the perl of the guest has what the server and the indexer need' );
+
+# --- the server ---------------------------------------------------------------
+chomp( my $active = `systemctl is-active perldoc-mcp.service 2>/dev/null` );
+is( $active, 'active', 'the server is running' );
+ok( -S '/run/perldoc-mcp/starman.sock', 'and listens on its socket' );
+
+# One request through nginx, by name on 443.  Returns the status and the body.
+sub ask {
+    my ( $body, @headers ) = @_;
+    my $file = "$work/request.json";
+    open( my $fh, '>', $file ) or die $!;
+    print {$fh} $body // '';
+    close $fh;
+    my @args = ( 'curl', '-sk', '-o', "$work/response", '-w', '%{http_code}', '--resolve', "$domain:443:127.0.0.1", map { ( '-H', $_ ) } @headers );
+    push @args, defined $body ? ( '-H', 'Content-Type: application/json', '--data-binary', "\@$file" ) : ();
+    open( my $curl, '-|', @args, "https://$domain$path" ) or die $!;
+    chomp( my $code = do { local $/; <$curl> } // '' );
+    close $curl;
+    my $answer = '';
+    if ( open( my $in, '<', "$work/response" ) ) {
+        $answer = do { local $/; <$in> };
+    }
+    return ( $code, $answer );
+}
+
+my ( $code, $answer ) = ask('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guest-test","version":"0"}}}');
+is( $code, '200', "initialize is answered at $path" );
+like( $answer, qr/"name":"perldoc-mcp"/, 'by perldoc-mcp' ) or diag $answer;
+
+( $code, $answer ) = ask('{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
+like( $answer, qr/"search_perldoc"/, 'which lists its search tool' ) or diag $answer;
+like( $answer, qr/"get_pod"/,        'and the tool that gives the POD of a module' );
+
+( $code, undef ) = ask('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+is( $code, '202', 'a notification is accepted with no answer' );
+
+( $code, undef ) = ask(undef);
+is( $code, '405', 'a GET is refused, because the server opens no stream' );
+
+( $code, undef ) = ask( '{"jsonrpc":"2.0","id":3,"method":"tools/list"}', 'Origin: https://elsewhere.invalid' );
+is( $code, '403', 'and so is a browser on a page of another origin' );
+
+# --- the indexer --------------------------------------------------------------
+chomp( my $timeout = `systemctl show -p TimeoutStartUSec --value perldoc-mcp-index.service 2>/dev/null` );
+is( $timeout, 'infinity', 'the indexer is a unit that systemd will not time out' );
+chomp( my $after = `systemctl show -p OnSuccess --value cpanmirror.service 2>/dev/null` );
+like( $after, qr/\bperldoc-mcp-index\.service\b/, 'and each sync that succeeds starts it' );
+
+my @dir = stat('[% index_dir %]');
+is( scalar getpwuid( $dir[4] // -1 ), 'perldoc-mcp', 'the index belongs to the account of the service' );
+is( sprintf( '%04o', ( $dir[2] // 0 ) & 07777 ), '0750', 'and no other account can read or write beside it' );
+
+[% IF require_free_gb %]
+# The index that is there counts as free, because the next run rewrites it in place.
+chomp( my $free_kb = `df -Pk '[% index_dir %]' 2>/dev/null | awk 'NR==2 {print \$4}'` );
+my $free_gb = int( ( ( $free_kb || 0 ) * 1024 + ( -s $index // 0 ) ) / 1024**3 );
+cmp_ok( $free_gb, '>=', [% require_free_gb %], 'at least [% require_free_gb %]GB for the index' )
+  or diag "Only ${free_gb}GB under [% index_dir %].  Raise \`size\` in the _global of this domain.";
+[% END %]
+
+SKIP: {
+    skip 'no index yet: the indexer runs after the first sync of the mirror', 1 unless -e $index;
+    ( $code, $answer ) = ask('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_pod","arguments":{"module":"strict"}}}');
+    like( $answer, qr/use strict/, 'the index answers for the POD of perl itself' ) or diag $answer;
+}
+
+chomp( my $indexing = `systemctl is-active perldoc-mcp-index.service 2>/dev/null` );
+diag( "perldoc-mcp-index is '$indexing'; index: " . ( -e $index ? ( -s $index ) . ' bytes' : 'none yet' ) );
+
+done_testing();

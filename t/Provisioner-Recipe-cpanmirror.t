@@ -132,6 +132,7 @@ subtest 'the vhost serves both copies on 80 and 443, and takes uploads only over
         like( $block, qr{^\s+include[ ]/etc/nginx/names/\Q$DOMAIN\E\.conf;$}m,      "$port answers for the names of the domain" );
         like( $block, qr{^\s+location[ ]/CPAN/[ ]\{\s+alias[ ]/srv/cpan/mirror/;}m, "$port serves the mirror" );
         like( $block, qr{^\s+location[ ]/pan/[ ]\{\s+alias[ ]/var/lib/darkpan/;}m,  "$port serves the darkpan" );
+        like( $block, qr{^\s+include[ ]/etc/nginx/cpanmirror\.d/\*\.conf;$}m,       "$port serves what other recipes add beside the mirror" );
     }
 
     unlike( $server{80} // q{}, qr/authenquery/, 'port 80 takes no upload, which would carry a password in the clear' );
