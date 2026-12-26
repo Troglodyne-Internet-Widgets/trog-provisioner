@@ -175,6 +175,18 @@ subtest 'required_recipes: ufw lets the guest out to each server on 2049, and to
     );
     is_deeply( $domain_conf{ufw}{egress}, { 'nfs.test.test' => { 2049 => 1 }, '192.0.2.5' => { 2049 => 1 } }, 'ufw is asked for each server once, on 2049' );
 
+    # ufw is configured once, from what each recipe of the domain asked of it.
+    my %two = ( mounts => { nfs => [ {%NFS} ] }, sssd => { ldap_uri => 'ldaps://ldap.test.test:636' } );
+    Provisioner::Cookbook->resolve_dependencies(
+        modules       => [qw{mounts sssd}],
+        domain_conf   => \%two,
+        global_config => {%BASE},
+        distro        => 'ubuntu',
+        provisioner   => \%prov,
+        domain        => $BASE{domain},
+    );
+    is_deeply( $two{ufw}{egress}, { 'nfs.test.test' => { 2049 => 1 }, 'ldap.test.test' => { 636 => 1 } }, 'and another recipe that asks ufw for egress does not take the place of the server' );
+
     my %none = ( mounts => { disks => [ { device => 'bogus-volume', mountpoint => '/bogus/mnt/vol' } ] } );
     is_deeply( { fresh()->required_recipes( %{ $none{mounts} } ) }, {}, 'and for nothing without nfs' );
 };
