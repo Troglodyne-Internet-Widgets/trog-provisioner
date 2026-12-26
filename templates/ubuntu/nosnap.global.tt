@@ -8,4 +8,7 @@ rm -rf /root/snap; /bin/true
 rm -rf /snap; /bin/true
 rm -rf /var/lib/snapd; /bin/true
 rm -rf /var/snap; /bin/true
-mv nosnap.pref /etc/apt/preferences.d/nosnap.pref
+[%# Owned by root and readable by all, as apt expects.  A file moved out of the
+    payload keeps the owner recorded in the tarball, and the mode 0600, which
+    apt run by any other user cannot read. -%]
+install -o root -g root -m 0644 nosnap.pref /etc/apt/preferences.d/nosnap.pref
