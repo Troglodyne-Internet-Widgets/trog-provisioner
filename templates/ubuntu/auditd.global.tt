@@ -1,1 +1,4 @@
-mv global.rules /etc/audit/rules.d/global.rules
+[%# Owned by root, as the packaged rules are.  A file moved out of the payload
+    keeps the owner recorded in the tarball, which is the user who built it.
+    The rules are read by root, so that user could change what root loads. -%]
+install -o root -g root -m 0640 global.rules /etc/audit/rules.d/global.rules

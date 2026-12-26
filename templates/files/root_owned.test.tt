@@ -1,0 +1,8 @@
+[%# The part of a guest test that tests a file that root reads, and that no
+    other account may change.  Include it with path, and mode, the mode that the
+    file must have, as four octal digits. -%]
+{
+    my @st = stat '[% path %]';
+    is( $st[4] // -1, 0, 'root owns [% path %]' );
+    is( sprintf( '%04o', ( $st[2] // 0 ) & 07777 ), '[% mode %]', 'and its mode is [% mode %]' );
+}

@@ -8,6 +8,8 @@ my $pdns = `systemctl is-active pdns 2>/dev/null`;
 chomp $pdns;
 is($pdns, 'active', 'pdns is running');
 
+[% INCLUDE "files/root_owned.test.tt" WITH path = "/etc/rsyslog.d/10-powerdns.conf", mode = "0644" %]
+
 my $recursor = `systemctl is-active pdns-recursor 2>/dev/null`;
 chomp $recursor;
 is($recursor, 'active', 'pdns-recursor is running');
