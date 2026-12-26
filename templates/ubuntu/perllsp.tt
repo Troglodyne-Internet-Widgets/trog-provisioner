@@ -1,5 +1,9 @@
-# Install the PerlNavigator LSP server globally with npm
-npm install -g perlnavigator-server
+[%# The server is the tarball of a release of the fork, refused unless its
+    SHA-256 is the one in the configuration.  Provisioner::Recipe::perllsp
+    says why it is not the package of npm. -%]
+curl -fsSL --retry 3 --retry-all-errors -o perllsp.server.tgz '[% server_url %]'
+echo '[% server_sha256 %]  perllsp.server.tgz' | sha256sum -c --quiet -
+npm install -g ./perllsp.server.tgz
 [%# Ahead of the perlnavigator that npm installs, so that each perlcritic run
     gets the profile of its file.  Provisioner::Recipe::perllsp says how. -%]
 install -d -m 0755 /usr/local/lib/perlnavigator-shim
