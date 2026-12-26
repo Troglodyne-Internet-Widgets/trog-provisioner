@@ -18,6 +18,7 @@ use IPC::Run3();
 use JSON::Validator();
 use List::Util   qw{uniq};
 use MIME::Base64 qw{encode_base64};
+use Sub::Retry   qw{retry};
 use URI();
 use version();
 
@@ -470,7 +471,7 @@ sub key {
     state %keys;
     return $keys{$url} //= do {
         my $res = fetch($url);
-        die "Could not fetch the signing key of the apt source $name from $url: $res->{status} $res->{reason}\n"
+        die "Could not fetch the signing key of the apt source $name from $url: " . answer($res) . "\n"
           unless $res->{success};
         my $body    = $res->{content} // q{};
         my $armored = $body =~ $ARMORED;
@@ -639,7 +640,7 @@ sub check_suite {
     foreach my $index ( "$dists/InRelease", "$dists/Release.gpg" ) {
         my $res = fetch($index);
         return $seen{$dists} = 1 if $res->{success};
-        push @answers, "$index answered $res->{status} $res->{reason}";
+        push @answers, "$index answered " . answer($res);
     }
     die "The apt source $name has no suite $suite: " . join( ', and ', @answers ) . ".\n";
 }
@@ -649,6 +650,11 @@ sub check_suite {
 An L<HTTP::Tiny> response to a C<GET> of C<$url>.  It does not send
 C<HEAD>, because some archives refuse it for a file that a C<GET> returns.
 The one place this module reaches the network, so a test replaces it.
+
+When no answer comes, which L<HTTP::Tiny> reports as status C<599>, it asks
+again, C<$FETCH_ATTEMPTS> times in all, C<$FETCH_PAUSE> seconds apart.  An
+answer from the server, such as C<404>, is final.  After the last attempt it
+returns the last C<599>.
 
 A function, not a method.
 
@@ -664,9 +670,45 @@ Returns HashRef, the response.
 
 =cut
 
+our $FETCH_ATTEMPTS = 3;
+our $FETCH_PAUSE    = 5;
+
 sub fetch {
     my ($url) = @_;
-    return HTTP::Tiny->new( timeout => 30 )->get($url);
+    my $http = HTTP::Tiny->new( timeout => 30 );
+    my $res;
+
+    # Sub::Retry returns nothing when the last attempt still asks for a retry.
+    return retry( $FETCH_ATTEMPTS, $FETCH_PAUSE, sub { $res = $http->get($url) }, sub { no autovivification; $_[0]{status} == 599 } ) // $res;
+}
+
+=head2 answer($res)
+
+The status and the reason of the L<HTTP::Tiny> response C<$res>, for an error.
+A C<599> carries no answer of the server, so its reason is the text of the
+exception, which L<HTTP::Tiny> puts in C<content>, such as a timeout or a
+refused connection.
+
+A function, not a method.
+
+=over 4
+
+=item res - HashRef - a response of L<HTTP::Tiny>
+
+=back
+
+Returns Str.
+
+    my $why = Provisioner::Packager::Deb::answer( { status => 404, reason => 'Not Found' } );
+
+=cut
+
+sub answer {
+    my ($res) = @_;
+    return "$res->{status} $res->{reason}" if $res->{status} != 599;
+    my $exception = $res->{content} // q{};
+    chomp $exception;
+    return "599 $exception";
 }
 
 1;

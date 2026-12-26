@@ -32,17 +32,17 @@ my $ARMORED = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQINBGbogus\n-----END PGP
 # An old-format public key packet starts 0x99.
 my $BINARY = pack( 'C*', 0x99, 0x01, 0x0d ) . 'bogus-binary-key';
 
-# What the network answers, by URL.  A URL that is not here is a 404, and every
-# request is counted.
+# What the network answers, by URL.  A URL that is not here is a 404, a hash
+# reference is the whole response, and every request is counted.
 my ( %answer, %asked );
 my $mock = Test::MockModule->new('Provisioner::Packager::Deb');
 $mock->redefine(
     fetch => sub {
         my ($url) = @_;
         $asked{$url}++;
-        return exists $answer{$url}
-          ? { success => 1, status => 200, reason => 'OK',        content => $answer{$url} }
-          : { success => 0, status => 404, reason => 'Not Found', content => q{} };
+        return { success => 0, status => 404, reason => 'Not Found', content => q{} } unless exists $answer{$url};
+        return $answer{$url} if ref $answer{$url};
+        return { success => 1, status => 200, reason => 'OK', content => $answer{$url} };
     },
     trim_key => sub { "trimmed:$_[0]" },
 );
@@ -147,6 +147,11 @@ subtest 'files: what stops the build' => sub {
     $gone //= q{};
     like( $gone, qr/Could[ ]not[ ]fetch[ ]the[ ]signing[ ]key/, 'a key that is not there' );
     like( $gone, qr/apt[ ]source[ ]gone[ ]from[ ]\S+:[ ]404/,   'names the source and the answer' );
+
+    %answer = ( 'https://apt.silent.test/key' => { success => 0, status => 599, reason => 'Internal Exception', content => "Could not connect to 'apt.silent.test:443': Connection timed out\n" } );
+    my $silent = exception { Provisioner::Packager::Deb->files( source( name => 'silent', key => 'https://apt.silent.test/key' ) ) };
+    $silent //= q{};
+    like( $silent, qr/599[ ]Could[ ]not[ ]connect.*Connection[ ]timed[ ]out$/m, 'a key that never answered names why, not "Internal Exception"' );
 
     %answer = ( 'https://apt.nosuite.test/key' => $ARMORED );
     my $suite = exception { Provisioner::Packager::Deb->files( source( name => 'nosuite', uri => 'https://apt.nosuite.test', key => 'https://apt.nosuite.test/key', suites => ['noble'] ) ) };
@@ -290,6 +295,30 @@ subtest 'check_suite: asks by GET, which every archive answers' => sub {
 
     is( Provisioner::Packager::Deb::check_suite(qw{https://apt.get.test noble get}), 1, 'a suite whose index answers' );
     is_deeply( \@sent, ['GET https://apt.get.test/dists/noble/InRelease'], 'is asked for once, by GET and not by HEAD, which some archives refuse' );
+};
+
+subtest 'fetch: asks again only when no answer came' => sub {
+    no warnings 'once';    # use_ok loads the module after this compiles
+    local $Provisioner::Packager::Deb::FETCH_PAUSE = 0;
+    my @answers;
+    my $sent = 0;
+    my $http = Test::MockModule->new('HTTP::Tiny');
+    $http->redefine( request => sub { $sent++; return shift @answers } );
+
+    my $timeout = { success => 0, status => 599, reason => 'Internal Exception', content => "Timed out\n" };
+    @answers = ( $timeout, { success => 1, status => 200, reason => 'OK' } );
+    is( Provisioner::Packager::Deb::fetch('https://apt.flaky.test/key')->{status}, 200, 'a fetch that timed out once gets the answer of the second attempt' );
+    is( $sent,                                                                     2,   'after two requests' );
+
+    $sent    = 0;
+    @answers = ( { success => 0, status => 404, reason => 'Not Found' }, { success => 1, status => 200, reason => 'OK' } );
+    is( Provisioner::Packager::Deb::fetch('https://apt.gone.test/key')->{status}, 404, 'an answer of the server is final' );
+    is( $sent,                                                                    1,   'so a 404 is asked once' );
+
+    $sent    = 0;
+    @answers = ( ($timeout) x $Provisioner::Packager::Deb::FETCH_ATTEMPTS, { success => 1, status => 200, reason => 'OK' } );
+    is( Provisioner::Packager::Deb::fetch('https://apt.down.test/key')->{status}, 599,                                         'a host that never answers gives the last 599' );
+    is( $sent,                                                                    $Provisioner::Packager::Deb::FETCH_ATTEMPTS, 'after FETCH_ATTEMPTS requests, and no more' );
 };
 
 had_no_warnings();
