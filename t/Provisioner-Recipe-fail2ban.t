@@ -50,8 +50,8 @@ subtest 'a recipe that declares jails depends on fail2ban for them' => sub {
     ok( $req{fail2ban}, 'nginx requires fail2ban' ) or return;
     is_deeply(
         { $req{fail2ban}->() },
-        { jails => { 'nginx-http-auth' => { backend => 'auto' }, 'nginx-botsearch' => { backend => 'auto' } } },
-        'and hands it the jails that fail2ban ships for nginx, reading its log file'
+        { jails => { 'nginx-http-auth' => { backend => 'auto' }, 'nginx-botsearch' => { backend => 'auto' }, 'nginx-secret-probe' => { recipe('nginx')->jails(%G) }->{'nginx-secret-probe'} } },
+        'and hands it the jails that fail2ban ships for nginx, reading its log file, and the jail for probes of secrets'
     );
 
     my %mail = Provisioner::Recipe::required_recipes( recipe('mail'), %G );
@@ -116,6 +116,29 @@ my @LINES = (
     [ openvpn => 'openvpn-tls',  1, '192.168.122.186', q{TLS Error: cannot locate HMAC in incoming packet from [AF_INET]192.168.122.186:51342} ],
     [ openvpn => 'openvpn-tls',  1, '192.168.122.50',  q{TLS Error: incoming packet authentication failed from [AF_INET]192.168.122.50:36431} ],
     [ openvpn => 'openvpn-tls',  0, undef,             q{Authenticate/Decrypt packet error: packet HMAC authentication failed} ],
+
+    # The access log of nginx, from the probes that scanners sent the fleet.
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /.env HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /api/.env.production HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /.git/config HTTP/1.1" 403 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /torrents/some%20dir/.aws/credentials HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /phpinfo.php HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /_profiler/phpinfo HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /wp-config.php.bak HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /config.json HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /firebase-config.json HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /google-service-account.json HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /logs/error.log HTTP/1.1" 429 178 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET /@fs/etc/passwd?raw HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 1, '192.0.2.9', q{192.0.2.9 - - [] "GET http://web.test.test/.env HTTP/1.1" 400 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /robots.txt HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /favicon.ico HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /llms.txt HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /no/such/page.html HTTP/1.1" 404 162 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /.well-known/acme-challenge/abc HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /config.json HTTP/1.1" 200 1024 "-" "Mozilla/5.0"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /torrents/a.b.torrent HTTP/1.1" 404 162 "-" "-"} ],
+    [ nginx => 'nginx-secret-probe', 0, undef,       q{192.0.2.9 - - [] "GET /.env HTTP/1.1" 301 162 "-" "-"} ],
 );
 
 subtest 'each failregex matches the line its service writes for a failed login, and no other' => sub {
@@ -145,7 +168,7 @@ subtest 'the jails of every recipe on the guest reach fail2ban' => sub {
         provisioner   => \%PROV,
         domain        => $G{domain},
     );
-    is_deeply( [ sort keys %{ $domain_conf{fail2ban}{jails} // {} } ], [qw{nginx-botsearch nginx-http-auth tpsgi-jail.test.test}], 'merged into one set' );
+    is_deeply( [ sort keys %{ $domain_conf{fail2ban}{jails} // {} } ], [qw{nginx-botsearch nginx-http-auth nginx-secret-probe tpsgi-jail.test.test}], 'merged into one set' );
 };
 
 subtest 'one file, with a section for each jail' => sub {
@@ -162,6 +185,85 @@ subtest 'one file, with a section for each jail' => sub {
 subtest 'a jail that is not a section of an INI file is refused' => sub {
     like( exception { recipe('fail2ban')->render_file( 'files/fail2ban.jail.tt', %G, jails => { 'no]good' => {} } ) },               qr{/jails:[ ]Properties[ ]not[ ]allowed}, 'a bracket in the name' );
     like( exception { recipe('fail2ban')->render_file( 'files/fail2ban.jail.tt', %G, jails => { ok        => { nested => {} } } ) }, qr{/jails/ok/nested:},                    'or an option that is not a string' );
+};
+
+subtest 'a domain with a limit of requests gets a jail for it, read from the zone of the domain alone' => sub {
+    my %none = recipe('nginx')->jails(%G);
+    ok( !exists $none{'nginx-limit-req-jail.test.test'}, 'none without a limit of requests' );
+
+    my %jails = recipe('nginx')->jails( %G, limits => { requests => 10 }, modules => [qw{tcms nginxproxy nginx}] );
+    my $jail  = $jails{'nginx-limit-req-jail.test.test'};
+    ok( $jail, 'named for the domain' ) or return;
+    is( $jail->{filter},   'nginx-limit-req[ngx_limit_req_zones="req_jail\\.test\\.test"]', 'with the filter that fail2ban ships, for the zone of the domain, its dots escaped' );
+    is( $jail->{logpath},  '/var/log/nginx/error.log',                                      'reading the error log' );
+    is( $jail->{maxretry}, 10,                                                              'banning a client of an application after 10 refusals' );
+    is( $jail->{findtime}, 600,                                                             'within 10 minutes' );
+    ok( !exists $jail->{bantime}, 'for the bantime that every jail has' );
+
+    %jails = recipe('nginx')->jails( %G, limits => { requests => 10 }, modules => [qw{nginxdirindex nginx}] );
+    is( $jails{'nginx-limit-req-jail.test.test'}{maxretry}, 200, 'and a client of files to download after 200' );
+
+    %jails = recipe('nginx')->jails( %G, limits => { requests => 10, ban => { maxretry => 50, findtime => 60 } }, modules => [qw{nginxdirindex nginx}] );
+    is_deeply( [ @{ $jails{'nginx-limit-req-jail.test.test'} }{qw{maxretry findtime}} ], [ 50, 60 ], 'or after what limits.ban says' );
+
+    %jails = recipe('nginx')->jails( %G, limits => { requests => 10, ban => { enabled => 0 } } );
+    ok( !$jails{'nginx-limit-req-jail.test.test'}, 'and none when limits.ban turns it off' );
+
+    my $schema = { recipe('nginx')->args }->{properties}{limits}{properties}{ban}{properties};
+    is_deeply( [ map { $schema->{$_}{default} } qw{enabled findtime} ], [ 1, 600 ], 'the schema says the defaults that the jail uses' );
+};
+
+subtest 'the probe of a secret bans for a day, after 3 within 10 minutes' => sub {
+    my $jail = { recipe('nginx')->jails(%G) }->{'nginx-secret-probe'};
+    is_deeply( [ @$jail{qw{logpath maxretry findtime bantime filter}} ], [ '/var/log/nginx/access.log', 3, 600, 86_400, q{} ], 'reading the access log, with a filter of its own' );
+    unlike( $jail->{failregex}, qr/\[:[[:lower:]]+:\]/, 'and no POSIX class, which the re of python does not know' );
+};
+
+my sub fail2ban_vars (%opts) {
+    my %vars = recipe('fail2ban')->validated( %G, %opts );
+    return \%vars;
+}
+
+subtest 'no jail bans an address of ours' => sub {
+    open( my $fh, '>', "$ENV{TROG_PROVISIONER_CONFIG}/recipes.yaml" ) or die "Cannot write recipes.yaml: $!\n";
+    print {$fh} "vpn.test.test:\n    openvpn:\n        subnet: 10.9.0.0\n        netmask: 255.255.255.0\n";
+    close($fh) or die "Cannot close recipes.yaml: $!\n";
+    Provisioner::Cookbook->forget;
+
+    my $vars = fail2ban_vars(
+        transfer_ips => [ '192.0.2.1', '198.51.100.1' ],
+        transfer_ip  => '192.0.2.1',
+        tld_ip       => '192.168.122.1',
+        ip_pool      => { cidr => '192.0.2.64/27', bins => { vpnclients => { cidr => '10.9.0.128/25', via => 'vpn.test.test' }, lab => { addresses => '203.0.113.7' } } },
+        ignoreip     => ['198.51.100.0/24'],
+    );
+
+    # A bag: fail2ban reads ignoreip in any order.
+    is_deeply(
+        [ sort @{ $vars->{ignore_networks} } ],
+        [ sort qw{127.0.0.1/8 ::1 192.0.2.1 198.51.100.1 192.168.122.1 192.0.2.64/27 203.0.113.7/32 10.9.0.128/25 10.9.0.0/24 198.51.100.0/24} ],
+        'loopback, each address we reach the guest from, the bridge of the hypervisor, every network of the pool, the VPN subnet behind a bin, and what the operator adds'
+    );
+
+    is_deeply( [ sort @{ fail2ban_vars( transfer_ip => '192.0.2.1' )->{ignore_networks} } ], [ sort qw{127.0.0.1/8 ::1 192.0.2.1} ], 'the transfer address when there is no list of them' );
+
+    my $file = recipe('fail2ban')->render_file( 'files/fail2ban.defaults.tt', %G, transfer_ip => '192.0.2.1' );
+    like( $file, qr/^\[DEFAULT\]\nbanaction[ ]=[ ]ufw\n/m,                         'every jail bans through ufw' );
+    like( $file, qr/^ignoreip[ ]=[ ]127[.]0[.]0[.]1\/8[ ]::1[ ]192[.]0[.]2[.]1$/m, 'and ignores our addresses' );
+    like( $file, qr/^bantime[.]increment[ ]=[ ]true$/m,                            'bans a repeat offender for longer' );
+    like( $file, qr/^bantime[.]factor[ ]=[ ]1$/m,                                  'doubling each time' );
+    like( $file, qr/^bantime[.]maxtime[ ]=[ ]604800$/m,                            'up to a week' );
+    unlike( $file, qr/^(?:bantime|maxretry|findtime)[ ]/m, 'and leaves the bantime and maxretry of each jail alone' );
+    like( $file, qr/^\[sshd\]\nmode[ ]=[ ]aggressive$/m, 'the sshd jail counts the probes that end before a login' );
+
+    my $server = recipe('fail2ban')->render_file( 'files/fail2ban.server.tt', %G, escalation => { forget_after => 5_184_000 } );
+    like( $server, qr/^\[Definition\]\ndbpurgeage[ ]=[ ]5184000$/m, 'fail2ban remembers a ban as long as escalation says' );
+
+    is_deeply(
+        { recipe('fail2ban')->machine_wide( ignoreip => [qw{b a}] ) },
+        { ignoreip => 'a,b', escalation => 'factor=1,forget_after=2592000,maxtime=604800' },
+        'and a tenant must leave those as its host has them'
+    );
 };
 
 done_testing();
