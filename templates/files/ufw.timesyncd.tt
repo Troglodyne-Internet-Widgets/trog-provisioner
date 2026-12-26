@@ -2,7 +2,8 @@
     image runs, needs this profile to reach 123/udp.  Only a guest without the
     ntp recipe gets it, because that recipe ships its own profile for chrony.
     ntp.ufw.conf.tt says why it is a profile and not a rule, and why the name
-    is not ntp. -%]
+    is not ntp.  The fragment of ufw gives it an empty file in
+    /etc/ufw/ingress.d, so it opens nothing inbound. -%]
 [timesyncd]
 title=systemd-timesyncd
 description=Outbound time sync for the timesyncd of the image

@@ -216,7 +216,7 @@ What remains ought done by:
 
 ### Networking and Security
 - **Unix Sockets**: Use unix sockets for HTTP services when possible, proxy via nginx
-- **UFW Rules**: If public sockets are needed, add UFW application config to `/etc/ufw/applications.d`
+- **UFW Rules**: If public sockets are needed, add UFW application config to `/etc/ufw/applications.d`.  A profile that only connects out, or that only some hosts may reach, also gets a file in `/etc/ufw/ingress.d` (see `scripts/setup-ufw-rules`)
 - **SSL**: Update letsencrypt and pdns templates for DNS DCV when service requires SSL
 
 ### Execution and Dependencies

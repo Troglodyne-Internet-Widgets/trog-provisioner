@@ -1,6 +1,7 @@
 [%# Outbound, where the mail of this guest goes.  setup-ufw-rules issues an
-    allow out for every profile, and opens the port inbound too, where postfix
-    does not listen, because it listens on the loopback addresses only.
+    allow out for every profile.  postfix listens on the loopback addresses
+    only, so the fragment gives the profile an empty file in /etc/ufw/ingress.d,
+    and it opens nothing inbound.
     Provisioner::Recipe::mailsender has the whole account. -%]
 [mailsender]
 title=Mail of the guest

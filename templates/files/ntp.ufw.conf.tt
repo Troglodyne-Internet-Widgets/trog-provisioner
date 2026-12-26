@@ -5,7 +5,8 @@
     rule that this target adds.  Profiles live in /etc/ufw/applications.d, and
     the reset does not touch that directory.  setup-ufw-rules walks `ufw app
     list` and allows each profile there, out and in.  chrony is a client only
-    (port 0 in ntp.chrony.conf.tt), so this recipe needs only the outbound half.
+    (port 0 in ntp.chrony.conf.tt), so the fragment gives the profile an empty
+    file in /etc/ufw/ingress.d, and it opens nothing inbound.
 
     The name is ntp-client, not ntp.  ufw skips a profile whose section name is
     also a service name in /etc/services.  It says so only as a warning on

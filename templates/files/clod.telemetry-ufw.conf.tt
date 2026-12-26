@@ -1,5 +1,7 @@
 [%# Outbound, to the OTLP port of the telemetry host.  The guests deny outgoing
-    traffic by default, and setup-ufw-rules allows every profile.
+    traffic by default, and setup-ufw-rules allows every profile.  The fragment
+    gives this one an empty file in /etc/ufw/ingress.d, so it opens nothing
+    inbound.
     Provisioner::Recipe::clod has the account, under TELEMETRY. -%]
 [clodtelemetry]
 title=Clod telemetry

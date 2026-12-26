@@ -7,7 +7,7 @@ use re '/aasx';
 
 =head1 NAME
 
-t/setup-ufw-rules.t - scripts/setup-ufw-rules: --dry-run reaches every ufw command that changes a rule, and a file in the ingress directory narrows who may reach a profile
+t/setup-ufw-rules.t - scripts/setup-ufw-rules: --dry-run reaches every ufw command that changes a rule, a file in the ingress directory narrows who may reach a profile, and no rule opens a range of high ports
 
 =cut
 
@@ -62,6 +62,23 @@ subtest 'without --dry-run' => sub {
     my $calls = calls();
     is_deeply( [ grep { index( $_, '--dry-run' ) >= 0 } @$calls ], [], 'no command is a dry run' );
     ok( ( grep { $_ eq 'allow in OpenSSH' } @$calls ), 'and each profile is allowed' );
+
+    # In the order that they run, which the reset and the defaults need.
+    is_deeply(
+        [ grep { !m/[ ]delete[ ]limit[ ]/ } @$calls ],
+        [
+            '--force reset',
+            'enable',
+            'default deny outgoing',
+            'default deny incoming',
+            ( map { ( "allow out $_", "allow in $_" ) } qw{OpenSSH proxied outbound} ),
+            'allow out 67:68/udp',
+            'allow in 67:68/udp',
+            'allow out 546:547/udp',
+            'allow in 546:547/udp',
+        ],
+        'the rules are the defaults, each profile, and DHCP, and no range of ports, because ufw lets the replies to a connection of the guest in without one'
+    ) or diag explain $calls;
 };
 
 subtest 'a file in the ingress directory' => sub {

@@ -90,6 +90,7 @@ systemctl enable koan.service
 [% IF messaging_provider == 'matrix' %]
 # Install the ufw profile for matrix federation.  koan.ufw.conf.tt says why.
 install -o root -g root -m 0644 koan_ufw.conf /etc/ufw/applications.d/koan
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'koan-matrix' -%]
 [% END %]
 
 # The clones need the login state and the ssh key of the bot, and

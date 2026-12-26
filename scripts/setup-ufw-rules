@@ -29,6 +29,13 @@ answer only some hosts, such as a port that believes the address in a PROXY
 header, or when it only connects out on the port.  A profile without a file is
 allowed in from anywhere.
 
+No rule opens a range of ports.  ufw is stateful, so the reply to a connection
+that the guest opened comes back through the RELATED,ESTABLISHED accept of
+F<before.rules>, whatever the local port of that connection.  A port rule
+matches the destination port of a packet.  For a connection that the guest
+opens, that is the port of the server, so the connection needs a profile that
+names that port, and not the local port that the kernel picked.
+
 With C<--dry-run>, every ufw command that changes a rule gets C<--dry-run> too.
 ufw then prints what it would do and changes nothing.
 
@@ -98,16 +105,6 @@ foreach my $app (@apps) {
     }
     push( @rules, [ qw{allow in from}, $_, qw{to any app}, $app ] ) for @$from;
 }
-
-# Allow the ports that Linux gives to outgoing connections, so that the guest
-# can use outgoing ssh and similar.
-push(
-    @rules,
-    [qw{allow out 32768:61000/tcp}],
-    [qw{allow out 32768:61000/udp}],
-    [qw{allow in 32768:61000/tcp}],
-    [qw{allow in 32768:61000/udp}],
-);
 
 # Allow DHCP for IPv4 and IPv6.
 push(

@@ -81,3 +81,5 @@ systemctl enable deluged-rss.timer
 mv deluged_ufw.conf /etc/ufw/applications.d/deluged
 chown root:root /etc/ufw/applications.d/deluged
 chmod 0644 /etc/ufw/applications.d/deluged
+[%# deluged only connects out to the ports of its peers. -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'Deluge-peers' -%]

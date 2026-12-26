@@ -14,3 +14,4 @@ systemctl enable chrony
     says why. -%]
 # Install the firewall profile for outbound NTP
 install -o root -g root -m 0644 ntp_ufw.conf /etc/ufw/applications.d/ntp
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'ntp-client' -%]

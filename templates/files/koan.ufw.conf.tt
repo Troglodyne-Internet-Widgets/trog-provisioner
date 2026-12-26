@@ -1,6 +1,7 @@
 [%# `default deny outgoing` from the ufw recipe blocks 8448.  A profile
-    opens it, because setup-ufw-rules allows every profile that it finds, out
-    and in.
+    opens it, because setup-ufw-rules allows every profile that it finds.  The
+    fragment gives it an empty file in /etc/ufw/ingress.d, so it opens nothing
+    inbound.
 
     Always rendered.  The fragment installs it only when this bot talks to a
     matrix homeserver. -%]

@@ -115,6 +115,7 @@ install -m 0600 -o root -g root mailrelay_tls_policy /etc/postfix/domains/[% dom
 postmap /etc/postfix/domains/[% domain %]/sasl_passwd
 postmap /etc/postfix/domains/[% domain %]/mailrelay_tls_policy
 install -o root -g root -m 0644 mail_mailrelay_ufw.conf /etc/ufw/applications.d/mail-mailrelay
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'mail-mailrelay' -%]
 [% END -%]
 [%# The mail relay passes the mail clients of this domain to the ports of
     proxied_ports.  The firewall opens them, and dovecot believes the PROXY

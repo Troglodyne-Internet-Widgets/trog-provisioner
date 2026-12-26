@@ -25,6 +25,18 @@ like($ufw_status, qr/active/i, 'ufw is active');
 my $rules = `ufw status verbose 2>/dev/null`;
 like($rules, qr/OpenSSH/, 'ssh is allowed at all') or diag $rules;
 
+# A profile with an empty file in /etc/ufw/ingress.d only connects out, so ufw
+# lets it out and nothing in.  APT and timesyncd are two of them, which this
+# recipe owns.  setup-ufw-rules says why the file.
+my %apps = map { ( s/^\s+|\s+$//gr, 1 ) } grep { m/^\s/ } split m/\n/, `ufw app list 2>/dev/null`;
+ok(-e '/etc/ufw/ingress.d/APT' && -z _, 'APT has an empty file in /etc/ufw/ingress.d');
+# The verbose status names a rule of a profile as its ports and the profile in
+# parentheses, such as 53/udp (APT (v6)).
+foreach my $app (grep { $apps{$_} && -z "/etc/ufw/ingress.d/$_" } sort keys %apps) {
+    like($rules, qr/[(]\Q$app\E[)]\s+ALLOW[ ]OUT\s/m, "$app is let out") or diag $rules;
+    unlike($rules, qr/[(]\Q$app\E(?:[ ][(]v6[)])?[)]\s+ALLOW[ ]IN\s/m, 'and nothing in') or diag $rules;
+}
+
 # But not with ufw's own limit, which is six connections in thirty seconds.  A
 # provision opens far more than that.  The hashlimit below limits ssh like every
 # other port, at the rate in rate_limits.

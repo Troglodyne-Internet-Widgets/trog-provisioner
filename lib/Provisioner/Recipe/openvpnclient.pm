@@ -131,7 +131,8 @@ C<scripts/setup-ufw-rules> issues an C<allow out> for every profile in
 F</etc/ufw/applications.d>.  So this recipe installs a profile for each domain,
 F<openvpnclient-DOMAIN>, with the port and the protocol of its server.  The
 C<ufw> target waits for this one, so the profile is there when ufw reads them.
-The profile also opens the port inbound, where nothing listens.
+Nothing listens on the port here, so the fragment also writes an empty file of
+the profile in F</etc/ufw/ingress.d>, and ufw lets nothing in on it.
 
 Without the profile, the tunnel fails later, not in the build.  The fragment
 starts the tunnel before ufw loads its rules, and ufw lets a flow that it

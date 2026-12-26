@@ -1,4 +1,15 @@
+[%# Inbound and outbound, the ports where deluged listens for peers. -%]
 [Deluge]
 title=Deluge BitTorrent
 description=Deluge seedbox daemon BitTorrent listen ports
 ports=6881:6891/tcp|6881:6891/udp
+
+[%# Outbound, the ports where other peers listen, which deluged connects to.
+    A peer can listen on any port, and no rule of ufw can name the account
+    that connects.  The fragment gives the profile an empty file in
+    /etc/ufw/ingress.d, so it opens nothing inbound.
+    Provisioner::Recipe::deluged has the whole account. -%]
+[Deluge-peers]
+title=Deluge peers
+description=The ports of the BitTorrent peers that deluged connects out to
+ports=32768:61000/tcp|32768:61000/udp

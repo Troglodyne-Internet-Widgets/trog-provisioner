@@ -64,7 +64,7 @@ sub rendered (%more) {
     my $dir = tempdir( CLEANUP => 1 );
     recipe()->generate_files( $dir, %CONFIG, %more );
     my %text;
-    foreach my $name (qw{homeserver.yaml matrix.index.html matrix.nginx.conf matrix-admin.nginx.conf matrix-element.nginx.conf element.config.json matrix_register_admin.sh}) {
+    foreach my $name (qw{homeserver.yaml matrix.index.html matrix.nginx.conf matrix-admin.nginx.conf matrix-element.nginx.conf element.config.json matrix_register_admin.sh matrix_ufw.conf}) {
         $text{$name} = do { local ( @ARGV, $/ ) = "$dir/$name"; <> }
           // q{};
     }
@@ -146,6 +146,43 @@ subtest 'the names that the relay passes to the guest' => sub {
     is_deeply( [ keys %{ { recipe()->rate_limits(%CONFIG) } } ], [8448], 'and opens 8448 alone' );
     my ($names) = { rendered() }->{'matrix.nginx.conf'} =~ m/^\s*server_name[ ]([^;]*);$/m;
     is( $names, 'matrix.chat.test.test hs.test.test', 'and the vhost answers for server_name itself' );
+};
+
+# The ports of each section of a rendered ufw profile, by section.
+sub profile_ports ($text) {
+    my %ports;
+    my $section;
+    my $key = 'ports=';
+    foreach my $line ( split m/\n/, $text ) {
+        if ( my ($name) = $line =~ m/\A\[([^\]]+)\]\z/ ) {
+            $section = $name;
+        }
+        elsif ( defined $section && index( $line, $key ) == 0 ) {
+            $ports{$section} = substr( $line, length $key );
+        }
+    }
+    return \%ports;
+}
+
+subtest 'behind a relay, only proxy_from reaches the port that believes a PROXY header' => sub {
+    my %pool = ( bins => { vpnclients => { cidr => '10.8.0.128/25', via => 'vpn.test.test' }, other => { cidr => '10.9.0.0/24' } } );
+
+    %domain = ( nginx => { relay => 'relay.test.test' } );
+    is_deeply(
+        profile_ports( { rendered() }->{'matrix_ufw.conf'} ),
+        { 'matrix-homeserver' => '8448/tcp', 'matrix-relay' => '8449/tcp', 'matrix-smtp' => '465/tcp' },
+        'federation has a profile of its own, apart from the port of the relay, so that ufw can let a different set of hosts reach each'
+    );
+    my %opts = recipe()->validate( %CONFIG, ip_pool => \%pool );
+    is_deeply( $opts{proxy_from}, ['10.8.0.128/25'], 'the networks that may reach it are the default proxy_from of nginx, the bins that a relay gets its address from' );
+
+    %domain = ( nginx => { relay => 'relay.test.test', proxy_from => ['192.0.2.0/28'] } );
+    %opts   = recipe()->validate( %CONFIG, ip_pool => \%pool );
+    is_deeply( $opts{proxy_from}, ['192.0.2.0/28'], 'or the proxy_from that the nginx of the domain names' );
+
+    %domain = ();
+    is_deeply( profile_ports( { rendered() }->{'matrix_ufw.conf'} ), { 'matrix-homeserver' => '8448/tcp', 'matrix-smtp' => '465/tcp' }, 'without a relay there is no port of the relay' );
+    ok( !exists { recipe()->validate( %CONFIG, ip_pool => \%pool ) }->{proxy_from}, 'and no proxy_from' );
 };
 
 subtest 'server_name cannot be a name of the vhost of the domain' => sub {

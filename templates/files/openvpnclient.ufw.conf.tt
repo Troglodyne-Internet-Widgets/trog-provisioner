@@ -1,5 +1,6 @@
 [%# Outbound, to the server.  setup-ufw-rules issues "allow out" for every
-    profile.  One for each domain, because two tunnels on one guest can use two
+    profile, and the fragment gives this one an empty file in
+    /etc/ufw/ingress.d, so it opens nothing inbound.  One for each domain, because two tunnels on one guest can use two
     ports.  Provisioner::Recipe::openvpnclient has the whole account. -%]
 [openvpnclient-[% domain %]]
 title=OpenVPN client of [% domain %]

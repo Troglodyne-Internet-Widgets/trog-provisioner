@@ -51,6 +51,11 @@ C<nginxdirindex> with its C<root> on the download location.
 
 The recipe registers the BitTorrent listen ports (6881-6891) as a UFW
 application profile.  If the C<ufw> recipe is also loaded, it opens these ports.
+F<core.conf> sets C<listen_ports> to them and turns off C<random_port>, so that
+deluged listens there and not on a port of its own choice.  A second profile, C<Deluge-peers>, lets deluged connect out to peers on ports
+32768 to 61000, which hold the default port of Transmission, 51413, and lets
+nothing in on them.  A peer or a tracker on another port, such as a UDP tracker on 6969, is
+not reached.
 
 =head3 A seedbox that takes over from another
 

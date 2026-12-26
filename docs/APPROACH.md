@@ -4,6 +4,7 @@
 
 * When possible with HTTP services, we are to use unix sockets rather than publically accessible ones, and proxy access via nginx to these.
     - When the above is not possible, a recipe MUST add a UFW application configuration to /etc/ufw/applications.d so that it will be allowed to communicate.
+    - A profile is allowed in from anywhere and out to anywhere.  When the guest only connects out on its ports, or only some hosts may reach them, the recipe also writes a file of the same name as the profile in /etc/ufw/ingress.d: the networks that may reach it, one on each line, or an empty file for none.  See scripts/setup-ufw-rules.
 
 ## SSL
 

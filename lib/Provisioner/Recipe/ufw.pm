@@ -29,9 +29,11 @@ Allows every application profile that ufw knows.  That includes the profiles
 that this recipe renders for the enabled recipes, and the profiles of other
 installed packages.  A profile is allowed in from anywhere, unless a recipe
 names the networks that may reach it in a file of the same name in
-F</etc/ufw/ingress.d>.  An empty file there allows the profile out only.
-L<Provisioner::Recipe::nginx> and L<Provisioner::Recipe::nginxrelay> write
-such files.  See F<scripts/setup-ufw-rules>.
+F</etc/ufw/ingress.d>.  An empty file there allows the profile out only.  The
+recipe that installs a profile writes its file, as L<Provisioner::Recipe::nginx>
+does for the ports that believe a PROXY header, and as each recipe that only
+connects out on a port does.  This recipe writes one for C<APT> and for
+C<timesyncd>.  See F<scripts/setup-ufw-rules>.
 
 Limits the rate of new connections to ssh and to each port that a recipe
 listens on.  The networks in C<admin_networks> are exempt from these limits.
