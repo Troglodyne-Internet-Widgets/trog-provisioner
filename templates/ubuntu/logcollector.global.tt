@@ -1,10 +1,15 @@
-[%# Owned by syslog, because Ubuntu ships PrivDropToUser syslog and rsyslog runs
-    as that user.  If root owns this directory, rsyslog cannot create files in
-    it.  It reports "open error: Permission denied" once, to its own log.
+[%# Owned by log_owner, because Ubuntu ships PrivDropToUser syslog and rsyslog
+    runs as that user.  If root owns this directory, rsyslog cannot create files
+    in it.  It reports "open error: Permission denied" once, to its own log.
 
     Group adm and mode 0750 match /var/log/syslog on the distribution.  Other
     users on this guest must not read the logs of the fleet. -%]
-install -d -o syslog -g adm -m 0750 '[% log_dir %]'
+install -d -o [% log_owner %] -g [% log_group %] -m 0750 '[% log_dir %]'
+[%# The same for each file that is already there.  A collector built before the
+    rotation created its files as log_owner has per-host files that root owns.
+    rsyslog cannot open them, and because of notifempty, logrotate never rotates
+    them again, so nothing else replaces them. -%]
+find '[% log_dir %]' -maxdepth 1 -type f \( -name '*.log' -o -name '*.log.[0-9]*' \) -exec chown '[% log_owner %]:[% log_group %]' {} +
 install -o root -g root -m 0644 logcollector.conf /etc/rsyslog.d/09-logcollector.conf
 [%# Owned by root, or logrotate ignores it.  A file moved out of the payload keeps
     the transfer user as its owner (see templates/ubuntu/backupdestination.tt). -%]
