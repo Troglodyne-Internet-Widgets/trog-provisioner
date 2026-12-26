@@ -5,9 +5,6 @@ MAILTO="[% admin_email %]"
 MAILFROM="[% from %]"
 [% END %]
 
-# SAR
-0,10,20,30,40,50 * * * * root command gather_sar.sh
-
 [%# Provisioner::Recipe::ossec has the rules that do the jobs of these five.
     Its agent runs root_access. -%]
 [% UNLESS ossec_watches -%]

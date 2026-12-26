@@ -1,6 +1,6 @@
 package Provisioner::Recipe::hardening;
 
-#ABSTRACT: The kernel settings, the kernel modules and the firmware daemon that every guest does without.
+#ABSTRACT: The kernel settings, the kernel modules and the firmware daemon that every guest does without, and the accounting that every guest keeps.
 
 use 5.041;
 
@@ -15,7 +15,7 @@ my $MODULE_NAME = qr/\A [\w-]+ \z/;
 =head1 NAME
 
 Provisioner::Recipe::hardening - the sysctl values, the blocked kernel
-modules and the removed firmware daemon of every guest.
+modules, the removed firmware daemon and the accounting of every guest.
 
 =head1 CONFIGURATION
 
@@ -110,6 +110,30 @@ needs, such as udisks2, which probes the same drive at boot.  The distribution
 version of this recipe names fwupd in C<dep_conflicts>, so no other package
 brings it back.
 
+=head2 Accounting
+
+Lynis asks for process accounting in its test ACCT-9622, and for the
+collection of sysstat in ACCT-9626.  Both answer a question after the fact.
+Process accounting records each process that ended: the command, the user, and
+the time it took.  C<lastcomm> and C<sa> read the record in
+F</var/log/account/pacct>.  sysstat samples the load of the processors, the
+memory and the disks every ten minutes into F</var/log/sysstat>, and C<sar>
+reads it back.  So when a guest was slow at night, there is a record of what
+it was doing.
+
+So every guest gets C<acct>, C<sysstat> and C<iotop>, which shows the reads and
+writes of each process as they happen.  The global fragment enables the service
+of acct and the timers of sysstat.  The collector of sysstat samples the disks
+too, with C<-S DISK> from F</etc/sysstat/sysstat>.
+
+The fragment also sets C<ENABLED="true"> in F</etc/default/sysstat>, which is
+what Lynis reads.  The timer runs C<sa1> whatever the file says, but the
+postinst of sysstat enables or disables the units to match it, so without the
+edit the next upgrade of the package stops the collection.  The file is the
+answer to the debconf question of sysstat, and the config script of the
+package reads it back into debconf, so an edit of it is kept.  An answer given
+to debconf at first boot does not work: the image already has sysstat, and the
+package is not configured again.
 =head1 METHODS
 
 =head2 args()
@@ -158,7 +182,8 @@ sub args {
 =head2 template_files()
 
 The drop-in of sysctl and the drop-in of modprobe, which are the same on every
-guest, so it takes no list of recipes.
+guest, so it takes no list of recipes.  Accounting needs no file: see
+L</Accounting>.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
