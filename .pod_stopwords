@@ -622,3 +622,12 @@ sysstat
 TSIG
 autoprimary
 autosecondary
+CMake
+OpenSSL
+cpp
+CUDA
+prebuilt
+DKMS
+OpenAI
+Anthropic
+llamacpp

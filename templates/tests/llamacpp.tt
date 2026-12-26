@@ -1,0 +1,64 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+my $base = 'http://[% IF bind == '0.0.0.0' %]127.0.0.1[% ELSE %][% bind %][% END %]:[% port %]';
+# The key, out of the file that the service reads, so that it is not written
+# into this test as well.  The tests run as root, who can read the file.
+my $auth = q{};
+[% IF api_key -%]
+my ($key) = do { local ( @ARGV, $/ ) = q{/etc/llamacpp.env}; <> } =~ m/^LLAMA_API_KEY=(.*)$/m;
+$auth = "-H 'Authorization: Bearer $key'";
+[% END -%]
+
+# A binary that is there is not a binary that runs, so ask it for its version.
+# It prints the commit that it was built from.
+my $version = `'[% src_dir %]/build/bin/llama' --version 2>&1`;
+like( $version, qr/\Q[% llamacpp_short %]\E/, 'llama runs, and was built from the pinned commit' ) or diag $version;
+
+[% FOR file IN model_files -%]
+ok( -s '[% model_dir %]/[% file.name %]', '[% file.name %] was downloaded' );
+ok( !-e '[% model_dir %]/[% file.name %].part', 'and no partial download of it is left' );
+[% END -%]
+
+my $active = `systemctl is-active llamacpp 2>&1`;
+chomp $active;
+is( $active, 'active', 'the llamacpp service runs' );
+
+# The router answers before any model is loaded.  It can take a moment to bind
+# after a restart, so ask it for a while rather than once.
+my $health = q{};
+foreach ( 1 .. 60 ) {
+    $health = `curl -s -o /dev/null -w '%{http_code}' $auth '$base/health' 2>/dev/null`;
+    last if $health eq '200';
+    sleep 1;
+}
+is( $health, '200', '/health answers 200' );
+
+# Without a key, a server that wants one refuses.  So the key that the test
+# sends is what lets it in, and not a server that asks for none.
+[% IF api_key -%]
+my $refused = `curl -s -o /dev/null -w '%{http_code}' '$base/v1/models' 2>/dev/null`;
+is( $refused, '401', 'a request without the key is refused' );
+[% END -%]
+
+my $models = `curl -s $auth '$base/models' 2>&1`;
+[% FOR preset IN presets -%]
+like( $models, qr/"[% preset.name %]"/, '/models lists [% preset.name %]' ) or diag $models;
+[% END -%]
+
+# One token from the first model, through the API that Claude Code speaks.
+# The first request loads the model, which takes a while on any disk.
+SKIP: {
+    skip 'no NVIDIA GPU answers on this guest, so no model can load on one', 2
+      unless system('nvidia-smi -L > /dev/null 2>&1') == 0;
+    my $body  = q({"model":"[% first_model %]","max_tokens":1,"messages":[{"role":"user","content":"Say hi"}]});
+    my $reply = `curl -s --max-time 600 $auth -H 'content-type: application/json' -d '$body' '$base/v1/messages' 2>&1`;
+    like( $reply, qr/"type"\s*:\s*"message"/, 'a one token /v1/messages request succeeds' ) or diag $reply;
+
+    my $smi = `nvidia-smi --query-compute-apps=name --format=csv,noheader 2>&1`;
+    like( $smi, qr/llama/, 'and the model runs on the GPU' ) or diag $smi;
+}
+
+done_testing();

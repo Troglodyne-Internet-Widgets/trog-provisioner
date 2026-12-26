@@ -1,0 +1,10 @@
+[%# The driver and the toolkit are packages, which the first boot installs.
+    It also boots the guest into the kernel that the prebuilt modules are for,
+    because it upgrades and then reboots when a package asks for it.  See
+    DESCRIPTION in Provisioner::Recipe::nvidia.
+
+    The persistence daemon keeps the driver attached to the GPU while no
+    program uses it.  Without it, the driver lets go of the GPU when the last
+    program exits, and the next program waits seconds for it to start again.
+    A server that loads its model on demand waits that long on each load. -%]
+[% script_dir %]/queue_postrun_task systemctl enable --now nvidia-persistenced

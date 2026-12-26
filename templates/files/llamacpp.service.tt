@@ -1,0 +1,23 @@
+[Unit]
+Description=llama.cpp router, serving local models
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=[% user %]
+Group=[% user %]
+[% IF api_key -%]
+EnvironmentFile=/etc/llamacpp.env
+[% END -%]
+ExecStart=[% src_dir %]/build/bin/llama serve --models-preset /etc/llamacpp-presets.ini --host [% bind %] --port [% port %] --sleep-idle-seconds [% sleep_idle_seconds %]
+Restart=on-failure
+RestartSec=5
+# Each model runs as a child process of the router.  Stopping the unit stops
+# them, and gives their memory on the GPU back.
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
