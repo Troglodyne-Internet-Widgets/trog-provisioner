@@ -20,6 +20,7 @@ use File::Path();
 use File::Slurper::Temp();
 use IPC::Run3();
 
+use FindBin;
 use FindBin::libs;
 
 # Never the installation's real /etc/trog-provisioner: what these assert on
@@ -200,6 +201,41 @@ subtest 'the token reaches repos_for on stdin, and is gone afterwards whether re
     chomp( my @argv = <$fh> );
     close($fh)                                                                                                                           or die "Cannot close the arguments of sudo: $!";
     is_deeply( [ @argv[ -3 .. -1 ] ], [qw{https://bogus.test.test/api alice some-org}], 'one run of repos_for asks about every entity' ) or diag explain \@argv;
+};
+
+subtest 'the gh login of the admin is salvaged from the home of the admin' => sub {
+    my $class = Provisioner::Cookbook->load('admincode');
+
+    is_deeply( { $class->remote_files( '/opt/domains', 'code.test.test', admin_user => 'someadmin' ) }, { '/opt/domains/code.test.test/.config/gh/' => 'admincode/gh/' }, 'from the directory of the domain, when the admin runs it' );
+    is_deeply( { $class->remote_files( '/opt/domains', 'code.test.test', admin_user => 'someadmin', user => 'svc' ) }, { '/home/someadmin/.config/gh/' => 'admincode/gh/' }, 'and from /home of the admin when a service user runs it' );
+    is_deeply(
+        { $class->remote_files( '/opt/old', 'code.test.test', admin_user => 'someadmin', install_dir => '/opt/domains', admin_home => '/opt/old/code.test.test' ) },
+        { '/opt/old/code.test.test/.config/gh/' => 'admincode/gh/' },
+        'and from the admin_home that bin/new_config gives, which is under the directory it salvages from'
+    );
+    is_deeply( [ $class->remote_files( '/opt/domains', 'code.test.test' ) ], [], 'with no admin, it salvages nothing, and does not die' );
+};
+
+subtest 'the gh login goes back to the home of the admin, private, with the modes that gh gives it' => sub {
+    my $class    = Provisioner::Cookbook->load('admincode');
+    my %restores = $class->restores( install_dir => '/opt/domains', domain => 'code.test.test', admin_user => 'someadmin', user => 'svc' );
+    is_deeply(
+        \%restores,
+        { '/home/someadmin/.config/gh' => { from => '/opt/domains/code.test.test/admincode/gh', owner => 'someadmin:someadmin', mode => 'u=rwX,go=', private => 1 } },
+        'from where the salvage lands in the directory of the domain'
+    );
+
+    my $home = tempdir( CLEANUP => 1 );
+    my $from = "$home/admincode/gh";
+    my $to   = "$home/.config/gh";
+    File::Path::make_path($from);
+    File::Slurper::Temp::write_text( "$from/hosts.yml", "github.com: bogus\n" );
+
+    IPC::Run3::run3( [ "$FindBin::Bin/../scripts/restore_state", '--private', $from, $to, '', $restores{'/home/someadmin/.config/gh'}{mode} ], \undef, \my $out, \my $err );
+    is( $? >> 8,                                 0,        'restore_state takes the directory' ) or diag $err;
+    is( ( stat $to )[2] & oct(7777),             oct(700), 'the directory is 0700' );
+    is( ( stat "$to/hosts.yml" )[2] & oct(7777), oct(600), 'and the token in it 0600' );
+    ok( !-e $from, 'and the salvage of the token is gone from the directory of the domain' );
 };
 
 Test::NoWarnings::had_no_warnings();

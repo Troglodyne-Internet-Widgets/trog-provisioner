@@ -16,6 +16,13 @@ foreach my $dir ($code, '[% admin_home %]/bin') {
     is(scalar getpwuid($st[4] // -1), '[% admin_user %]', "$dir is owned by the admin");
 }
 
+# A restore of the gh login makes a missing ~/.config as root, and the fragment
+# gives it to the admin.
+SKIP: {
+    skip 'the admin has no ~/.config', 1 unless -d '[% admin_home %]/.config';
+    is(scalar getpwuid((stat '[% admin_home %]/.config')[4] // -1), '[% admin_user %]', '~/.config is owned by the admin');
+}
+
 # The recipe copies this helper in without setting a mode, then runs it by its
 # absolute path.
 ok(-x '[% admin_home %]/bin/repos_for', 'repos_for is installed and executable');

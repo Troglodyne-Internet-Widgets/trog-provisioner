@@ -12,6 +12,7 @@ use parent qw{Provisioner::Recipe};
 
 use List::Util();
 
+use Provisioner::Cookbook();
 use Provisioner::Packager();
 use Provisioner::Utils();
 
@@ -64,6 +65,19 @@ there stays as it is.
 The purpose is to set up a developer or an agent with all of their repositories
 in one step.  Supply the global git configuration of the admin through the
 C<skel> of L<Provisioner::Recipe::adminconfig>.
+
+=head2 The gh login of the admin
+
+The admin logs in to GitHub with C<gh auth login>, which keeps the login in
+F<~/.config/gh>.  No recipe writes that login, because the token is the
+admin's own.  So the recipe salvages the directory from the home of the admin,
+and puts it back when the guest is built again.  The directory gets mode 0700,
+and each file in it 0600, as gh makes them, and the admin owns all of it.
+
+On a guest with no keyring, gh keeps the token in F<hosts.yml> in plain text.
+So the restore is private: it deletes the salvage from the directory of the
+domain, also when the guest already has a login and keeps it.  A guest where
+the admin never logged in has nothing to salvage, and that is not an error.
 
 =head2 On a guest that runs claude
 
@@ -270,6 +284,88 @@ Returns a list of the test templates that run on the guest: F<admincode.tt>.
 
 sub tests {
     return qw{admincode.tt};
+}
+
+=head2 $recipe->admin_home_of(%opts)
+
+The home of the admin: C<admin_home> when C<%opts> has it, and otherwise what
+C<admin_home()> of L<Provisioner::Cookbook> makes of C<%opts>.
+
+=over 4
+
+=item opts - HASH - the configuration, with C<admin_user>, and C<user>,
+C<install_dir> and C<domain>, or C<admin_home>
+
+=back
+
+Returns the home as a Str, or nothing when C<%opts> has no C<admin_user> and no
+C<admin_home>.
+
+    my $home = $recipe->admin_home_of( admin_user => 'admin', install_dir => '/opt', domain => 'test.test' );
+
+=cut
+
+sub admin_home_of {
+    my ( $self, %opts ) = @_;
+    return $opts{admin_home} // Provisioner::Cookbook->admin_home(%opts);
+}
+
+=head2 $recipe->remote_files($install_dir, $domain, %opts)
+
+F<.config/gh> in the home of the admin on the guest, salvaged to F<admincode/gh/>.
+
+=over 4
+
+=item install_dir - Str - the directory that holds the directory of each domain
+
+=item domain - Str - the domain
+
+=item opts - HASH - the configuration, see C<admin_home_of>
+
+=back
+
+Returns the pair from that directory to where its salvage goes, or nothing
+when the home of the admin is not known.
+
+    my %path_map = $recipe->remote_files( '/opt', 'test.test', admin_user => 'admin' );
+
+=cut
+
+sub remote_files {
+    my ( $self, $install_dir, $domain, %opts ) = @_;
+    my $home = $self->admin_home_of( %opts, install_dir => $install_dir, domain => $domain ) // return ();
+    return ( "$home/.config/gh/" => 'admincode/gh/' );
+}
+
+=head2 $recipe->restores(%opts)
+
+The salvaged gh login goes back to F<.config/gh> in the home of the admin, with
+mode C<u=rwX,go=>, owned by the admin, and C<private>.
+
+=over 4
+
+=item opts - HASH - the configuration, with C<install_dir>, C<domain> and C<admin_user>
+
+=back
+
+Returns the pair from that directory to a hash reference of C<from>, C<owner>,
+C<mode> and C<private>, or nothing when the home of the admin is not known.
+
+    my %restores = $recipe->restores( install_dir => '/opt', domain => 'test.test', admin_user => 'admin' );
+
+=cut
+
+sub restores {
+    my ( $self, %opts ) = @_;
+    my $home = $self->admin_home_of(%opts) // return ();
+    return (
+        "$home/.config/gh" => {
+            from    => "$opts{install_dir}/$opts{domain}/admincode/gh",
+            owner   => "$opts{admin_user}:$opts{admin_user}",
+            mode    => 'u=rwX,go=',
+            private => 1,
+        }
+    );
 }
 
 =head2 $recipe->fetch_hosts(%opts)
