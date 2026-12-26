@@ -2,6 +2,11 @@
 install -o root -g root -m 0644 hardening_sysctl.conf /etc/sysctl.d/60-hardening.conf
 sysctl -p /etc/sysctl.d/60-hardening.conf
 install -o root -g root -m 0644 hardening_modprobe.conf /etc/modprobe.d/hardening.conf
+install -D -o root -g root -m 0644 hardening_timesyncd.conf /etc/systemd/timesyncd.conf.d/50-poll-interval.conf
+systemctl daemon-reload
+[%# timesyncd reads the file only when it starts.  Where chrony runs instead,
+    timesyncd is not there, and this does nothing. -%]
+if systemctl is-active --quiet systemd-timesyncd; then systemctl restart systemd-timesyncd; fi
 [%# The image ships fwupd, so the pin of dep_conflicts alone leaves it.  apt
     exits 0 when the package is not there. -%]
 [% packager_remove_invocation | mark_raw %] --autoremove fwupd

@@ -1,0 +1,4 @@
+[%# Half of the age at which Lynis warns TIME-3185.
+    Provisioner::Recipe::hardening has the whole account. -%]
+[Time]
+PollIntervalMaxSec=1024

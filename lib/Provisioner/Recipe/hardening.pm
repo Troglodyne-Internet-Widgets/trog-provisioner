@@ -134,6 +134,21 @@ answer to the debconf question of sysstat, and the config script of the
 package reads it back into debconf, so an edit of it is kept.  An answer given
 to debconf at first boot does not work: the image already has sysstat, and the
 package is not configured again.
+
+=head2 C<systemd-timesyncd> polls at least every 1024 seconds
+
+The test TIME-3185 of Lynis warns when F</run/systemd/timesync/synchronized> is
+2048 seconds old or older.  2048 seconds is also the longest poll interval of
+C<systemd-timesyncd> by default, so one reply that did not arrive at that
+interval was enough for a warning.  F</etc/systemd/timesyncd.conf.d/50-poll-interval.conf>
+sets C<PollIntervalMaxSec=1024>.  Then the stamp stays under the threshold
+while the server answers, and the warning means that sync stopped.
+
+The fragment reloads systemd and restarts C<systemd-timesyncd> where it runs,
+because it reads its configuration only when it starts.  A guest with
+L<Provisioner::Recipe::ntp> runs chrony, and the packager removes C<systemd-timesyncd>
+there.  So the file is read by nothing, and nothing restarts.
+
 =head1 METHODS
 
 =head2 args()
@@ -181,9 +196,9 @@ sub args {
 
 =head2 template_files()
 
-The drop-in of sysctl and the drop-in of modprobe, which are the same on every
-guest, so it takes no list of recipes.  Accounting needs no file: see
-L</Accounting>.
+The drop-ins of sysctl, of modprobe and of C<systemd-timesyncd>, which are the
+same on every guest, so it takes no list of recipes.  Accounting needs no file:
+see L</Accounting>.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -194,8 +209,9 @@ renders in the configuration directory.
 
 sub template_files {
     return (
-        'hardening.sysctl.conf.tt'   => 'hardening_sysctl.conf',
-        'hardening.modprobe.conf.tt' => 'hardening_modprobe.conf',
+        'hardening.sysctl.conf.tt'    => 'hardening_sysctl.conf',
+        'hardening.modprobe.conf.tt'  => 'hardening_modprobe.conf',
+        'hardening.timesyncd.conf.tt' => 'hardening_timesyncd.conf',
     );
 }
 

@@ -107,6 +107,19 @@ subtest 'every guest keeps accounting' => sub {
     like( $fragment, qr{^sed[ ]-i[ ].*ENABLED="true".*[ ]/etc/default/sysstat$}m, 'and enables sysstat, so an upgrade keeps it enabled' ) or diag $fragment;
 };
 
+subtest 'timesyncd polls at least every 1024 s' => sub {
+    my %files = $recipe->template_files();
+    is( $files{'hardening.timesyncd.conf.tt'}, 'hardening_timesyncd.conf', 'the drop-in of timesyncd is rendered' );
+    like( render( 'hardening.timesyncd.conf.tt', $validate->() ), qr/^\[Time\]\nPollIntervalMaxSec=1024$/m, 'at half the age at which lynis warns' );
+
+    # A plain restart would start timesyncd beside chrony, or fail where the
+    # packager removed it.
+    my $fragment = $recipe->render_raw( 'hardening.global.tt', $validate->(), packager_remove_invocation => 'apt-get remove -y' );
+    my %line     = map { $_ => 1 } split m/\n/, $fragment;
+    ok( $line{'install -D -o root -g root -m 0644 hardening_timesyncd.conf /etc/systemd/timesyncd.conf.d/50-poll-interval.conf'}, 'the global fragment installs it' )           or diag $fragment;
+    ok( $line{'if systemctl is-active --quiet systemd-timesyncd; then systemctl restart systemd-timesyncd; fi'},                  'and restarts timesyncd only where it runs' ) or diag $fragment;
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;
