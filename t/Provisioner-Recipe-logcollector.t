@@ -87,6 +87,19 @@ subtest 'the fleet logs do not also land in this guest own syslog' => sub {
     like( $conf, qr/ruleset\(name="logcollector"\)[ ]\{.*\bstop\b.*\}/,           'which ends in stop' );
 };
 
+subtest 'it listens for RELP beside the plain listener' => sub {
+
+    # The guests built before logshipper sent RELP still send plain TCP, until
+    # they are built again.  Both inputs must reach the one ruleset, or one kind
+    # of guest is filed and copied and the other is not.
+    my ($dir) = generated( relp_port => 2600 );
+    my $conf = slurp( $dir, 'logcollector.conf' );
+    like( $conf, qr/module\(load="imrelp"\)/, 'RELP is loaded' );
+    my $into = qr/[ ]ruleset="logcollector"\)/;
+    like( $conf, qr/input\(type="imrelp"[ ]port="2600"$into/, 'on its port, into the ruleset of the collector' );
+    like( $conf, qr/input\(type="imtcp"[ ]port="514"$into/,   'and the plain listener is still there' );
+};
+
 subtest 'which transports it opens follows what it was asked for' => sub {
     my ($tcp) = generated();
     like( slurp( $tcp, 'logcollector.conf' ), qr/module\(load="imtcp"\)/, 'tcp by default' );
@@ -118,16 +131,16 @@ subtest 'the firewall hole is asked for on the port it actually listens on' => s
     my ( undef, $recipe ) = generated();
 
     my %default = $recipe->rate_limits();
-    is_deeply( [ sort keys %default ], ['514'], 'the syslog port by default' );
+    is_deeply( [ sort keys %default ], [ '2514', '514' ], 'the syslog port and the RELP port by default' );
 
     # On the configured port, not on 514.  A collector that was moved would
     # otherwise have the limit applied where nothing is listening and none at
     # all where it is.
-    my %moved = $recipe->rate_limits( port => 5514 );
-    is_deeply( [ sort keys %moved ], ['5514'], 'and on the port it was moved to' );
+    my %moved = $recipe->rate_limits( port => 5514, relp_port => 2600 );
+    is_deeply( [ sort keys %moved ], [ '2600', '5514' ], 'and on the ports it was moved to' );
 
     my %both = $recipe->rate_limits( port => 514, protocol => 'both' );
-    is_deeply( [ sort keys %both ], [ '514', '514/udp' ], 'both transports get a limit, or the unlimited one is the one that gets used' );
+    is_deeply( [ sort keys %both ], [qw{2514 514 514/udp}], 'both transports get a limit, or the unlimited one is the one that gets used' );
 
     # The base class adds ufw, and Provisioner::Cookbook calls it beside the
     # method of the recipe.  See Provisioner::Recipe/required_recipes.
@@ -161,8 +174,8 @@ subtest 'the profile is one ufw will not silently skip' => sub {
     # ufw refuses a profile whose section name is also a service name in
     # /etc/services -- syslog is 514/udp there -- and says so only as a warning
     # on stderr, so the profile never makes a rule and nothing fails.
-    like( $profile, qr/^\[logcollector\]$/m, 'not named syslog' );
-    like( $profile, qr{^ports=5514/tcp$}m,   'on the port this guest configured' );
+    like( $profile, qr/^\[logcollector\]$/m,          'not named syslog' );
+    like( $profile, qr{^ports=5514/tcp[|]2514/tcp$}m, 'on the port this guest configured, and the RELP port' );
 };
 
 subtest 'it salvages nothing, and nothing acquires it by shipping to it' => sub {
@@ -241,8 +254,16 @@ subtest 'a message forwarded as RFC5424 starts at its first character' => sub {
     my $port    = $free->sockport;
     close($free) or die "close: $!";
 
+    # rsyslog-relp may be absent where this runs.  The guest test covers RELP.
+    plan skip_all => 'imrelp is not installed here' unless glob('/usr/lib/*/rsyslog/imrelp.so');
+
+    my $relp      = IO::Socket::IP->new( LocalHost => '127.0.0.1', LocalPort => 0, Listen => 1 ) or die "listen: $!";
+    my $relp_port = $relp->sockport;
+    close($relp) or die "close: $!";
+
     my ( $dir, undef ) = generated(
         port         => $port,
+        relp_port    => $relp_port,
         log_dir      => tempdir( CLEANUP => 1 ),
         forward      => [ '127.0.0.1:' . $rfc5424->sockport ],
         forward_text => [ '127.0.0.1:' . $text->sockport ],

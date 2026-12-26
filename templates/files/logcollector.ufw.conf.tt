@@ -5,8 +5,9 @@
 [logcollector]
 title=Log collector
 description=Syslog collection for the fleet, on the port this guest configured
+[%# RELP runs over tcp, beside the plain listener. -%]
 [% IF protocol == 'both' -%]
-ports=[% port %]/tcp|[% port %]/udp
+ports=[% port %]/tcp|[% port %]/udp|[% relp_port %]/tcp
 [% ELSE -%]
-ports=[% port %]/[% protocol %]
+ports=[% port %]/[% protocol %]|[% relp_port %]/tcp
 [% END -%]

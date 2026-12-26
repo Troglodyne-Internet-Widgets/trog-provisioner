@@ -23,7 +23,8 @@ collector needs rsyslog and must not depend on what the image happens to contain
 
 =head2 $recipe->deps()
 
-C<rsyslog>.  See L</DESCRIPTION>.
+C<rsyslog>, and C<rsyslog-relp>, which holds the C<imrelp> module that receives over
+RELP.  See L</DESCRIPTION>.
 
 Returns a list of Str, the names of the packages.
 
@@ -31,6 +32,6 @@ Returns a list of Str, the names of the packages.
 
 =cut
 
-sub deps { return qw{rsyslog} }
+sub deps { return qw{rsyslog rsyslog-relp} }
 
 1;

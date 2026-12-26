@@ -571,10 +571,24 @@ logs.example.test:
 `logshipper`'s **`host` is required and has no default**. There is no "off"
 setting, because a guest that does not run the recipe already ships nowhere and
 keeps its own logs -- so a guest that names the recipe and does not say where to
-send is a mistake, and the build stops rather than forwarding nothing. `port`
-(514), `protocol` (`tcp`) and `selector` (`*.*`) are settings rather than
-constants; the selector is where you decide how much of a guest's log stream is
-worth sending at all.
+send is a mistake, and the build stops rather than forwarding nothing.
+`protocol` (`relp`), `relp_port` (2514), `port` (514, for `tcp` or `udp`)
+and `selector` (`*.*`) are settings rather than constants; the selector is where
+you decide how much of a guest's log stream is worth sending at all.
+
+**The guests ship over RELP, through a queue on disk.** The collector
+acknowledges each message, so a restart of the collector loses none that were
+in flight, which plain TCP did. The queue holds `queue_size` messages in memory
+and spills to `/var/spool/rsyslog` up to `queue_disk_space` (`512m`); rsyslog
+writes it there when it stops, so a reboot of the guest loses nothing either.
+`retry` is `-1`, forever, because the disk bound is what limits the queue.
+
+**The collector listens for both** RELP on `relp_port` and plain syslog on `port`
+over `protocol`, because a guest built before the change still sends plain TCP
+until it is built again. When no guest connects to the plain port any more, it
+can go; `perldoc Provisioner::Recipe::logcollector` says how to tell.
+`allowed_senders` limits only the plain listener: without TLS, rsyslog has no
+such list for RELP, so the firewall is what limits it.
 
 **A name the ip pool has an address for is resolved to that address**, so logs
 from inside this installation do not need DNS to arrive -- including the logs

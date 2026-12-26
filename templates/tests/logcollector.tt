@@ -3,7 +3,8 @@ use warnings;
 
 use Test::More;
 
-my $port     = '[% port %]';
+my $port      = '[% port %]';
+my $relp_port = '[% relp_port %]';
 my $protocol = '[% protocol %]';
 my $log_dir  = '[% log_dir %]';
 
@@ -26,6 +27,10 @@ subtest 'it is listening where it said it would' => sub {
 [% ELSE %]
     like( $listening, qr/^tcp\s+LISTEN\s.*:$port\b/m, "something is bound to $port/tcp" ) or diag $listening;
 [% END %]
+
+    # RELP, which logshipper sends by default.  The plain listener above is
+    # for the guests built before it did.
+    like( $listening, qr/^tcp\s+LISTEN\s.*:$relp_port\b/m, "and the RELP listener is bound to $relp_port/tcp" ) or diag $listening;
 };
 
 subtest 'the firewall profile is one ufw will actually use' => sub {
