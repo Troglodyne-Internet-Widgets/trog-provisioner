@@ -52,7 +52,7 @@ subtest 'deps' => sub {
     foreach my $answer ( 1, 0 ) {
         $ossec->redefine( watches => sub { return $answer } );
         my $where = $answer ? 'where OSSEC watches the guest' : 'and where it does not';
-        is_deeply( [ sort $ubuntu->deps( domain => 'guest.test.test' ) ], [qw{cronie debsums sysstat}], "$where, the guest gets the same packages" );
+        is_deeply( [ sort $ubuntu->deps( domain => 'guest.test.test' ) ], [qw{cronie debsums}], "$where, the guest gets the same packages" );
     }
 };
 

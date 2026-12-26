@@ -61,7 +61,6 @@ as one named after the domain.  cronie runs it.
 
 The cron jobs of root run:
 
-    * SAR gathering
     * Log watchers (OOMs, SEGVs, root access, new users, rsyslog drops,
       outgoing ufw blocks).  The watchers of OOMs, SEGVs, root access, new
       users and rsyslog drops do not run where an OSSEC manager reads the logs

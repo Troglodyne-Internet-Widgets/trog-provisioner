@@ -27,4 +27,46 @@ use Test::More;
     is( $units, q{}, 'no fwupd probes the devices of the guest' ) or diag $units;
 }
 
+# Accounting, in Provisioner::Recipe::hardening.
+subtest 'process accounting' => sub {
+    my $active = `systemctl is-active acct.service 2>&1`;
+    like( $active, qr/^active$/m, 'acct is running' ) or diag $active;
+
+    # The kernel writes a record when a process ends, so one more process ends
+    # here, and the record of it must be there.
+    my $pacct = '/var/log/account/pacct';
+    system('/bin/true');
+    ok( -s $pacct, "the kernel writes $pacct" ) or return;
+    my $last = `lastcomm --file $pacct true 2>&1`;
+    like( $last, qr/^true\b/m, 'and lastcomm reads the process that just ended out of it' ) or diag $last;
+};
+
+subtest 'sysstat collects' => sub {
+    my $default = do { local ( @ARGV, $/ ) = '/etc/default/sysstat'; <> } // '';
+    like( $default, qr/^ENABLED="true"$/m, 'it is enabled, so an upgrade of the package keeps its units enabled' ) or diag $default;
+
+    my $timer = `systemctl is-active sysstat-collect.timer 2>&1`;
+    like( $timer, qr/^active$/m, 'and its collect timer is waiting' ) or diag $timer;
+
+    # Two samples, because sar shows a rate, and a rate needs two.  The unit is
+    # what the timer starts, so this is what the timer does every ten minutes.
+    foreach ( 1 .. 2 ) {
+        my $out = `systemctl start sysstat-collect.service 2>&1`;
+        is( $?, 0, 'its collect service runs' ) or diag $out;
+        sleep 1;
+    }
+    my ($file) = sort { -M $a <=> -M $b } glob '/var/log/sysstat/sa[0-9]*';
+    ok( defined $file && -s $file, 'and writes the data of sadc into /var/log/sysstat' ) or return;
+    my $cpu = `sar -u -f $file 2>&1`;
+    like( $cpu, qr/^Average:/m, 'which sar reads' ) or diag $cpu;
+    my $disk = `sar -d -f $file 2>&1`;
+    like( $disk, qr/^Average:\s+\S+\s+[\d.]+/m, 'with the disks in it' ) or diag $disk;
+};
+
+{
+    # A binary that is there is not one that runs.
+    my $out = `iotop --batch --iter=1 --only 2>&1`;
+    is( $?, 0, 'iotop runs' ) or diag $out;
+}
+
 done_testing();

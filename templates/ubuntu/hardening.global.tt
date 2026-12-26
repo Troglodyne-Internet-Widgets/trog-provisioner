@@ -5,3 +5,7 @@ install -o root -g root -m 0644 hardening_modprobe.conf /etc/modprobe.d/hardenin
 [%# The image ships fwupd, so the pin of dep_conflicts alone leaves it.  apt
     exits 0 when the package is not there. -%]
 [% packager_remove_invocation | mark_raw %] --autoremove fwupd
+[%# Accounting, in Provisioner::Recipe::hardening, which says why the file is
+    edited. -%]
+sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
+systemctl enable --now acct.service sysstat.service sysstat-collect.timer sysstat-summary.timer

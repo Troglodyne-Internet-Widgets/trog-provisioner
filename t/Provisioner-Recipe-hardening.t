@@ -94,6 +94,19 @@ subtest 'fwupd stays off the guest' => sub {
     like( $fragment, qr{^apt-get[ ]remove[ ]-y[ ]--autoremove[ ]fwupd$}m, 'and the global fragment removes it' ) or diag $fragment;
 };
 
+subtest 'every guest keeps accounting' => sub {
+    my %deps = map { $_ => 1 } $recipe->deps();
+    foreach my $package (qw{acct sysstat iotop}) {
+        ok( $deps{$package}, "the guest gets $package" );
+    }
+
+    my $fragment = $recipe->render_raw( 'hardening.global.tt', $validate->(), packager_remove_invocation => 'apt-get remove -y' );
+    my ($enable) = $fragment =~ m{^(systemctl[ ]enable[ ]--now[ ].*)$}m;
+    like( $enable // q{}, qr{[ ]acct[.]service\b},          'and the global fragment starts acct' ) or diag $fragment;
+    like( $enable // q{}, qr{[ ]sysstat-collect[.]timer\b}, 'and the collect timer of sysstat' )    or diag $fragment;
+    like( $fragment, qr{^sed[ ]-i[ ].*ENABLED="true".*[ ]/etc/default/sysstat$}m, 'and enables sysstat, so an upgrade keeps it enabled' ) or diag $fragment;
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;

@@ -16,7 +16,7 @@ Provisioner::Recipe::Ubuntu::cron - Ubuntu's C<deps> for L<Provisioner::Recipe::
 
 =head2 $recipe->deps()
 
-sysstat, cronie and debsums, the same on every guest.
+cronie and debsums, the same on every guest.
 
 Returns a list of Str, the names of the packages.
 
@@ -25,7 +25,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{sysstat cronie debsums};
+    return qw{cronie debsums};
 }
 
 1;

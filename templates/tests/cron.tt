@@ -4,7 +4,7 @@ use warnings;
 use Test::More;
 
 # Both files in cron.d: the one for this domain, and the one for the guest that
-# the global half installs with the SAR and watcher jobs.  The guest
+# the global half installs with the watcher jobs.  The guest
 # file is written once, by the first domain built on the guest, so its MAILFROM
 # names that domain, which need not be this one.
 subtest '/etc/cron.d/[% domain %]' => sub { check_crontab( '/etc/cron.d/[% domain %]', '[% from %]' ) };
