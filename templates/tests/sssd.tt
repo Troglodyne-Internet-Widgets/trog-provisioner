@@ -9,6 +9,14 @@ is($status, 'active', 'sssd is running');
 
 ok(-f '/etc/sssd/sssd.conf', 'sssd config exists');
 
+# The socket of a responder that sssd starts itself fails at each start of sssd.
+my $failed = `systemctl list-units --failed --plain --no-legend 'sssd*' 2>&1`;
+is($failed, '', 'no unit of sssd failed') or diag $failed;
+for my $socket (qw{sssd-nss.socket sssd-pam.socket sssd-pam-priv.socket sssd-ssh.socket}) {
+    my $enabled = `systemctl is-enabled $socket 2>&1`;
+    isnt($enabled, "enabled\n", "$socket is off, because sssd starts its responder");
+}
+
 my $domains = `sssctl domain-list 2>&1`;
 like($domains, qr/^LDAP$/m, 'sssctl runs, to say whether sssd is online') or diag $domains;
 my $cache_help = `sss_cache --help 2>&1`;
