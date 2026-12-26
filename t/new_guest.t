@@ -398,7 +398,7 @@ subtest 'bin/recipes NAME says what it downloads from' => sub {
 
     # The hosts a guest points at the fetch cache while it provisions.
     my $spec = eval { Cpanel::JSON::XS->new->decode($out) };
-    is_deeply( $spec->{'x-fetch-hosts'}, ['codeload.github.com'], 'its fetch_hosts' ) or diag $@;
+    is_deeply( [ sort @{ $spec->{'x-fetch-hosts'} // [] } ], [qw{codeload.github.com github.com}], 'its fetch_hosts: the vim plugins, and the release of the server' ) or diag $@;
 
     # A recipe that cannot fetch rather than one that happens not to today:
     # this was mariadb until mariadb declared the host it takes its signing key

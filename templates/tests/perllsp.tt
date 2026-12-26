@@ -9,6 +9,10 @@ my $home = '[% admin_home %]';
 my $nav = `npm list -g perlnavigator-server 2>/dev/null`;
 like($nav, qr/perlnavigator-server/, 'perlnavigator-server installed globally via npm');
 
+# Only the fork has a worker that keeps Perl::Critic loaded between checks.
+chomp( my $npm_root = `npm root -g 2>/dev/null` );
+ok( -f "$npm_root/perlnavigator-server/out/criticWorker.js", 'the server is the fork, with its critic worker' );
+
 # The wrapper comes first on PATH, and starts the server that npm installed.
 chomp( my $nav_cmd = `sh -c 'command -v perlnavigator'` );
 is($nav_cmd, '/usr/local/sbin/perlnavigator', 'perlnavigator is the wrapper that adds the perl shim');

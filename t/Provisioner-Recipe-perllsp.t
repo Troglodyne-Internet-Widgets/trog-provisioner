@@ -84,6 +84,31 @@ subtest 'the fragment fetches each pinned tarball into an emptied directory' => 
     unlike( $out, qr/(?<!\$)\$(?!\$)/, 'and nothing in it is a make variable by accident' );
 };
 
+subtest 'the server is a release tarball, refused unless its SHA-256 matches' => sub {
+    my %opts = recipe()->validate();
+    is( index( $opts{server_url}, 'https://github.com/teodesian/PerlNavigator/releases/download/' ), 0, 'by default, a release of the fork' );
+    like( $opts{server_sha256}, qr/\A[\da-f]{64}\z/, 'with the SHA-256 of its tarball' );
+
+    my $url   = 'https://cpan.test.test/perlnavigator-server-9.9.9.tgz';
+    my $sha   = 'b' x 64;
+    my @lines = split( m/\n/, rendered( server_url => $url, server_sha256 => $sha ) );
+    my ($at)  = grep { index( $lines[$_], 'perllsp.server.tgz' ) >= 0 } 0 .. $#lines;
+    is_deeply(
+        [ @lines[ $at .. $at + 2 ] ],
+        [ "curl -fsSL --retry 3 --retry-all-errors -o perllsp.server.tgz '$url'", "echo '$sha  perllsp.server.tgz' | sha256sum -c --quiet -", 'npm install -g ./perllsp.server.tgz' ],
+        'fetched, checked, and only then installed'
+    );
+    ok( !( grep { m/npm[ ]install[ ]-g[ ]perlnavigator-server/ } @lines ), 'and the package of npm is not installed as well' );
+
+    is_deeply( [ recipe()->fetch_hosts( server_url => $url ) ], [qw{codeload.github.com cpan.test.test}], 'the cache fronts the host of the tarball' );
+    is_deeply( [ recipe()->fetch_hosts() ],                     [qw{codeload.github.com github.com}],     'which is github.com by default' );
+
+    like( exception { recipe()->validate( server_url    => 'http://cpan.test.test/x.tgz' ) },   qr/server_url/,    'a URL that is not https' );
+    like( exception { recipe()->validate( server_url    => "https://cpan.test.test/x'.tgz" ) }, qr/server_url/,    'a URL that would end the quotes of the fragment' );
+    like( exception { recipe()->validate( server_sha256 => 'B' x 64 ) },                        qr/server_sha256/, 'a SHA-256 that is not lower-case hex' );
+    like( exception { recipe()->validate( server_sha256 => 'b' x 63 ) },                        qr/server_sha256/, 'or is one digit short' );
+};
+
 # perllsp does not require perl, so a guest can run it with the system perl.
 subtest 'the vimrc looks for the built perl only on a guest that builds one' => sub {
     foreach my $case ( [ [qw{perllsp}], 0 ], [ [qw{perl perllsp}], 1 ] ) {

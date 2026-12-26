@@ -10,6 +10,7 @@ use re '/aasx';
 no autovivification;
 
 use parent qw{Provisioner::Recipe};
+use Provisioner::Utils();
 use Trog::Patterns();
 
 =head1 Provisioner::Recipe::perllsp
@@ -23,6 +24,12 @@ use Trog::Patterns();
     somedomain:
         perllsp:
             perl_path: /opt/perl5/perl-5.38.0/bin/perl
+
+    # Or install another build of the server, with the SHA-256 of its tarball:
+    somedomain:
+        perllsp:
+            server_url: https://github.com/someone/PerlNavigator/releases/download/v1.2.3/perlnavigator-server-1.2.3.tgz
+            server_sha256: "<the 64 hex digits that sha256sum prints for it>"
 
 =head2 DESCRIPTION
 
@@ -39,6 +46,20 @@ packages from there, so no plugin manager is necessary.  Each plugin is pinned
 to a commit, and the recipe fetches the tarball of that commit.  Nothing here
 uses the history of a plugin.  The pin makes two guests built a month apart
 the same guest.
+
+=head3 The server is the fork
+
+The server is a release of the C<troglodyne> branch of
+L<the fork|https://github.com/teodesian/PerlNavigator>, not the
+C<perlnavigator-server> of npm.  Nobody maintains the upstream, and the fork
+keeps Perl::Critic loaded between checks, so its diagnostics arrive while
+Claude Code is still at the line that caused them.
+
+A release of the fork has the tarball that C<npm pack> makes in F<server/>,
+built.  npm cannot install the F<server/> directory of a git repository, so
+the tarball is the only form that npm can take.  The fragment refuses a tarball
+whose SHA-256 is not C<server_sha256>, and then installs it with
+C<npm install -g>.  So a new C<server_url> needs its C<server_sha256> too.
 
 =head3 The profile that each file gets
 
@@ -70,6 +91,16 @@ No field is required.  The optional fields are:
 The absolute path to the perl binary that PerlNavigator uses.  The default is
 the system perl (C</usr/bin/perl>).  A perl under C</opt/perl5/> replaces it
 when the vim configuration loads.
+
+=item server_url
+
+The HTTPS URL of the tarball of the server.  The default is the release of the
+fork that this recipe was last checked against.
+
+=item server_sha256
+
+The SHA-256 of that tarball, in lower-case hex.  The default is that of the
+default C<server_url>, so a configuration that names one names the other.
 
 =item vim_plugins
 
@@ -104,6 +135,15 @@ pairs.
 # The full sha of a git commit, in lower case.
 my $COMMIT = qr/\A [[:digit:]a-f]{40} \z/;
 
+my $SHA256 = qr/\A [[:digit:]a-f]{64} \z/;
+
+# An https URL with nothing in it that the quotes of the fragment do not hold.
+my $TARBALL_URL = qr{\A https:// [^\s[:cntrl:]'\\]+ \z};
+
+# The release of the fork, and the SHA-256 of its tarball.
+my $DEFAULT_SERVER_URL    = 'https://github.com/teodesian/PerlNavigator/releases/download/v0.8.21-trog.1/perlnavigator-server-0.8.21.tgz';
+my $DEFAULT_SERVER_SHA256 = '3e6fd2cb57f7eb6f2db597308c48a476b8357ee071c857f3828b5e284e4f25ae';
+
 my %PLUGIN = (
     type       => 'object',
     required   => [qw{repo ref}],
@@ -125,7 +165,19 @@ my %DEFAULT_PLUGINS = (
 sub args {
     return (
         properties => {
-            perl_path   => { type => 'string', default => '/usr/bin/perl' },
+            perl_path  => { type => 'string', default => '/usr/bin/perl' },
+            server_url => {
+                type        => 'string',
+                pattern     => "$TARBALL_URL",
+                default     => $DEFAULT_SERVER_URL,
+                description => 'The HTTPS URL of the tarball of the PerlNavigator server, as npm pack makes it in server/.  The default is a release of the fork.',
+            },
+            server_sha256 => {
+                type        => 'string',
+                pattern     => "$SHA256",
+                default     => $DEFAULT_SERVER_SHA256,
+                description => 'The SHA-256 of the tarball at server_url.  The default is that of the default server_url, so a configuration that names one names the other.',
+            },
             vim_plugins => {
                 type                 => 'object',
                 default              => {},
@@ -174,30 +226,40 @@ sub tests {
 
 =head2 $recipe->fetch_hosts()
 
-C<codeload.github.com>, which serves the pinned tarballs of the vim plugins.
+C<codeload.github.com>, which serves the pinned tarballs of the vim plugins,
+and the host of C<server_url>.
 
-Returns the host name, as a list.
+=over 4
 
-    my @hosts = $recipe->fetch_hosts();
+=item opts - HASH - optional: the configuration of the recipe for one domain
+
+=back
+
+Returns the host names, as a list.
+
+    my @hosts = $recipe->fetch_hosts( server_url => $url );
 
 =cut
 
 sub fetch_hosts {
-    return ('codeload.github.com');
+    my ( $self, %opts ) = @_;
+    return ( 'codeload.github.com', Provisioner::Utils::host_of( $opts{server_url} // $DEFAULT_SERVER_URL ) );
 }
 
 =head2 $recipe->cache_classes()
 
-A tarball that codeload serves for a full commit SHA never changes.
+A tarball that codeload serves for a full commit SHA never changes, and
+neither does the asset of a GitHub release.
 
-Returns one hash reference, with C<class> and C<pattern>, as a list.
+Returns a list of hash references, each with C<class> and C<pattern>.
 
     my @classes = $recipe->cache_classes();
 
 =cut
 
 sub cache_classes {
-    return ( { class => 'immutable', pattern => 'codeload\.github\.com/[^/]+/[^/]+/[^/]+/[0-9a-f]{40}$' } );    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a pattern for nginx, which fetchcache.nginx.conf.tt writes into its configuration; a qr// would write (?^aa:...) there
+    my ($self) = @_;
+    return ( $self->github_release_classes(), { class => 'immutable', pattern => 'codeload\.github\.com/[^/]+/[^/]+/[^/]+/[0-9a-f]{40}$' } );    ## no critic (RegularExpressions::ProhibitRegexInStrings) -- a pattern for nginx, which fetchcache.nginx.conf.tt writes into its configuration; a qr// would write (?^aa:...) there
 }
 
 1;
