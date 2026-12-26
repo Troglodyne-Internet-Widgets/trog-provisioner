@@ -130,9 +130,25 @@ sub args {
     );
 }
 
+=head2 $recipe->template_files()
+
+The configuration of tPSGI, and the logrotate rule of F<log/error.log>, where
+the server writes its standard error.  tPSGI rotates its own log, but nothing
+rotates that one.  The server opens it once, before it changes its root
+directory and drops its privileges, so it cannot open it again, and the rule
+copies and truncates it.
+
+Returns a map from each template to the file that it renders, as a list of
+pairs.
+
+    my %files = $recipe->template_files();
+
+=cut
+
 sub template_files {
     return (
-        'tpsgi.tt' => 'tpsgi.ini',
+        'tpsgi.tt'           => 'tpsgi.ini',
+        'tpsgi.logrotate.tt' => 'tpsgi.logrotate',
     );
 }
 

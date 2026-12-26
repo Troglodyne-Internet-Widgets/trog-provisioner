@@ -34,6 +34,9 @@ foreach my $name (sort keys %owner) {
 my $vhost = do { local (@ARGV, $/) = '/etc/nginx/sites-enabled/[% domain %].conf'; <> } // '';
 like($vhost, qr{\Qserver unix:$sock\E}, 'and nginx has an upstream for it') or diag $vhost;
 
+# The server writes its stderr to error.log for as long as it runs.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/tpsgi-" _ domain, log = install_dir _ "/" _ domain _ "/log/error.log" %]
+
 [% IF user != admin_user -%]
 # servicesudo lets the service user restart its own units, and nothing else.
 foreach my $unit (qw{[% domain %].service}) {
