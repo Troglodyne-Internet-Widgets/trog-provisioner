@@ -17,6 +17,16 @@ my $port     = '[% send_port %]';
 my $protocol = '[% protocol %]';
 my $conf     = '/etc/rsyslog.d/10-logshipper.conf';
 
+# The banner, on every guest with this recipe, its own destination too.  A
+# heredoc, because the text is the operator's, and may hold any quote.
+my $banner = <<'TROG_LOGSHIPPER_BANNER';
+[% banner | mark_raw %]
+TROG_LOGSHIPPER_BANNER
+foreach my $issue (qw{/etc/issue /etc/issue.net}) {
+    my $text = do { local ( @ARGV, $/ ) = $issue; <> } // '';
+    is( $text, $banner, "$issue says that the system is for authorized use, and that it is logged and monitored" );
+}
+
 [% IF target %]
 subtest 'the forwarder is installed and says where it is sending' => sub {
     ok( -f $conf, "$conf exists" ) or return;

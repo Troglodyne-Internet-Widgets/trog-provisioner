@@ -176,6 +176,25 @@ subtest 'a guest that would ship to itself ships nowhere' => sub {
     like( $fragment, qr/keeps[ ]its[ ]logs/, 'saying why rather than silently doing nothing' );
 };
 
+subtest 'the legal banner' => sub {
+    my ( $dir, $recipe, $vars ) = generated();
+    my $issue = File::Slurper::read_text("$dir/logshipper_issue");
+    like( $issue, qr/authorized/,               'the default says that the system is for authorized use' );
+    like( $issue, qr/logged[ ]and[ ]monitored/, 'and that activity on it is logged and monitored' );
+
+    my $fragment = $recipe->render_global(%$vars);
+    like( $fragment, qr{^install[ ].*[ ]logshipper_issue[ ]/etc/issue$}m,       'the fragment installs it as /etc/issue' );
+    like( $fragment, qr{^install[ ].*[ ]logshipper_issue[ ]/etc/issue[.]net$}m, 'and as /etc/issue.net' );
+
+    my ($custom) = generated( banner => q{Keep out, & "mean" it.} );
+    is( File::Slurper::read_text("$custom/logshipper_issue"), qq{Keep out, & "mean" it.\n}, 'a domain sets its own text, as written' );
+
+    my ( undef, $collector, $self_vars ) = generated( host => $DOMAIN );
+    like( $collector->render_global(%$self_vars), qr{/etc/issue$}m, 'and a guest that is its own destination gets the banner too' );
+
+    like( exception { generated( banner => 'Welcome to \n' ) }, qr/banner/, 'a backslash, which the getty reads as an escape, is refused' );
+};
+
 subtest 'naming the recipe without a destination fails the build' => sub {
     my $dir    = tempdir( CLEANUP => 1 );
     my $recipe = Provisioner::Cookbook->load( 'logshipper', distro => 'ubuntu' )->new(
@@ -199,7 +218,7 @@ subtest 'machine_wide' => sub {
 
     is_deeply(
         { $recipe->machine_wide( host => 'logs.test.test' ) },
-        { host => 'logs.test.test', port => 514, relp_port => 2514, protocol => 'relp', selector => '*.*', retry => -1, queue_size => 10000, queue_disk_space => '512m' },
+        { host => 'logs.test.test', port => 514, relp_port => 2514, protocol => 'relp', selector => '*.*', retry => -1, queue_size => 10000, queue_disk_space => '512m', banner => { Provisioner::Cookbook->defaults('logshipper') }->{banner} },
         'every setting goes into the one forwarder of the machine, with the defaults of the schema for what is left out'
     );
     is( { $recipe->machine_wide( host => 'logs.test.test', selector => 'auth.*' ) }->{selector}, 'auth.*', 'and what the configuration names' );

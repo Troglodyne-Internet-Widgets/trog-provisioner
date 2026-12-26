@@ -1,5 +1,9 @@
-[%# A guest that is its own destination installs nothing, and its generated
-    file is empty.  See Provisioner::Recipe::logshipper. -%]
+[%# The legal banner, on every guest, the collector too.  See
+    Provisioner::Recipe::logshipper, under The legal banner. -%]
+install -o root -g root -m 0644 logshipper_issue /etc/issue
+install -o root -g root -m 0644 logshipper_issue /etc/issue.net
+[%# A guest that is its own destination installs no forwarder, and its
+    generated file is empty.  See Provisioner::Recipe::logshipper. -%]
 [% IF target -%]
 [%# The spool of the disk queue.  Owned by syslog, because Ubuntu ships
     PrivDropToUser syslog, and rsyslog cannot write a queue file in a directory

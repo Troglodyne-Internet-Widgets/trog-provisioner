@@ -140,6 +140,26 @@ the local F</var/log/syslog> of the guest also keeps every repeated line.
 A guest that is its own destination installs no forwarder.  It keeps the
 setting of Ubuntu.
 
+=head2 The legal banner
+
+F</etc/issue> and F</etc/issue.net> say C<banner>: that the system is for
+authorized use only, and that what happens on it is logged and monitored.
+Lynis asks for both in its tests C<BANN-7126> and C<BANN-7130>.  The C<getty>
+of a console shows F</etc/issue> before the login, and F</etc/issue.net> is the
+file that a network login can show.
+
+The banner belongs to this recipe because the claim is true where this recipe
+runs: the logs of the guest go to a collector.  So every guest whose logs are
+collected says so, and a domain can change the text.  A guest that is its own
+destination, the collector, keeps its logs, and gets the banner too.
+
+The C<getty> reads a backslash in F</etc/issue> as the start of an escape, such as
+C<\n> for the name of the host.  A network login shows the same text as it is.
+The two files hold one text, so C<banner> takes no backslash.
+
+sshd shows no banner, because its C<Banner> is not set.  This recipe leaves it
+so.
+
 =head2 Which logs arrive
 
 Everything that reaches rsyslog.  journald forwards the journal to rsyslog, so
@@ -177,6 +197,9 @@ nothing>.
 =item * C<protocol>, C<port> and C<relp_port> -- how the messages go.  See
 L</RELP, so that a closed connection loses nothing>.
 
+=item * C<banner> -- the text of F</etc/issue> and F</etc/issue.net>.  See
+L</The legal banner>.
+
 =back
 
 Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
@@ -209,9 +232,11 @@ forwarder file of the machine.  So F<bin/new_config> refuses a tenant that
 asks for another destination, other logs or another queue than its host.  See
 C<machine_wide()> of L<Provisioner::Recipe>.
 
+The banner is in it too, because the machine has one F</etc/issue>.
+
 Returns a list of pairs, from each of C<host>, C<port>, C<relp_port>,
-C<protocol>, C<selector>, C<retry>, C<queue_size> and C<queue_disk_space> to its
-value in C<%opts>, or else its default.
+C<protocol>, C<selector>, C<retry>, C<queue_size>, C<queue_disk_space> and
+C<banner> to its value in C<%opts>, or else its default.
 
     my %settings = $recipe->machine_wide( host => 'logs.test.test' );
 
@@ -221,7 +246,7 @@ sub machine_wide {
     my ( $self, %opts ) = @_;
 
     my %default = Provisioner::Cookbook->defaults('logshipper');
-    return map { $_ => $opts{$_} // $default{$_} } qw{host port relp_port protocol selector retry queue_size queue_disk_space};
+    return map { $_ => $opts{$_} // $default{$_} } qw{host port relp_port protocol selector retry queue_size queue_disk_space banner};
 }
 
 =head2 $recipe->required_recipes(%opts)
@@ -247,6 +272,15 @@ sub required_recipes {
 
 # A size as rsyslog takes it in queue.maxDiskSpace, in k, m or g.
 my $QUEUE_SIZE_ON_DISK = qr/\A [1-9] [[:digit:]]* [kmg] \z/;
+
+# Text with no backslash, which the getty reads as an escape.  See "The legal
+# banner".
+my $NO_BACKSLASH = qr/\A [^\\]+ \z/;
+
+my $BANNER = <<'BANNER';
+Access to this system is restricted to authorized users.  All activity on it
+is logged and monitored.  Disconnect now if you are not authorized.
+BANNER
 
 sub args {
     return (
@@ -302,15 +336,21 @@ sub args {
                 pattern     => "$QUEUE_SIZE_ON_DISK",
                 description => 'Most disk the queue may take in /var/spool/rsyslog while the destination is unreachable, as rsyslog writes a size: a number and k, m or g.  Then rsyslog discards new messages.  512m holds days of the logs of a quiet guest, and does not fill its disk.',
             },
+            banner => {
+                type        => 'string',
+                default     => $BANNER,
+                pattern     => "$NO_BACKSLASH",
+                description => 'The text of /etc/issue and /etc/issue.net: that the system is for authorized use only, and that activity on it is logged and monitored.  No backslash, which the getty of the console reads as an escape.',
+            },
         },
     );
 }
 
 =head2 $recipe->template_files()
 
-The rsyslog configuration F<logshipper.conf> and the ufw profile
-F<logshipper_ufw.conf>.  They are the same whichever recipes are loaded, so it
-takes no list of recipes.
+The rsyslog configuration F<logshipper.conf>, the ufw profile
+F<logshipper_ufw.conf>, and the banner F<logshipper_issue>.  They are the same
+whichever recipes are loaded, so it takes no list of recipes.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -326,6 +366,9 @@ sub template_files {
         # The ufw profile for outbound traffic.  See L</It needs the firewall
         # opened outwards, not inwards>.
         'logshipper.ufw.conf.tt' => 'logshipper_ufw.conf',
+
+        # /etc/issue and /etc/issue.net.  See L</The legal banner>.
+        'logshipper.issue.tt' => 'logshipper_issue',
     );
 }
 
