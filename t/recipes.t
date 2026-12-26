@@ -1341,6 +1341,10 @@ subtest 'every guest test renders to a Perl script that says something' => sub {
             $rendered =~ m/\b(?:ok|is|isnt|like|unlike|cmp_ok|is_deeply|pass|fail|plan|skip_all|BAIL_OUT)\b/,    ## no critic (RegularExpressions::ProhibitComplexRegexes)
             "$name makes at least one assertion or says why it is not"
         );
+
+        # A directive inside the string of another directive is not expanded.
+        my @unexpanded = grep { index( $_, '[%' ) >= 0 } split m/\n/, $rendered;
+        is_deeply( \@unexpanded, [], "$name leaves no directive unexpanded" );
     }
 };
 
