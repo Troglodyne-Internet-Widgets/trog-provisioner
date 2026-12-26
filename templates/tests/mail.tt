@@ -668,6 +668,49 @@ subtest 'clamd and freshclam run, and survive a reboot' => sub {
     };
 }
 
+# amavis keeps a copy of each virus that it discards, and a timer deletes them
+# each month.  Provisioner::Recipe::mail has the whole account, under Viruses.
+subtest 'the quarantine of amavis is emptied each month, and the directory stays' => sub {
+    my $timer = 'amavis-virusmails-clean.timer';
+    my $enabled = `systemctl is-enabled $timer 2>&1`;
+    chomp $enabled;
+    is( $enabled, 'enabled', "$timer is enabled, so it starts after a reboot" );
+    my $active = `systemctl is-active $timer 2>&1`;
+    chomp $active;
+    is( $active, 'active', 'and running' );
+    my $calendar = `systemctl show -P TimersCalendar $timer 2>&1`;
+    like( $calendar, qr/OnCalendar=[*]-[*]-01[ ]00:00:00\b/, 'on the first of each month, which is what systemd makes of monthly' ) or diag $calendar;
+
+    my $dir = '/var/lib/amavis/virusmails';
+    ok( -d $dir, "$dir is there" );
+    my ( undef, undef, $uid, $gid ) = getpwnam('amavis');
+    my $sub     = "$dir/probe-$$";
+    my @planted = ( "$dir/virus-probe-$$", "$sub/virus-probe-$$" );
+    mkdir $sub or die "mkdir $sub: $!";
+    foreach my $path (@planted) {
+        open( my $fh, '>', $path ) or die "Cannot write $path: $!";
+        print {$fh} "not a virus\n";
+        close $fh or die "Cannot write $path: $!";
+    }
+    chown $uid, $gid, $sub, @planted;
+
+    my $ran = system( 'systemctl', 'start', 'amavis-virusmails-clean.service' );
+    is( $ran, 0, 'the cleanup runs' );
+    ok( !-e $_, "and deletes $_" ) foreach @planted;
+    ok( -d $dir, "but leaves $dir" );
+    ok( -d $sub, 'and a directory in it' );
+    my @left = glob "$dir/*";
+    is( scalar( grep { !-d } @left ), 0, 'no file is left at the top of the quarantine' ) or diag explain \@left;
+
+    rmdir $sub;
+    $ran = system( 'systemctl', 'start', 'amavis-virusmails-clean.service' );
+    is( $ran, 0, 'and it runs on an empty quarantine as well' );
+    my $result = `systemctl show -P Result amavis-virusmails-clean.service 2>&1`;
+    chomp $result;
+    is( $result, 'success', 'which it reports as a success' );
+    ok( -d $dir, "and $dir is still there" );
+};
+
 # opendmarc checks SPF itself.  milterprobe gives it a message as a client
 # would, from an address that the test chooses, and the test reads what
 # opendmarc concluded.  An SMTP session from here would stop at the reverse DNS

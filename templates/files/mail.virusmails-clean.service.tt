@@ -1,0 +1,20 @@
+[Unit]
+Description=Delete the viruses that amavis quarantined in /var/lib/amavis/virusmails
+[%# The package makes the directory.  A guest without it has nothing to clean,
+    and find would fail on it.  Provisioner::Recipe::mail has the whole account,
+    under Viruses. -%]
+ConditionPathIsDirectory=/var/lib/amavis/virusmails
+
+[Service]
+Type=oneshot
+[%# As amavis, which owns the quarantine, and with only the quarantine to write.
+    Regular files alone, so the directory and any directory under it stay for
+    amavis to write the next one into, and a symlink is never followed. -%]
+User=amavis
+Group=amavis
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/amavis/virusmails
+ExecStart=/usr/bin/find /var/lib/amavis/virusmails -xdev -mindepth 1 -type f -delete

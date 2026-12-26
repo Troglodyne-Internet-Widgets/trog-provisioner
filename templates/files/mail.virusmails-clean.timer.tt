@@ -1,0 +1,11 @@
+[Unit]
+Description=Delete the viruses that amavis quarantined, each month
+
+[Timer]
+OnCalendar=monthly
+[%# A guest that was off at the time cleans when it comes back. -%]
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
