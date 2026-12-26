@@ -2,4 +2,8 @@
     nftables that Ubuntu sets in jail.d/defaults-debian.conf.  jail.d is read
     in order, so this name comes after that one. -%]
 printf '[DEFAULT]\nbanaction = ufw\nbanaction_allports = ufw\n' > /etc/fail2ban/jail.d/trog-provisioner.conf
+[%# Before the restarts, so that each one waits for the server. -%]
+install -d -o root -g root -m 0755 /etc/systemd/system/fail2ban.service.d
+install -o root -g root -m 0644 fail2ban-ready.dropin.conf /etc/systemd/system/fail2ban.service.d/20-ready.conf
+systemctl daemon-reload
 [% script_dir %]/queue_postrun_task systemctl restart fail2ban

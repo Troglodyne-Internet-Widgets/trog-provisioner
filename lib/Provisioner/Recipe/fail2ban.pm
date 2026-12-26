@@ -36,6 +36,14 @@ Every jail bans through ufw, not the C<nftables> that Ubuntu sets as the default
 So a ban and the rate limits of C<ufw> are in one firewall.  fail2ban on Ubuntu
 enables its C<sshd> jail by default, and that jail bans through ufw too.
 
+A drop-in of the unit makes a start wait until the server answers on its
+socket.  The unit of the package starts the server as a simple service, so
+without it C<systemctl restart> returns while the server still reads its
+jails.  The global fragment and the fragment of each domain each queue a
+restart, and the postrun runs them one after the other.  The C<ExecStop> of a
+restart is C<fail2ban-client stop>, which fails, and fails the unit, when the
+server has no socket yet.
+
 =head1 METHODS
 
 =head2 args()
@@ -74,8 +82,9 @@ sub args {
 
 =head2 template_files()
 
-The one file of jails, which takes no list of recipes: F<jail.cfg> from
-F<fail2ban.jail.tt>.
+The file of jails, which takes no list of recipes, F<jail.cfg> from
+F<fail2ban.jail.tt>, and the drop-in of the unit that the global fragment
+installs, F<fail2ban-ready.dropin.conf> from F<fail2ban.ready.dropin.tt>.
 
 Returns a list of pairs, from the template to the name of the file that it
 renders in the configuration directory.
@@ -87,7 +96,10 @@ renders in the configuration directory.
 sub template_files {
     my ($self) = @_;
 
-    return ( 'fail2ban.jail.tt' => 'jail.cfg' );
+    return (
+        'fail2ban.jail.tt'         => 'jail.cfg',
+        'fail2ban.ready.dropin.tt' => 'fail2ban-ready.dropin.conf',
+    );
 }
 
 =head2 tests()
