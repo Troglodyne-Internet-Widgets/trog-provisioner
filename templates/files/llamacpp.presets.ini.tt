@@ -1,0 +1,17 @@
+[%# The presets of the router of llama.cpp: one section for each model, and
+    the keys of each are the long options of llama-server without the dashes.
+    enrich in Provisioner::Recipe::llamacpp turns the configuration into the
+    pairs of each section, so this template writes them and decides nothing. -%]
+version = 1
+
+[*]
+n-gpu-layers = all
+flash-attn = on
+jinja = true
+sleep-idle-seconds = [% sleep_idle_seconds %]
+[% FOR preset IN presets %]
+[[% preset.name %]]
+[% FOR pair IN preset.pairs -%]
+[% pair.key %] = [% pair.value %]
+[% END -%]
+[% END -%]

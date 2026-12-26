@@ -2812,4 +2812,37 @@ subtest 'a tool is looked for on the hypervisor with the shell, and its name is 
     );
 };
 
+{
+
+    package FakeNodeDevice;
+
+    sub new                 ( $class, $xml ) { return bless { xml => $xml }, $class }
+    sub get_xml_description ($self)          { return $self->{xml} }
+
+    package FakeNodeVMM;
+
+    sub new ( $class, %xml ) { return bless {%xml}, $class }
+
+    sub get_node_device_by_name ( $self, $name ) {
+        return FakeNodeDevice->new( $self->{$name} // die "Node device not found\n" );
+    }
+}
+
+subtest 'a node device that is not PCI is no PCI device' => sub {
+    my $hv   = fresh( uri => 'qemu+ssh://root@hv/system' );
+    my $mock = Test::MockModule->new('Trog::HV::Libvirt');
+    $mock->redefine(
+        vmm => sub {
+            FakeNodeVMM->new(
+                pci_0000_01_00_0 => '<device><name>pci_0000_01_00_0</name><capability type="pci"><class>0x030000</class><iommuGroup number="11"><address domain="0x0000" bus="0x01" slot="0x00" function="0x0"/></iommuGroup></capability></device>',
+                pci_0000_02_00_0 => '<device><name>pci_0000_02_00_0</name><capability type="usb_device"><bus>1</bus></capability></device>',
+            );
+        }
+    );
+
+    is_deeply( $hv->pci_device('0000:01:00.0'), { class => 0x0300, iommu_group => 11, group => ['0000:01:00.0'] }, 'a PCI device gives its class and its group' );
+    is( $hv->pci_device('0000:02:00.0'), undef, 'and a node device with no pci capability gives undef, and does not die' );
+    is( $hv->pci_device('0000:03:00.0'), undef, 'as does an address with no node device' );
+};
+
 done_testing;

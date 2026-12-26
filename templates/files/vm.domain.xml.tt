@@ -175,6 +175,18 @@
       <target dir='[% fs.target %]'/>
     </filesystem>
 [% END -%]
+[% FOR dev IN hostdevs -%]
+[%# A PCI device of the hypervisor, such as a GPU.  managed=yes has libvirt
+        move it to vfio-pci when the guest starts and back to its driver when
+        the guest stops, so nothing on the host has to be bound by hand.  enrich
+        checked that the hypervisor has it, and that the guest has its whole
+        IOMMU group. -%]
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='[% dev.domain %]' bus='[% dev.bus %]' slot='[% dev.slot %]' function='[% dev.function %]'/>
+      </source>
+    </hostdev>
+[% END -%]
 [% IF tpm -%]
 [%# tpm-crb, not tpm-tis, because crb is the interface for a TPM 2.0.  A
         current guest kernel looks for it first. -%]

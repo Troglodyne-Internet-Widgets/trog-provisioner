@@ -63,6 +63,18 @@ sub required_config {
 
     return (
 
+        # One model that is small to fetch, so that a guest that builds it does not
+        # download gigabytes.  The architecture of Ada.
+        llamacpp => {
+            cuda_arch => q{89},
+            models    => {
+                tiny => {
+                    repo => q{ggml-org/test-model-stories260K},
+                    file => { name => q{stories260K-f32.gguf}, sha256 => q{270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d} },
+                },
+            },
+        },
+
         # A mirror of no release, and a shipper with nowhere to ship.
         aptmirror  => { releases => ['noble'] },
         logshipper => { host     => 'logs.test.test' },

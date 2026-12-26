@@ -1576,13 +1576,13 @@ connection URI, or the endpoint of the API of a service.
 
 C<define_domain>, C<cloudinit_iso>, C<eject_cdrom>, C<pool_path>,
 C<pool_target>, C<base_image>, C<create_disk>, C<lease_ip>,
-C<release_dhcp_lease>, C<guest_mac>, C<nic_slots>, C<nic_names> and C<has_tpm>
-are about a guest that is built from files in a storage pool.
+C<release_dhcp_lease>, C<guest_mac>, C<nic_slots>, C<nic_names>, C<has_tpm>,
+C<pci_device> and C<hostdevs> are about a guest that is built from files in a storage pool.
 L<Trog::HV::Libvirt> answers them, and its documentation says what each does.
 A backend with no such thing refuses each with the reason, as
 L<Trog::HV::Cloud> does.
 
-=for Pod::Coverage define_domain cloudinit_iso eject_cdrom pool_path pool_target base_image create_disk lease_ip release_dhcp_lease guest_mac nic_slots nic_names has_tpm
+=for Pod::Coverage define_domain cloudinit_iso eject_cdrom pool_path pool_target base_image create_disk lease_ip release_dhcp_lease guest_mac nic_slots nic_names has_tpm pci_device hostdevs
 
 =head2 $hv->abstract($method)
 
@@ -1649,6 +1649,8 @@ sub guest_mac             ( $self, @ ) { return abstract( $self, 'guest_mac' ) }
 sub nic_slots             ( $self, @ ) { return abstract( $self, 'nic_slots' ) }
 sub nic_names             ( $self, @ ) { return abstract( $self, 'nic_names' ) }
 sub has_tpm               ( $self, @ ) { return abstract( $self, 'has_tpm' ) }
+sub pci_device            ( $self, @ ) { return abstract( $self, 'pci_device' ) }
+sub hostdevs              ( $self, @ ) { return abstract( $self, 'hostdevs' ) }
 
 =head2 $hv->check_user_data($user_data)
 

@@ -465,6 +465,11 @@ interface name to derive from a slot.
 =item * C<has_tpm>: a TPM is a property of what the service offers, not of a
 host.
 
+=item * C<pci_device>: a guest gets the devices of the plan that it is built
+with, not a device of a host.
+
+=item * C<hostdevs>: the same.
+
 =back
 
 =head2 $hv->refusals()
@@ -479,7 +484,7 @@ The reasons of this class:
 
     my %reasons = $hv->refusals();
 
-=for Pod::Coverage define_domain cloudinit_iso eject_cdrom pool_path pool_target base_image create_disk lease_ip nat_address on_nat_network release_dhcp_lease guest_mac nic_slots nic_names has_tpm
+=for Pod::Coverage define_domain cloudinit_iso eject_cdrom pool_path pool_target base_image create_disk lease_ip nat_address on_nat_network release_dhcp_lease guest_mac nic_slots nic_names has_tpm pci_device hostdevs
 
 =cut
 
@@ -500,6 +505,8 @@ sub refusals {
         nic_slots          => 'there is no PCI topology to pin an interface to',
         nic_names          => 'interface names come from the cloud and cloud-init, not from a PCI slot',
         has_tpm            => 'a TPM is a property of what the cloud offers, not of a host',
+        pci_device         => 'a guest gets the devices of its plan, not a device of a host',
+        hostdevs           => 'a guest gets the devices of its plan, not a device of a host',
     );
 }
 
@@ -525,6 +532,8 @@ sub guest_mac          ( $self, @ ) { return refuse( $self, 'guest_mac' ) }
 sub nic_slots          ( $self, @ ) { return refuse( $self, 'nic_slots' ) }
 sub nic_names          ( $self, @ ) { return refuse( $self, 'nic_names' ) }
 sub has_tpm            ( $self, @ ) { return refuse( $self, 'has_tpm' ) }
+sub pci_device         ( $self, @ ) { return refuse( $self, 'pci_device' ) }
+sub hostdevs           ( $self, @ ) { return refuse( $self, 'hostdevs' ) }
 
 sub api           ( $self, @ ) { return $self->abstract('api') }
 sub server        ( $self, @ ) { return $self->abstract('server') }
