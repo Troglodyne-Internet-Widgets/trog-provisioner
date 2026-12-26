@@ -37,4 +37,36 @@
     <description>A finding of Lynis, which its dashboard shows.</description>
   </rule>
 
+  <!-- augenrules loads the rules of auditd with auditctl, which prints the
+       setting of its failure mode (-f) as "failure" and a digit.  An error
+       of auditctl is a line in another form. -->
+  <rule id="100203" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^augenrules$</program_name_pcre2>
+    <pcre2>^failure [0-9]$</pcre2>
+    <description>auditctl reported the setting of its failure mode.</description>
+  </rule>
+
+  <!-- A bug of the apparmor package of Ubuntu: check_userns in
+       rc.apparmor.functions compares the word yes, which the kernel reports
+       when it supports unconfined user namespaces, as a number.  The test is
+       then false, which is the right answer for yes, and the profiles load
+       after it. -->
+  <rule id="100204" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^apparmor\.systemd$</program_name_pcre2>
+    <pcre2>^/lib/apparmor/apparmor\.systemd: [0-9]+: \[: Illegal number: yes$</pcre2>
+    <description>apparmor.systemd compared the word yes as a number, which is harmless.</description>
+  </rule>
+
+  <!-- grub-initrd-fallback has the description "GRUB failed boot
+       detection", and runs at each boot.  A failure of the unit starts with
+       other words. -->
+  <rule id="100205" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^systemd$</program_name_pcre2>
+    <pcre2>^(?:Starting|Started|Finished|Stopping|Stopped) grub-initrd-fallback\.service - GRUB failed boot detection\.*$</pcre2>
+    <description>grub-initrd-fallback started or stopped, and its description says failed.</description>
+  </rule>
+
 </group>

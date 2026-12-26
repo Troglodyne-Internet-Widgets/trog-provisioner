@@ -184,12 +184,15 @@ subtest 'watches' => sub {
 subtest 'each rule of the lines that are not faults silences one form of line of one program' => sub {
     my $xml   = read_text( Provisioner::Cookbook->template_dir . '/files/ossec.noise-rules.tt' );
     my %rules = map { m/\A\s*id="(\d+)"\s+level="(\d+)">(.*)\z/s ? ( $1 => { level => $2, body => $3 } ) : () } $xml =~ m{<rule([^>]*>.*?)</rule>}gs;
-    is_deeply( [ sort keys %rules ], [qw{100200 100201 100202}], 'a rule for pdns-recursor, update-notifier-download and lynis' );
+    is_deeply( [ sort keys %rules ], [qw{100200 100201 100202 100203 100204 100205}], 'a rule for pdns-recursor, update-notifier-download, lynis, augenrules, apparmor.systemd and grub-initrd-fallback' );
 
     my %cases = (
-        100200 => [ 'pdns-recursor', 'msg="Periodic statistics report" subsystem="stats" failed-host-entries="0"',                                  'msg="Failed to update the security status" prio="Error"' ],
-        100201 => [ 'systemd',       'Finished update-notifier-download.service - Download data for packages that failed at package install time.', 'Failed to start update-notifier-download.service - Download data for packages that failed at package install time.' ],
-        100202 => [ 'lynis',         'suggestion HTTP-6714: Check your nginx error_log statements',                                                 'Fatal error: the report file could not be written' ],
+        100200 => [ 'pdns-recursor',    'msg="Periodic statistics report" subsystem="stats" failed-host-entries="0"',                                  'msg="Failed to update the security status" prio="Error"' ],
+        100201 => [ 'systemd',          'Finished update-notifier-download.service - Download data for packages that failed at package install time.', 'Failed to start update-notifier-download.service - Download data for packages that failed at package install time.' ],
+        100202 => [ 'lynis',            'suggestion HTTP-6714: Check your nginx error_log statements',                                                 'Fatal error: the report file could not be written' ],
+        100203 => [ 'augenrules',       'failure 1',                                                                                                   'There was an error in line 12 of /etc/audit/audit.rules' ],
+        100204 => [ 'apparmor.systemd', '/lib/apparmor/apparmor.systemd: 148: [: Illegal number: yes',                                                 'Error: At least one profile failed to load' ],
+        100205 => [ 'systemd',          'Finished grub-initrd-fallback.service - GRUB failed boot detection.',                                         'Failed to start grub-initrd-fallback.service - GRUB failed boot detection.' ],
     );
     foreach my $id ( sort keys %rules ) {
         my $body = $rules{$id}{body};

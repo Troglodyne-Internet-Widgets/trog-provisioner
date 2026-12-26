@@ -198,11 +198,24 @@ description says "packages that failed at package install time".
 =item * The warnings and the suggestions of L<Provisioner::Recipe::lynis>,
 which L<Provisioner::Recipe::grafanalynis> shows on its dashboard.
 
+=item * The line C<failure 1> of C<augenrules>.  C<auditctl> prints the setting of
+its failure mode, C<-f>, in that form when it loads the rules of auditd.
+
+=item * The line C<[: Illegal number: yes> of C<apparmor.systemd>.  A function
+of the C<apparmor> package of Ubuntu compares the word C<yes>, which the kernel
+reports when it supports unconfined user namespaces, as a number.  The test is
+then false, which is the right answer for C<yes>, and the profiles load after
+it.
+
+=item * The start and the stop of C<grub-initrd-fallback>, whose description
+is "GRUB failed boot detection".
+
 =back
 
 Each rule names the program and the form of its line, and not only a word.
 A line of the same program in another form is still an alert of 1002, such as
-an error of pdns-recursor, or C<update-notifier-download> that failed to start.
+an error of pdns-recursor, or C<update-notifier-download> or
+C<grub-initrd-fallback> that failed to start.
 
 =head2 The package comes from Atomicorp
 
