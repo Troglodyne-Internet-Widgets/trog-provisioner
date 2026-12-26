@@ -18,10 +18,11 @@
     <email_alert_level>16</email_alert_level>
   </alerts>
 
-  <!-- After the rule files of the package, because each of its rules is a
+  <!-- After the rule files of the package, because each of their rules is a
        child of rules in those files. -->
   <rules>
     <include>watchers_rules.xml</include>
+    <include>noise_rules.xml</include>
   </rules>
 
   <!-- The copy of the fleet's stream, from logcollector, as text, and the
