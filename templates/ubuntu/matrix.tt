@@ -67,6 +67,13 @@ install -o root -g root -m 0644 matrix-admin.nginx.conf /etc/nginx/sites-enabled
 install -o root -g root -m 0644 matrix-element.nginx.conf /etc/nginx/sites-enabled/element.matrix.[% domain %].conf
 chmod 0644 /etc/nginx/sites-enabled/*.conf
 install -o root -g root -m 0644 matrix_ufw.conf /etc/ufw/applications.d/matrix-homeserver
+[%# synapse only connects out to smtp_host.  Behind a relay, only the relay
+    may reach the port that believes a PROXY header.  setup-ufw-rules reads the
+    files in /etc/ufw/ingress.d, and the ufw target runs after this one. -%]
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'matrix-smtp' -%]
+[% IF relayed -%]
+printf '%s\n'[% FOR net IN proxy_from %] '[% net %]'[% END %] > /etc/ufw/ingress.d/matrix-relay
+[% END -%]
 install -m 0755 -o [% user %] -g www-data -d [% install_dir %]/[% domain %]/www
 install -m 0644 -o [% user %] -g www-data matrix.index.html [% install_dir %]/[% domain %]/www/index.html
 [%# Where an older version of this recipe put the page, which nothing served. -%]

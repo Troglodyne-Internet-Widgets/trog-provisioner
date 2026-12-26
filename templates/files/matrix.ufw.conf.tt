@@ -1,15 +1,25 @@
 [%# The ports of the vhost of the homeserver that no profile of the nginx
-    package names: federation, and behind a relay the port where the relay
-    passes it through.  ntp.ufw.conf.tt says why a recipe opens a port with a
-    profile and not with a rule. -%]
+    package names.  ntp.ufw.conf.tt says why a recipe opens a port with a
+    profile and not with a rule.  Inbound, federation, from every host. -%]
 [matrix-homeserver]
 title=Matrix homeserver
 description=Federation and the client API of synapse, through nginx
-ports=[% federation_port %][% IF relayed %],[% passthrough_port %][% END %]/tcp
+ports=[% federation_port %]/tcp
+[% IF relayed %]
+
+[%# Inbound, behind a relay, the port where the relay passes federation
+    through with the PROXY protocol.  The fragment lets only proxy_from reach
+    it, with a file in /etc/ufw/ingress.d. -%]
+[matrix-relay]
+title=Matrix homeserver behind a relay
+description=Federation that the relay passes through, with the PROXY protocol
+ports=[% passthrough_port %]/tcp
+[% END -%]
 
 [%# Outbound, the mail server of smtp_host.  The guests deny outgoing traffic
-    by default, and setup-ufw-rules issues "allow out" for every profile, and
-    opens the port inbound too, where nothing listens. -%]
+    by default, and setup-ufw-rules issues "allow out" for every profile.  The
+    fragment gives this one an empty file in /etc/ufw/ingress.d, so it opens
+    nothing inbound. -%]
 [matrix-smtp]
 title=Matrix mail
 description=The mail server that synapse sends its notices through

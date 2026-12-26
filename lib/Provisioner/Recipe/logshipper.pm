@@ -74,9 +74,9 @@ destination port, although it listens on nothing.  Without one, rsyslog cannot
 open the connection at all.  From the guest, that failure looks the same as
 having nothing to send.
 
-The profile also opens the port inbound, because that script does so for every
-profile it finds.  Nothing listens on the port here, so inbound traffic reaches
-a closed port.
+Nothing listens on the port here, so the fragment also writes an empty file of
+the profile in F</etc/ufw/ingress.d>, and ufw lets nothing in on it.  See
+F<scripts/setup-ufw-rules>.
 
 =head2 The failure that the guest test makes visible
 

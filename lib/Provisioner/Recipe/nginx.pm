@@ -390,6 +390,30 @@ sub proxy_ports {
     return ( 443 => 8443, 80 => 8080 );
 }
 
+=head2 relay_networks($ip_pool)
+
+The default of C<proxy_from>: each network of C<$ip_pool> that a bin routes
+through an openvpn server, which is where a relay gets its address.  See
+L<Provisioner::IPPool/BINS>.  A function, not a method, for a recipe that
+serves a port of its own to a relay, as L<Provisioner::Recipe::matrix> does.
+
+=over 4
+
+=item ip_pool - HashRef - the ip_pool of the guest, or undef for none
+
+=back
+
+Returns the networks as CIDR blocks, as a list of Str.
+
+    my @nets = Provisioner::Recipe::nginx::relay_networks( $opts{ip_pool} );
+
+=cut
+
+sub relay_networks ($ip_pool) {
+    my %bins = Provisioner::IPPool::bins( $ip_pool // {} );
+    return map { Provisioner::IPPool::blocks( $bins{$_} ) } grep { defined $bins{$_}{via} } sort keys %bins;
+}
+
 # Where the relay on this guest reaches the vhosts, and where it connects from.
 # See "The names of a relay guest".
 our $OWN_RELAY_ADDRESS = '127.0.0.1';
@@ -1013,8 +1037,7 @@ sub enrich {
     if ( %proxied || %fetched ) {
         $opts{proxied_http} = { map { $_ => [ @{ ( $opts{proxied} // {} )->{$_} // [] }, @{ $fetched{$_} // [] } ] } List::Util::uniq( keys %proxied, keys %fetched ) };
 
-        my %bins = Provisioner::IPPool::bins( $opts{ip_pool} // {} );
-        $opts{proxy_from} //= [ map { Provisioner::IPPool::blocks( $bins{$_} ) } grep { defined $bins{$_}{via} } sort keys %bins ];
+        $opts{proxy_from} //= [ relay_networks( $opts{ip_pool} ) ];
 
         # The relay of this guest connects from loopback.
         if ( defined $opts{own_relay_port} ) {

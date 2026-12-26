@@ -1,3 +1,6 @@
+[%# Outbound only: apt, and the resolver of the guest.  The fragment gives the
+    profile an empty file in /etc/ufw/ingress.d, so it opens nothing inbound.
+    nginx and pdns open 80, 443 and 53 inbound with profiles of their own. -%]
 [APT]
 title=APT
 description=Allow HTTP/DNS requests for Apt

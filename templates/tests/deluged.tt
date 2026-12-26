@@ -43,6 +43,14 @@ unlike($info, qr/fail|refused|error/i, 'and the daemon answers it') or diag $inf
 ok(-f '/var/lib/deluged/config/core.conf', 'the core config was installed');
 ok(-f '/etc/ufw/applications.d/deluged',   'and the ufw application profile');
 
+# Peers reach deluged only on a port that the profile opens, 6881 to 6891.
+# The daemon picks a port of its own unless core.conf says otherwise.
+{
+    my @peer_ports = grep { $_ != 58846 } map { m/:(\d+)\z/ ? $1 : () } map { (split)[3] } grep { m/deluged/ } `ss -ltnpH 2>/dev/null`;
+    ok(@peer_ports, 'deluged listens for peers') or diag `ss -ltnp 2>&1`;
+    is_deeply([ grep { $_ < 6881 || $_ > 6891 } @peer_ports ], [], 'and only on ports that the profile Deluge opens') or diag "deluged listens on @peer_ports";
+}
+
 [% IF web_proxy -%]
 # nginxproxy serves the web UI.  This recipe requires it and writes no vhost of
 # its own.

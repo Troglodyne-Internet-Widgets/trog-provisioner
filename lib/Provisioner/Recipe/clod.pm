@@ -379,8 +379,9 @@ OpenTelemetry there, over gRPC, on C<port>: the metrics, and an event for each
 prompt, request and call of a tool.  App::Clod tags each run with its job.
 L<Provisioner::Recipe::grafanaotel> is the other end.  The recipe writes the
 variables into C<otel> of F<clod.conf>, and installs a ufw profile for the
-port, because the guest denies outgoing traffic by default.  The profile opens
-the port inbound too, where nothing listens.
+port, because the guest denies outgoing traffic by default.  Nothing listens on
+the port here, so the fragment also writes an empty file of the profile in
+F</etc/ufw/ingress.d>, and ufw lets nothing in on it.
 
 C<tool_details> and C<user_prompts> turn on C<OTEL_LOG_TOOL_DETAILS> and
 C<OTEL_LOG_USER_PROMPTS>.  Then the events carry the input of each tool call,

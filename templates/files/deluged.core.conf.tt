@@ -1,4 +1,6 @@
 {"file": 1, "format": 1}
 [%# The schema of the recipe allows no quote and no backslash in
-    download_location, so the path needs no escape here. -%]
-{"download_location": "[% download_location %]", "daemon_port": 58846, "allow_remote": false}
+    download_location, so the path needs no escape here.  The listen ports are
+    those that the ufw profile Deluge opens.  Without random_port false,
+    deluged listens on a port of its own choice, which no rule opens. -%]
+{"download_location": "[% download_location %]", "daemon_port": 58846, "allow_remote": false, "listen_ports": [6881, 6891], "random_port": false}

@@ -13,6 +13,7 @@ base64 -d /etc/ossec-client.keys.b64 > client.keys
 install -m 0440 -o root -g ossec client.keys /var/ossec/etc/client.keys
 rm -f client.keys
 install -o root -g root -m 0644 ossecagent_ufw.conf /etc/ufw/applications.d/ossec-agent
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'ossec-agent' -%]
 [% script_dir %]/queue_postrun_task /var/ossec/bin/ossec-logcollector -t
 [% script_dir %]/queue_postrun_task /var/ossec/bin/ossec-agentd -t
 [% script_dir %]/queue_postrun_task systemctl enable ossec
