@@ -1,0 +1,3 @@
+[%# /etc/issue and /etc/issue.net.  See Provisioner::Recipe::logshipper, under
+    The legal banner.  Raw, because the text is not HTML. -%]
+[% banner | mark_raw %]

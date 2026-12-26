@@ -17,6 +17,35 @@ my $port     = '[% send_port %]';
 my $protocol = '[% protocol %]';
 my $conf     = '/etc/rsyslog.d/10-logshipper.conf';
 
+# The banner, on every guest with this recipe, its own destination too.  A
+# heredoc, because the text is the operator's, and may hold any quote.
+my $banner = <<'TROG_LOGSHIPPER_BANNER';
+[% banner | mark_raw %]
+TROG_LOGSHIPPER_BANNER
+foreach my $issue (qw{/etc/issue /etc/issue.net}) {
+    my $text = do { local ( @ARGV, $/ ) = $issue; <> } // '';
+    is( $text, $banner, "$issue says that the system is for authorized use, and that it is logged and monitored" );
+}
+
+# What sshd reads, not what the drop-in says.  The fast lane includes the main
+# configuration, so it shows the banner too.
+my $effective = `sshd -T 2>&1`;
+like( $effective, qr{^banner /etc/issue[.]net$}m, 'sshd shows /etc/issue.net before a login' ) or diag $effective;
+if ( -e '/etc/ssh/sshd_fastlane_config' ) {
+    my $fastlane = `sshd -T -f /etc/ssh/sshd_fastlane_config 2>&1`;
+    like( $fastlane, qr{^banner /etc/issue[.]net$}m, 'and so does the fast lane sshd' ) or diag $fastlane;
+}
+
+# sshd sends the banner before authentication, and ssh prints it on its standard
+# error.  So a user that does not exist, with no key to offer, sees it, and then
+# the refusal.  Whitespace aside, because ssh ends the text with its own newline.
+my $refused = `ssh -n -o BatchMode=yes -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 trog-banner-probe\@127.0.0.1 true 2>&1 >/dev/null`;
+is( $? >> 8, 255, 'a login with no credential is refused' ) or diag $refused;
+my ( $said, $text ) = map { join( ' ', split( ' ', $_ ) ) } $refused, $banner;
+my $at = index( $said, $text );
+ok( $at >= 0, 'and ssh shows the banner before it authenticates' ) or diag $refused;
+ok( $at >= 0 && $at < index( $said, 'Permission denied' ), 'ahead of the refusal' ) or diag $refused;
+
 [% IF target %]
 subtest 'the forwarder is installed and says where it is sending' => sub {
     ok( -f $conf, "$conf exists" ) or return;
