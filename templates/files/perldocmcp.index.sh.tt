@@ -1,0 +1,23 @@
+#!/bin/sh
+# Bring the perldoc index up to date with the CPAN mirror and the darkpan of
+# this guest, and with the POD of its perl.  perldoc-mcp-index.service runs
+# this, as the account perldoc-mcp.  See Provisioner::Recipe::perldocmcp.
+set -e
+
+# The mirror is wherever the configuration of minicpan puts it, which the
+# cpanmirror recipe writes.
+mirror=$(sed -n 's/^local:[[:space:]]*//p' /etc/cpanmirror/minicpanrc)
+if [ -z "$mirror" ]; then
+    echo 'perldoc-mcp-index: /etc/cpanmirror/minicpanrc names no local mirror' >&2
+    exit 1
+fi
+set -- --source "cpan=$mirror"
+
+# The darkpan has no index until its first upload, and perldoc-index counts a
+# source with no index as a source that failed.
+if [ -e '[% darkpan_dir %]/modules/02packages.details.txt.gz' ]; then
+    set -- "$@" --source 'darkpan=[% darkpan_dir %]'
+fi
+
+exec /opt/perl5/current/bin/perl -I/opt/perldoc-mcp/lib /opt/perldoc-mcp/bin/perldoc-index \
+    --index '[% index_dir %]/index.sqlite' --quiet "$@" --core

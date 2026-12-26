@@ -97,6 +97,16 @@ pass, because a JSON string cannot hold one.
 
 our $COMMIT_EMAIL = qr/\A [^\s[:cntrl:]"'\\]+ @ [^\s[:cntrl:]"'\\]+ \z/;
 
+=head2 $GIT_COMMIT
+
+The full name of a git commit, in lower case: 40 hex digits in a repository of
+SHA-1, and 64 in one of SHA-256.  A recipe that pins what it checks out names a
+commit, because a branch or a tag can move.
+
+=cut
+
+our $GIT_COMMIT = qr/\A (?: [[:digit:]a-f]{40} | [[:digit:]a-f]{64} ) \z/;
+
 =head2 $DOTTED_VERSION
 
 A version of three numbers, such as C<5.40.1>.

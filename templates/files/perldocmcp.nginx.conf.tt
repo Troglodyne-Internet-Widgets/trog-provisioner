@@ -1,0 +1,8 @@
+[%# A location of the vhost of cpanmirror, which includes each file of
+    /etc/nginx/cpanmirror.d in both of its server blocks. -%]
+location = [% path %] {
+[%# The application refuses a body over 1 MiB, and so does nginx. -%]
+    client_max_body_size 1m;
+    proxy_pass http://unix:/run/perldoc-mcp/starman.sock;
+    proxy_set_header Host $host;
+}

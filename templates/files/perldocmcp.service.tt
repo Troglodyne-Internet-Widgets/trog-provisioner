@@ -1,0 +1,28 @@
+[Unit]
+Description=The perldoc MCP server, over HTTP, for the agents on the network
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=perldoc-mcp
+Group=perldoc-mcp
+[%# The directory and the socket are for nginx to reach, so they are open to
+    every user.  The application sets its own umask for the files that it
+    writes. -%]
+RuntimeDirectory=perldoc-mcp
+RuntimeDirectoryMode=0755
+UMask=0000
+ExecStart=/opt/perl5/current/bin/starman --listen /run/perldoc-mcp/starman.sock --workers [% workers %] /etc/perldoc-mcp/perldoc-mcp.psgi
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+[%# A read-only connection to a database in WAL mode still writes the shared
+    memory file beside it. -%]
+ReadWritePaths=[% index_dir %]
+
+[Install]
+WantedBy=multi-user.target

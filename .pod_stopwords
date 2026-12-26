@@ -82,6 +82,7 @@ LTS
 MACs
 MAILFROM
 MAILTO
+MCP
 MDB
 MUA
 MX
@@ -114,6 +115,7 @@ Overcommit
 PCI
 PCIe
 PEM
+perldoc
 PKI
 POSIX
 PREFLIGHT

@@ -40,6 +40,10 @@ server {
         autoindex_exact_size off;
     }
 
+[%# Locations that other recipes serve beside the mirror, such as the MCP
+    server of perldocmcp.  A pattern that matches no file includes nothing. -%]
+    include /etc/nginx/cpanmirror.d/*.conf;
+
 [%# The time that the last sync finished.  404 until the first one does. -%]
     location = /mirror-status {
         alias [% spool %]/var/last_sync;
