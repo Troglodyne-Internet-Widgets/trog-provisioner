@@ -1,6 +1,8 @@
 [%# The lines of a fragment for a ufw profile that the guest only connects out
     on.  An empty file of its name in /etc/ufw/ingress.d lets the profile out
     and not in.  setup-ufw-rules reads it, and the ufw target runs after every
-    other target.  Takes profile, the name of a section of the profile. -%]
+    other target.  Takes profile, the name of a section of the profile.  The
+    name is quoted, because a profile of a package can have a space in it,
+    such as Postfix SMTPS. -%]
 install -d -o root -g root -m 0755 /etc/ufw/ingress.d
-install -o root -g root -m 0644 /dev/null /etc/ufw/ingress.d/[% profile %]
+install -o root -g root -m 0644 /dev/null '/etc/ufw/ingress.d/[% profile %]'

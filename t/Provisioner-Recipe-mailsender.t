@@ -79,6 +79,10 @@ subtest 'without a relay, the guest delivers straight to the MX of each recipien
     my $main_cf = qr{/etc/postfix/main[.]cf};
     like( $got{fragment}, qr{^install[ ].*mailsender[.]main[.]cf[ ]$main_cf$}m, 'the fragment installs main.cf' );
     like( $got{fragment}, qr{^rm[ ]-f[ ]/etc/postfix/sasl_passwd[ ]}m,          'and removes a login that an earlier build left' );
+
+    foreach my $profile ( 'mailsender', 'Postfix', 'Postfix SMTPS', 'Postfix Submission' ) {
+        like( $got{fragment}, qr{^install[ ].*[ ]/dev/null[ ]'/etc/ufw/ingress[.]d/\Q$profile\E'$}m, "the fragment lets nothing in on $profile, as one word to the shell" );
+    }
     is( [ $recipe->grants( $DOMAIN, relay => {} ) ]->@*, 0, 'and the guest holds no grant' );
 };
 

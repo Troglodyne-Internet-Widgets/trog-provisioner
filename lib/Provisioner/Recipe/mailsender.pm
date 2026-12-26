@@ -33,7 +33,11 @@ relay:
 A guest sends mail of its own: the output of cron, at(1) and the makefile, to
 the aliases of root.  This recipe runs postfix for that, and for nothing else.
 postfix listens on the loopback addresses only, so it takes no mail from
-another host.  It delivers to the guest itself the mail for the name of the
+another host.  The package of postfix ships the ufw profiles C<Postfix>,
+C<Postfix SMTPS> and C<Postfix Submission>, for 25, 465 and 587, which
+F<scripts/setup-ufw-rules> would let in from anywhere.  So the fragment gives
+each an empty file in F</etc/ufw/ingress.d>, and the firewall lets nothing in
+on them either.  It delivers to the guest itself the mail for the name of the
 machine, and so applies F</etc/aliases>, which sends the mail of root to the
 C<contact_email>.
 

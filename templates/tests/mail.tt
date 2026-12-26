@@ -508,6 +508,19 @@ SKIP: {
     is($filter, 'smtp-amavis:[127.0.0.1]:10024', 'postfix filters mail through amavis alone') or diag $filter;
 }
 
+# The ports that ufw opens.  Provisioner::Recipe::mail has the whole account,
+# under The firewall.
+subtest 'ufw lets in mail and its users from anywhere, and nothing that only this guest uses' => sub {
+    my $rules = `ufw status verbose 2>&1`;
+    foreach my $app ( 'Postfix', 'Postfix SMTPS', 'Postfix Submission' ) {
+        like( $rules, qr/[(]\Q$app\E[)]\s+ALLOW[ ]IN\s+Anywhere\s*$/m, "$app is let in from anywhere" ) or diag $rules;
+    }
+    unlike( $rules, qr/[(]amavis[)]|^10024\b/m, 'amavis on 10024 is not' ) or diag $rules;
+    ok( -e '/etc/ufw/ingress.d/postfix-relay' && -z _, 'postfix-relay has an empty file in /etc/ufw/ingress.d' );
+    like( $rules, qr/[(]postfix-relay[)]\s+ALLOW[ ]OUT\s/m, 'so 25025 is let out, to a relay outside' ) or diag $rules;
+    unlike( $rules, qr/[(]postfix-relay(?:[ ][(]v6[)])?[)]\s+ALLOW[ ]IN\s/m, 'and not in' ) or diag $rules;
+};
+
 # Viruses.  amavis asks clamd about the mail of port 25, which postfix gives to
 # 10024, and about no other.  Provisioner::Recipe::mail has the whole account,
 # under Viruses.
