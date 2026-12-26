@@ -10,11 +10,13 @@
 smtp       inet  n       -       y       -       -       smtpd
   	-o smtpd_sasl_auth_enable=no
 # Port 587, incoming trusted mail only.  No DMARC checks, and STARTTLS is
-# required.
+# required.  The mail goes to the port of amavis for outbound mail, which does
+# not scan it for viruses, as on 465 and the proxied submission port.
 submission inet  n       -       y       -       -       smtpd
 	-o smtpd_tls_security_level=encrypt
   	-o smtpd_client_restrictions=permit_sasl_authenticated,reject
 	-o smtpd_milters=local:opendkim/opendkim.sock
+	-o content_filter=smtp-amavis:[127.0.0.1]:10026
 #628       inet  n       -       -       -       -       qmqpd
 # Port 465, submission over TLS from the first byte, as RFC 8314 has it.  The
 # same as 587 otherwise: a login, and no DMARC checks.  Other servers send to
@@ -23,6 +25,7 @@ smtps      inet  n       -       y       -       -       smtpd
     -o smtpd_tls_wrappermode=yes
   	-o smtpd_client_restrictions=permit_sasl_authenticated,reject
 	-o smtpd_milters=local:opendkim/opendkim.sock
+	-o content_filter=smtp-amavis:[127.0.0.1]:10026
 # 465 as a mail relay passes it, with the PROXY protocol, so that postfix sees
 # the real client.  postfix believes the header from anybody, so the firewall
 # drops this port from all but the relays.  Provisioner::Recipe::mail has the
@@ -32,7 +35,11 @@ smtps      inet  n       -       y       -       -       smtpd
     -o smtpd_tls_wrappermode=yes
   	-o smtpd_client_restrictions=permit_sasl_authenticated,reject
 	-o smtpd_milters=local:opendkim/opendkim.sock
+	-o content_filter=smtp-amavis:[127.0.0.1]:10026
+# The sendmail of this guest, which is outbound mail, as submission is.  amavis
+# could not tell it by the client, because postfix knows no address for it.
 pickup     unix  n       -       y       60      1       pickup
+  -o content_filter=smtp-amavis:[127.0.0.1]:10026
 cleanup    unix  n       -       y       -       0       cleanup
 qmgr      unix  n       -       n       300     1       qmgr
 #qmgr     fifo  n       -       -       300     1       oqmgr

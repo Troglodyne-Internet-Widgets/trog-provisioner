@@ -591,4 +591,30 @@ subtest 'port 25 asks Spamhaus about the client and the domain of the sender, an
     cmp_ok( $dbl // -1, '>', $auth, 'after an authenticated sender is let through, so that only mail from outside is asked' );
 };
 
+# amavis scans for viruses on the port where postfix gives it the mail of port
+# 25, and on no other.  The guest test sends it a virus on each.
+subtest 'the submission ports and sendmail give their mail to the port of amavis that does not scan for viruses' => sub {
+    my $render = sub {
+        my ($template) = @_;
+        return Provisioner::Cookbook->load( 'mail', distro => 'ubuntu' )->new( template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => '/nonexistent', distro => 'ubuntu' )->render_file( $template, %BASE );
+    };
+
+    # Each service of master.cf, from its first line to the next service.
+    my %services = map { m/\A(\S+[ ]+\S+)/ ? ( $1 =~ s/[ ]+/ /r => $_ ) : () } split /\n(?=[^\s#])/, $render->('files/mail.postfix.master.tt');
+    my %proxied  = $recipe->proxied_ports;
+    my $outbound = qr/content_filter=smtp-amavis:\[127[.]0[.]0[.]1\]:10026/;
+    foreach my $service ( 'submission inet', 'smtps inet', "$proxied{submissions} inet", 'pickup unix' ) {
+        like( $services{$service} // q{}, qr/^\s+-o[ ]$outbound$/m, "$service gives its mail to amavis on 10026" );
+    }
+    unlike( $services{'smtp inet'} // q{}, qr/content_filter/, 'and port 25 to the content_filter of main.cf, which is 10024' );
+
+    my $amavis = $render->('files/mail.amavis.global.tt');
+    like( $amavis, qr/^[\$]inet_socket_port[ ]=[ ]\[10024,[ ]10026\];$/m,            'amavis listens on both' );
+    like( $amavis, qr/^[\$]interface_policy\{'10026'\}[ ]=[ ]'ORIGINATING';$/m,      'and takes 10026 with the policy bank ORIGINATING' );
+    like( $amavis, qr/^\@bypass_virus_checks_maps[ ]=[ ]\(\\%bypass_virus_checks,/m, 'and scans the rest, which the package turns off' );
+
+    my %claims = $recipe->claims(%BASE);
+    is_deeply( [ sort keys %{ $claims{10026} // {} } ], [qw{127.0.0.1 ::1}], 'the recipe claims 10026 on loopback, where amavis binds it' );
+};
+
 done_testing();
