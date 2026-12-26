@@ -28,6 +28,54 @@ foreach my $jail (sort 'sshd', qw{[% FOR name IN jails.keys().sort() %] [% name 
     like($actions, qr/\bufw\b/, "and bans through ufw") or diag $actions;
 }
 
+# No jail bans an address of ours.  fail2ban writes a network by its network
+# address, and an address alone without its /32.  See Addresses that are never
+# banned in Provisioner::Recipe::fail2ban.
+my $ignored = `fail2ban-client get sshd ignoreip 2>&1`;
+foreach my $net (qw{[% ignore_networks.join(' ') %]}) {
+    my ($address, $bits) = split m{/}, $net;
+    my $want = $address;
+    if (defined $bits && $address =~ m/\A[0-9.]+\z/) {
+        my $mask = $bits ? (0xffffffff << (32 - $bits)) & 0xffffffff : 0;
+        my $int  = unpack('N', pack('C4', split m/[.]/, $address)) & $mask;
+        $want = join('.', unpack('C4', pack('N', $int))) . ($bits == 32 ? '' : "/$bits");
+    }
+    like($ignored, qr/(?<![0-9a-f.:])\Q$want\E(?![0-9.\/])/, "no jail bans $net") or diag $ignored;
+}
+
+# A repeat offender is banned for longer, and fail2ban remembers a ban long
+# enough to know one.  See Repeat offenders.
+my $increment = `fail2ban-client get sshd bantime.increment 2>&1`;
+like($increment, qr/\bTrue\b/i, 'a jail bans a repeat offender for longer') or diag $increment;
+my $maxtime = `fail2ban-client get sshd bantime.maxtime 2>&1`;
+like($maxtime, qr/\b[% escalation.maxtime %]\b/, 'up to [% escalation.maxtime %] seconds') or diag $maxtime;
+my $purge = `fail2ban-client get dbpurgeage 2>&1`;
+like($purge, qr/\b[% escalation.forget_after %][ ]?seconds\b/, 'and fail2ban remembers a ban for [% escalation.forget_after %] seconds') or diag $purge;
+
+# The sshd jail counts a connection that sends garbage in place of the
+# protocol, and never what our own sessions write.  See The sshd jail.
+subtest 'the sshd jail counts a probe that ends before a login' => sub {
+    require IO::Socket::INET;
+    my $sock = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 22, Proto => 'tcp', Timeout => 10 );
+    ok( $sock, 'sshd answers on port 22' ) or return;
+    print $sock "not-ssh-$$\r\n";
+    1 while <$sock>;
+    close($sock);
+
+    # journald has the line within a moment, but not always before the reply.
+    my $matched = '';
+    for ( 1 .. 10 ) {
+        $matched = `fail2ban-regex --print-all-matched 'systemd-journal[journalflags=1]' 'sshd[mode=aggressive]' 2>&1`;
+        last if $matched =~ m/127[.]0[.]0[.]1/;
+        sleep 1;
+    }
+    like( $matched, qr/^[|].*127[.]0[.]0[.]1/m, 'the garbage that it sent is a failure' ) or diag $matched;
+    unlike( $matched, qr/^[|].*administratively[ ]prohibited/m, 'a session that asks for a channel that sshd refuses is not' );
+
+    my $banned = `fail2ban-client get sshd banip 2>&1`;
+    unlike( $banned, qr/127[.]0[.]0[.]1/, 'and an address of ours is never banned for it' ) or diag $banned;
+};
+
 # The fragments queue a restart each, and the postrun runs them one after the
 # other.  The second stops the server that the first started, which works only
 # when the first waited for the server to answer.
