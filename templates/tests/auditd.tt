@@ -23,4 +23,12 @@ my $loaded = `auditctl -l 2>&1`;
 like($loaded, qr{\Q[% install_dir %]/[% domain %]\E}, 'the domain rule is loaded')
     or diag $loaded;
 
+[% INCLUDE "files/root_owned.test.tt" WITH path = "/etc/audit/rules.d/global.rules", mode = "0640" %]
+[% INCLUDE "files/root_owned.test.tt" WITH path = "/etc/audit/rules.d/" _ domain _ ".rules", mode = "0640" %]
+
+# augenrules reads every file of rules.d.  No change means that the rules it
+# would build from them are the rules that it loaded.
+my $check = `augenrules --check 2>&1`;
+like($check, qr/No change/, 'augenrules finds nothing in rules.d that it has not loaded') or diag $check;
+
 done_testing();

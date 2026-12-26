@@ -6,5 +6,11 @@ use Test::More;
 my $snapd = `dpkg -l snapd 2>/dev/null | grep '^ii'`;
 is($snapd, '', 'snapd is not installed');
 ok(-f '/etc/apt/preferences.d/nosnap.pref', 'nosnap apt preference exists');
+[% INCLUDE "files/root_owned.test.tt" WITH path = "/etc/apt/preferences.d/nosnap.pref", mode = "0644" %]
+
+# apt run by an account other than root skips a preference that it cannot
+# read, and says nothing.  Then it offers snapd again.
+my $policy = `sudo -u nobody apt-cache policy snapd 2>&1`;
+like($policy, qr/Candidate:\s+\(none\)/, 'and apt run by another account offers no snapd') or diag $policy;
 
 done_testing();

@@ -13,6 +13,7 @@ my $check = `fail2ban-client -t 2>&1`;
 like($check, qr/OK/i, 'fail2ban accepts its configuration') or diag $check;
 
 ok(-f '/etc/fail2ban/jail.d/[% domain %].conf', 'the jails of this domain are installed');
+[% INCLUDE "files/root_owned.test.tt" WITH path = "/etc/fail2ban/jail.d/" _ domain _ ".conf", mode = "0644" %]
 
 # fail2ban does not start a jail whose log is missing, and says so only in its
 # own log.  So ask it which jails it runs.
