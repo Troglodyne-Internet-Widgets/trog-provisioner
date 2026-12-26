@@ -161,6 +161,45 @@ empty one.  At the end of the target of each domain, after the mail store is
 restored, the build runs the training one time.  An account that moved here
 scores with Bayes from its first message.
 
+=head3 Viruses
+
+amavis asks clamd about each message that comes in from outside, and only
+about those.  A message with a virus is discarded, as
+C<$final_virus_destiny> says, and amavis keeps a copy in
+F</var/lib/amavis/virusmails>.  The package of amavis turns the check off for
+all mail, and the recipe turns it back on.
+
+Which mail is inbound is decided by where it comes in, not by what it says.
+postfix gives the mail of port 25 to amavis on 10024.  It gives the mail of the
+submission ports, 587, 465 and the proxied submission port, and the mail of
+C<sendmail> on this guest, to 10026.  amavis takes 10026 with the policy bank
+C<ORIGINATING>, which does not scan for viruses.  C<sendmail> goes there by its
+service, C<pickup>, because postfix knows no address of a client for it, so
+amavis cannot tell it by the client.  A client of C<@mynetworks> on 10024 gets
+the policy bank C<MYNETS>, which does not scan either.  That client is this
+guest: an application that sends with SMTP to port 25.  Behind a mail relay,
+the mail from the internet comes in on port 25 from the relay, which is not in
+C<@mynetworks>, so it is scanned.  SpamAssassin scores the mail of every path,
+as before.
+
+clamd runs as C<clamav>, and reads the files that amavis writes for it, which
+are readable by the C<amavis> group.  So the build puts C<clamav> in that
+group, as F<15-av_scanners> of the package of amavis says.
+
+The package C<clamav-freshclam> does not enable its unit for systemd.  Its
+postinst runs C<update-rc.d>, which makes only the links of the SysV script,
+and systemd runs the unit of the same name instead.  So freshclam ran once, as
+cloud-init installed it, and never again after the reboot of first boot.  The
+build enables C<clamav-freshclam> and C<clamav-daemon> itself, and updates the
+database once, so that clamd has one to start with.  freshclam then tells
+clamd to load each update, through F</etc/clamav/clamd.conf>, which
+C<clamav-daemon> brings.  freshclam needs port 443, which the C<APT> profile of
+L<Provisioner::Recipe::ufw> opens for every guest.
+
+clamd holds the whole database in memory, more than a gigabyte.  While it loads
+an update, it holds the old database and the new one.  freshclam loads each
+update once to test it, too.
+
 =head3 Asking blocklists from this guest
 
 SpamAssassin asks DNS blocklists about the address of the sender.  A large
@@ -761,8 +800,8 @@ sub machine_wide {
 The ports of postfix: SMTP on 25, and submission on 465 over TLS and on 587,
 on every address, and the return from amavis on 10025, on 127.0.0.1.  The
 ports of dovecot, on every address: POP3 on 110 and 995, IMAP on 143 and 993.
-C<postgrey> on 10023, on 127.0.0.1.  amavis on 10024 and C<spamd> on 783, both
-on 127.0.0.1 and on ::1.  The C<proxied_ports>, on every address, which the
+C<postgrey> on 10023, on 127.0.0.1.  amavis on 10024 and 10026, and C<spamd> on
+783, each on 127.0.0.1 and on ::1.  The C<proxied_ports>, on every address, which the
 firewall closes to all but the mail relays.
 
 ManageSieve on 4190, on 127.0.0.1, and on ::1 unless C<ipv6> is off.  A claim
@@ -781,7 +820,7 @@ sub listens {
         qw{25 465 587 110 995 143 993 127.0.0.1:10025 127.0.0.1:10023 127.0.0.1:4190},
         ( ( $opts{ipv6} // 1 ) ? '[::1]:4190' : () ),
         ( sort { $a <=> $b } values %{ { $self->proxied_ports } } ),
-        map { ( "127.0.0.1:$_", "[::1]:$_" ) } 10024, 783
+        map { ( "127.0.0.1:$_", "[::1]:$_" ) } 10024, 10026, 783
     );
 }
 

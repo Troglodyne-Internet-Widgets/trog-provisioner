@@ -508,6 +508,166 @@ SKIP: {
     is($filter, 'smtp-amavis:[127.0.0.1]:10024', 'postfix filters mail through amavis alone') or diag $filter;
 }
 
+# Viruses.  amavis asks clamd about the mail of port 25, which postfix gives to
+# 10024, and about no other.  Provisioner::Recipe::mail has the whole account,
+# under Viruses.
+subtest 'clamd and freshclam run, and survive a reboot' => sub {
+    foreach my $unit (qw{clamav-daemon clamav-freshclam}) {
+        my $enabled = `systemctl is-enabled $unit 2>&1`;
+        chomp $enabled;
+        is( $enabled, 'enabled', "$unit is enabled, so it starts after a reboot" );
+        my $active = `systemctl is-active $unit 2>&1`;
+        chomp $active;
+        is( $active, 'active', 'and running' );
+    }
+
+    my ($groups) = ( getgrnam('amavis') )[3];
+    like( $groups // '', qr/(?:\A|[ ])clamav(?:[ ]|\z)/, 'clamav is in the amavis group, so clamd reads the files that amavis writes' );
+
+    # clamd loads its database when it starts, which takes a while after the
+    # restart that the build queued.
+    require IO::Socket::UNIX;
+    my $pong = '';
+    foreach ( 1 .. 300 ) {
+        my $sock = IO::Socket::UNIX->new( Peer => '/var/run/clamav/clamd.ctl' );
+        if ($sock) {
+            print {$sock} "PING\n";
+            $pong = <$sock> // '';
+            close $sock;
+            last if $pong =~ m/PONG/;
+        }
+        sleep 1;
+    }
+    like( $pong, qr/\APONG\b/, 'clamd answers PONG on its socket' );
+
+    my $journal = `journalctl -u clamav-freshclam -b --no-pager -o cat 2>&1`;
+    unlike( $journal, qr/NotifyClamd: Can't find or parse configuration file/, 'freshclam finds the configuration of clamd, to tell it of an update' ) or diag $journal;
+};
+
+{
+    require IO::Socket::IP;
+    require POSIX;
+
+    # One SMTP session with amavis, as postfix holds one: XFORWARD gives the
+    # address of the client that postfix took the message from.  Returns the
+    # reply to the end of the data.
+    my $amavis = sub {
+        my (%m) = @_;
+        my $sock = IO::Socket::IP->new( PeerHost => '127.0.0.1', PeerPort => $m{port}, Timeout => 10 ) or return "no connection: $@";
+        $sock->timeout(120);
+        my $reply = sub {
+            my $text = '';
+            while ( my $line = <$sock> ) {
+                $text .= $line;
+                last if $line =~ m/^\d{3} /;
+            }
+            return $text;
+        };
+        my $last = $reply->();
+        foreach my $command ( 'EHLO probe.test.test', "XFORWARD ADDR=$m{client} NAME=[UNAVAILABLE]", 'MAIL FROM:<someone@nosuch.test.test>', "RCPT TO:<$m{to}>", 'DATA' ) {
+            print {$sock} "$command\r\n";
+            $last = $reply->();
+            return "$command: $last" unless $last =~ m/^[23]\d\d /m;
+        }
+        ( my $data = $m{message} ) =~ s/\n/\r\n/g;
+        print {$sock} "$data\r\n.\r\n";
+        $last = $reply->();
+        print {$sock} "QUIT\r\n";
+        close $sock;
+        return $last;
+    };
+
+    # The test file of EICAR, as an attachment.  It is base64 here, so that this
+    # file is not itself a test virus.
+    my $message = sub {
+        my ( $subject, $id, $attachment ) = @_;
+        return "From: someone\@nosuch.test.test\nTo: catchall\@[% domain %]\nSubject: $subject\nMessage-ID: <$id\@probe.test.test>\nDate: " . POSIX::strftime( '%a, %d %b %Y %H:%M:%S +0000', gmtime ) . "\n"
+          . "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=probe\n\n--probe\nContent-Type: text/plain\n\nprobe\n"
+          . "--probe\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=probe.txt\nContent-Transfer-Encoding: base64\n\n$attachment\n--probe--\n";
+    };
+    my $eicar = 'WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=';
+    my $clean = 'bm90aGluZyB0byBzZWUgaGVyZQo=';
+    my $to    = 'catchall@[% domain %]';
+
+    my $arrived = sub {
+        my ( $subject, $tries ) = @_;
+        my $found = '';
+        foreach ( 1 .. $tries ) {
+            $found = `doveadm search -u '$to' mailbox INBOX subject '$subject' 2>&1`;
+            last if $found =~ m/\S/;
+            sleep 1;
+        }
+        return $found =~ m/\S/;
+    };
+    my $logged = sub {
+        my ($id)   = @_;
+        my $needle = "<$id\@probe.test.test>";
+        my $log    = '';
+        foreach ( 1 .. 30 ) {
+            ($log) = grep { index( $_, $needle ) >= 0 } split m/\n/, `journalctl -t amavis --since '-10min' --no-pager -o cat 2>&1`;
+            last if $log;
+            sleep 1;
+        }
+        return $log // '';
+    };
+
+    subtest 'inbound mail is scanned: a virus is discarded, and a clean message is delivered' => sub {
+        my $subject = "virus probe of the guest tests $$";
+        my $id      = "virus-in-$$";
+        my $said    = $amavis->( port => 10024, client => '203.0.113.9', to => $to, message => $message->( $subject, $id, $eicar ) );
+        like( $said, qr/^250 [^\n]*discarded[^\n]*INFECTED/m, 'amavis discards a message from outside with the EICAR test file attached, as final_virus_destiny says' ) or diag $said;
+        my $log = $logged->($id);
+        like( $log, qr/\bBlocked INFECTED \(Eicar/, 'and logs that it blocked it as infected' ) or diag $log;
+
+        my $clean_subject = "clean probe of the guest tests $$";
+        $said = $amavis->( port => 10024, client => '203.0.113.9', to => $to, message => $message->( $clean_subject, "clean-in-$$", $clean ) );
+        like( $said, qr/^250 /m, 'amavis takes a clean message from outside' ) or diag $said;
+        ok( $arrived->( $clean_subject, 60 ), 'which reaches the mailbox' );
+        ok( !$arrived->( $subject, 1 ), 'and the virus does not' );
+        $log = $logged->("clean-in-$$");
+        like( $log, qr/\bPassed CLEAN\b/, 'amavis logs the clean message as clean' ) or diag $log;
+        system( 'doveadm', 'expunge', '-u', $to, 'mailbox', 'INBOX', 'subject', $_ ) foreach $subject, $clean_subject;
+    };
+
+    subtest 'outbound mail is not scanned' => sub {
+        my $master = `postconf -M submission/inet smtps/inet [% proxied_ports.submissions %]/inet pickup/unix 2>&1`;
+        my @submission = grep { m/\S/ } split m/\n/, $master;
+        is( scalar @submission, 4, 'postfix has the three submission services and pickup, which takes the mail of sendmail' ) or diag $master;
+        like( $_, qr/content_filter=smtp-amavis:\[127[.]0[.]0[.]1\]:10026/, 'and gives the mail of each to the port of amavis for outbound mail' ) foreach @submission;
+        my $smtp = `postconf -M smtp/inet 2>&1`;
+        unlike( $smtp, qr/content_filter/, 'and port 25 to the default, 10024' ) or diag $smtp;
+
+        my $subject = "outbound virus probe of the guest tests $$";
+        my $id      = "virus-out-$$";
+        my $said    = $amavis->( port => 10026, client => '203.0.113.9', to => $to, message => $message->( $subject, $id, $eicar ) );
+        like( $said, qr/^250 /m, 'amavis takes the EICAR test file from a client that logged in to submit it' ) or diag $said;
+        ok( $arrived->( $subject, 60 ), 'and delivers it, because it did not scan it' );
+        my $log = $logged->($id);
+        like( $log, qr/\bPassed CLEAN\b.*\bORIGINATING\b/, 'amavis logs the message as passed under the policy bank ORIGINATING' ) or diag $log;
+        system( 'doveadm', 'expunge', '-u', $to, 'mailbox', 'INBOX', 'subject', $subject );
+
+        # The sendmail of this guest, which postfix gives to 10026 from pickup.
+        my $local_subject = "local virus probe of the guest tests $$";
+        open( my $mail, '|-', '/usr/sbin/sendmail', '-oi', '-f', 'postmaster@[% domain %]', $to ) or die "sendmail: $!";
+        print {$mail} $message->( $local_subject, "virus-local-$$", $eicar ) =~ s/^From: [^\n]*/From: postmaster\@[% domain %]/r;
+        close($mail) or die "sendmail exited $?";
+        ok( $arrived->( $local_subject, 60 ), 'the EICAR test file from the sendmail of this guest is delivered, because it is not scanned' );
+        $log = $logged->("virus-local-$$");
+        like( $log, qr/\bPassed CLEAN\b.*\bORIGINATING\b/, 'amavis logs it as passed under the policy bank ORIGINATING' ) or diag $log;
+        system( 'doveadm', 'expunge', '-u', $to, 'mailbox', 'INBOX', 'subject', $local_subject );
+
+        # An application on this guest that sends with SMTP to port 25, which
+        # postfix gives to 10024 with the address of this guest as the client.
+        my $app_subject = "application virus probe of the guest tests $$";
+        $said = $amavis->( port => 10024, client => '127.0.0.1', to => $to, message => $message->( $app_subject, "virus-app-$$", $eicar ) );
+        like( $said, qr/^250 /m, 'amavis takes the EICAR test file from a client on this guest' ) or diag $said;
+        ok( $arrived->( $app_subject, 60 ), 'and delivers it, because it did not scan it' );
+        $log = $logged->("virus-app-$$");
+        like( $log, qr/\bPassed CLEAN\b.*\bMYNETS\b/, 'amavis logs it as passed under the policy bank MYNETS' ) or diag $log;
+        system( 'doveadm', 'expunge', '-u', $to, 'mailbox', 'INBOX', 'subject', $app_subject );
+    };
+}
+
 # opendmarc checks SPF itself.  milterprobe gives it a message as a client
 # would, from an address that the test chooses, and the test reads what
 # opendmarc concluded.  An SMTP session from here would stop at the reverse DNS
