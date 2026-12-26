@@ -128,6 +128,9 @@ large senders a bonus, spam included.
 The package leaves C<spamassassin-maintenance.timer> off, so C<sa-update> never
 ran and the guest scored with the rules of the package.  The build enables the
 timer and runs C<sa-update> one time, so that a new guest does not wait a day.
+That run is as C<debian-spamd>, as the timer runs it, because the first run
+makes the directory of the rules, and the timer cannot write to one that root
+owns.
 amavis loads the rules when it starts.  So a drop-in of
 C<spamassassin-maintenance.service> restarts amavis after a run that changed a
 file of the rules.
