@@ -1,0 +1,4 @@
+[%# How long the server remembers a ban, which is how long an address counts
+    as a repeat offender.  See Repeat offenders in Provisioner::Recipe::fail2ban. -%]
+[Definition]
+dbpurgeage = [% escalation.forget_after %]

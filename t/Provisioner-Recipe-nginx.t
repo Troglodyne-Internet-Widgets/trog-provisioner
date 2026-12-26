@@ -250,10 +250,13 @@ subtest 'the jails of a domain with a relay ban through it' => sub {
     my %public = ( %VPN, sites => ['web.test.test'], public_names => publics( 'web.test.test' => 'web.test.test' ) );
     my $opts   = enriched( %public, relay => 'relay.test.test' );
     is( $opts->{relay_address}, '10.8.0.197', 'the guest reaches the relay at its address in the tunnel' );
-    is_deeply( $opts->{relay_jails}, [qw{nginx-botsearch nginx-http-auth}], 'and every jail of nginx bans through it' );
+    is_deeply( $opts->{relay_jails}, [qw{nginx-botsearch nginx-http-auth nginx-secret-probe}], 'and every jail of nginx bans through it' );
+
+    $opts = enriched( %public, relay => 'relay.test.test', limits => { requests => 10 } );
+    is_deeply( $opts->{relay_jails}, [qw{nginx-botsearch nginx-http-auth nginx-limit-req-web.test.test nginx-secret-probe}], 'the jail of the limit of requests too, when there is one' );
 
     $opts = enriched( %public, relay => 'relay.test.test', proxied_jails => [qw{roundcube-auth nginx-http-auth}] );
-    is_deeply( $opts->{relay_jails}, [qw{nginx-botsearch nginx-http-auth roundcube-auth}], 'so does a jail that another recipe hands over, once each' );
+    is_deeply( $opts->{relay_jails}, [qw{nginx-botsearch nginx-http-auth nginx-secret-probe roundcube-auth}], 'so does a jail that another recipe hands over, once each' );
 
     $opts = enriched(%public);
     ok( !exists $opts->{relay_address}, 'a domain with no relay bans through none' );

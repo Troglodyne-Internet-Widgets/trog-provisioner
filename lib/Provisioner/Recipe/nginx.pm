@@ -357,6 +357,35 @@ blocks includes.  The counters of C<connections> and C<requests> are in
 F</etc/nginx/conf.d/limits-DOMAIN.conf>, because nginx declares them only at
 the level of C<http>.
 
+=head2 Jails for scanners
+
+Two jails of this recipe ban the scanners that probe every site on the
+internet.  Like every jail of this recipe, each bans through the relay as well,
+when there is one.  See L</Bans through the relay>.
+
+C<nginx-secret-probe> reads the access log, and bans an address after 3
+requests within 10 minutes for a path that only a scanner asks for, that nginx
+or the application refused with a status of 400 to 499.  The ban lasts a day.
+Such a path is a file whose name starts with a dot, other than
+F<.well-known>, such as F<.env> or F<.git/config>; F<phpinfo.php> and its
+copies; F<wp-config.php> and its copies; F<config.json>, F<config.env> and
+names that end in them, such as F<firebase-config.json>; a JSON or env file
+whose name has F<service-account>, F<credentials> or F<secrets> in it;
+F<error.log>, F<errors.log> and F<debug.log>; and the
+paths of the dev server of C<vite>, such as F</@fs/>.  An ordinary miss, such as a
+F<robots.txt> or a F<favicon.ico> that the vhost does not have, bans nobody, nor
+does a path that the vhost serves.
+
+C<nginx-limit-req-DOMAIN> runs when C<limits> sets C<requests>.  It reads the
+error log, and bans an address that the limit of the domain refused
+C<limits.ban.maxretry> times within C<limits.ban.findtime> seconds, with the
+filter C<nginx-limit-req> that fail2ban ships, for the zone of the domain
+alone.  A domain that serves files to download, through
+L<Provisioner::Recipe::nginxdirindex> or L<Provisioner::Recipe::aptmirror>,
+gets a far higher C<maxretry>, because a download manager opens many
+connections at once and is refused often.  C<limits.ban.enabled> turns the
+jail off.
+
 =cut
 
 sub rate_limits {
@@ -395,22 +424,93 @@ sub proxy_ports {
 our $OWN_RELAY_ADDRESS = '127.0.0.1';
 our $OWN_RELAY_FROM    = "$OWN_RELAY_ADDRESS/32";
 
-=head2 $recipe->jails()
+=head2 $recipe->jails(%opts)
 
 The jails that fail2ban ships for nginx: failed basic authentication, and
-requests for the paths that bots probe.  Both read the error log of nginx, so
-both read the file and not the journal.
+requests for the paths that bots probe.  Then two of our own, which
+L</Jails for scanners> describes: C<nginx-secret-probe>, and
+C<nginx-limit-req-DOMAIN> when C<limits> sets C<requests>.  Each reads a log
+file of nginx, and not the journal.
+
+This runs before validation, from C<required_recipes>, so it reads C<%opts>
+with the defaults of the schema itself.
+
+=over 4
+
+=item opts - HASH - the configuration of the recipe, with C<domain> and C<modules>
+
+=back
 
 Returns a map from the name of each jail to its settings, as a list of pairs.
 
-    my %jails = $recipe->jails();
+    my %jails = $recipe->jails( domain => 'test.test', limits => { requests => 10 } );
 
 =cut
 
+# A request for a path that only a scanner asks for, which nginx or the
+# application refused with a 4xx: a dot file other than .well-known, phpinfo,
+# wp-config, a JSON or env file of credentials or of configuration, an error
+# log, or a path of the vite dev server.  A range and not a POSIX class, because fail2ban reads it with
+# the re of python.  The datepattern cuts the time out from between the
+# brackets.
+our $PROBED_PATH = join(
+    q{|},
+    '[.](?!well-known(?:/|$))[^/" ?]+',
+    '[^/" ?]*phpinfo[^/" ?]*',
+    'wp-config[^/" ?]*',
+    '[^/" ?]*(?:service-account|credentials|secrets?)[^/" ?]*[.](?:json|env)',
+    '(?:[^/" ?]*[-_])?config[.](?:json|env)[^/" ?]*',
+    '(?:errors?|debug)[.]log',
+    '@(?:fs|vite|id)',
+);
+our $PROBE_FAILREGEX = qq{^<HOST> \\S+ \\S+ \\[[^\\]]*\\] "[A-Z]+ (?:[^" ?]*/)?(?:$PROBED_PATH)(?:[/?][^" ]*)? HTTP/[0-9.]+" 4[0-9][0-9] };
+
+# The defaults of limits.ban, which jails reads before validation.
+our %LIMIT_REQ_BAN = ( enabled => 1, findtime => 600 );
+
+# maxretry of the jail of limits.ban, on a vhost of an application and on one
+# that serves files to download.
+our %LIMIT_REQ_MAXRETRY = ( application => 10, files => 200 );
+
+# The recipes whose vhost serves files to download.
+our @FILE_VHOSTS = qw{nginxdirindex aptmirror};
+
 sub jails {
+    my ( $self, %opts ) = @_;
+
+    my $limits = $opts{limits} // {};
+    my %ban    = ( %LIMIT_REQ_BAN, %{ $limits->{ban} // {} } );
+    my %limit_req;
+    if ( defined $opts{domain} && $limits->{requests} && $ban{enabled} ) {
+        my %modules = map { $_ => 1 } @{ $opts{modules} // [] };
+        my $kind    = ( List::Util::any { $modules{$_} } @FILE_VHOSTS ) ? 'files' : 'application';
+        my $zone    = "req_$opts{domain}" =~ s/[.]/\\./gr;
+        %limit_req = (
+            "nginx-limit-req-$opts{domain}" => {
+                backend  => 'auto',
+                filter   => qq{nginx-limit-req[ngx_limit_req_zones="$zone"]},
+                logpath  => '/var/log/nginx/error.log',
+                port     => 'http,https',
+                maxretry => $ban{maxretry} // $LIMIT_REQ_MAXRETRY{$kind},
+                findtime => $ban{findtime},
+            },
+        );
+    }
+
     return (
-        'nginx-http-auth' => { backend => 'auto' },
-        'nginx-botsearch' => { backend => 'auto' },
+        'nginx-http-auth'    => { backend => 'auto' },
+        'nginx-botsearch'    => { backend => 'auto' },
+        'nginx-secret-probe' => {
+            backend   => 'auto',
+            filter    => q{},
+            logpath   => '/var/log/nginx/access.log',
+            port      => 'http,https',
+            failregex => $PROBE_FAILREGEX,
+            maxretry  => 3,
+            findtime  => 600,
+            bantime   => 86_400,
+        },
+        %limit_req,
     );
 }
 
@@ -619,6 +719,30 @@ sub args {
                         type        => 'integer',
                         minimum     => 1,
                         description => 'How many requests one client address can make at once above requests before it gets 429.  They are served at once, not delayed.  Read only with requests.',
+                    },
+                    ban => {
+                        type                 => 'object',
+                        additionalProperties => 0,
+                        default              => {},
+                        description          => 'The jail that bans a client address that requests keeps refusing.  Read only with requests.  See "Jails for scanners".',
+                        properties           => {
+                            enabled => {
+                                type        => 'boolean',
+                                default     => $LIMIT_REQ_BAN{enabled},
+                                description => 'Whether the jail runs.',
+                            },
+                            maxretry => {
+                                type        => 'integer',
+                                minimum     => 1,
+                                description => "How many requests that requests refused within findtime ban the address.  $LIMIT_REQ_MAXRETRY{application} by default, and $LIMIT_REQ_MAXRETRY{files} when the vhost of the domain serves files to download, from " . join( ' or ', @FILE_VHOSTS ) . '.',
+                            },
+                            findtime => {
+                                type        => 'integer',
+                                minimum     => 1,
+                                default     => $LIMIT_REQ_BAN{findtime},
+                                description => 'The window of maxretry, in seconds.',
+                            },
+                        },
                     },
                 },
             },

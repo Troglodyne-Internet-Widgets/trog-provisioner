@@ -1,0 +1,16 @@
+[%# What every jail on the machine inherits, from the global fragment.
+    Provisioner::Recipe::fail2ban has the whole account: Addresses that are
+    never banned, Repeat offenders and The sshd jail.  Ban through ufw, which
+    holds the rate limits too, and not through the nftables that Ubuntu sets in
+    jail.d/defaults-debian.conf.  jail.d is read in order, so this name comes
+    after that one. -%]
+[DEFAULT]
+banaction = ufw
+banaction_allports = ufw
+ignoreip = [% ignore_networks.join(' ') %]
+bantime.increment = true
+bantime.factor = [% escalation.factor %]
+bantime.maxtime = [% escalation.maxtime %]
+
+[sshd]
+mode = aggressive

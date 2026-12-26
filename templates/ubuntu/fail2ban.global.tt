@@ -1,7 +1,7 @@
-[%# Ban through ufw, which holds the rate limits too, and not through the
-    nftables that Ubuntu sets in jail.d/defaults-debian.conf.  jail.d is read
-    in order, so this name comes after that one. -%]
-printf '[DEFAULT]\nbanaction = ufw\nbanaction_allports = ufw\n' > /etc/fail2ban/jail.d/trog-provisioner.conf
+[%# The defaults of every jail, and how long the server remembers a ban.
+    Provisioner::Recipe::fail2ban has the whole account. -%]
+install -o root -g root -m 0644 fail2ban-defaults.conf /etc/fail2ban/jail.d/trog-provisioner.conf
+install -o root -g root -m 0644 fail2ban-server.conf /etc/fail2ban/fail2ban.d/trog-provisioner.conf
 [%# Before the restarts, so that each one waits for the server. -%]
 install -d -o root -g root -m 0755 /etc/systemd/system/fail2ban.service.d
 install -o root -g root -m 0644 fail2ban-ready.dropin.conf /etc/systemd/system/fail2ban.service.d/20-ready.conf

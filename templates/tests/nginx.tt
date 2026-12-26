@@ -242,4 +242,94 @@ subtest 'one client past requests and burst gets 429' => sub {
     is_deeply( \@protocols, ['TLSv1.2 TLSv1.3'], 'nginx speaks TLS 1.2 and 1.3, and nothing older' ) or diag explain \@protocols;
 }
 
+# The jails for scanners.  See Jails for scanners in Provisioner::Recipe::nginx.
+# The test reads the options of each jail from the file of the jails of the
+# domain, and asks fail2ban-regex about lines that nginx wrote just now.
+sub jail_option {
+    my ( $jail, $option ) = @_;
+    my $file = do { local ( @ARGV, $/ ) = '/etc/fail2ban/jail.d/[% domain %].conf'; <> } // '';
+    my ($section) = $file =~ m/^\[\Q$jail\E\]\n(.*?)(?:^\[|\z)/ms;
+    my ($value)   = ( $section // '' ) =~ m/^\Q$option\E[ ]=[ ](.*)$/m;
+    return $value;
+}
+
+# Each request, on its own connection, to the vhost named by $host, with
+# $agent as its user agent.  Returns how many nginx answered.
+sub fetch {
+    my ( $host, $agent, @paths ) = @_;
+    require IO::Socket::INET;
+    my $answered = 0;
+    foreach my $path (@paths) {
+        my $sock = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 80, Proto => 'tcp', Timeout => 10 ) or next;
+        print $sock "GET $path HTTP/1.0\r\nHost: $host\r\nUser-Agent: $agent\r\n\r\n";
+        $answered++ if defined <$sock>;
+        1 while <$sock>;
+        close($sock);
+    }
+    return $answered;
+}
+
+# Writes the lines of $log that hold $marker to a file, and returns what
+# fail2ban-regex says of them with $filter: the lines and the matches.
+sub regex_counts {
+    my ( $log, $marker, $filter ) = @_;
+    my $sample = "/tmp/fail2ban-sample-$$.log";
+    open( my $in,  '<', $log )    or return;
+    open( my $out, '>', $sample ) or return;
+    print {$out} grep { index( $_, $marker ) >= 0 } <$in>;
+    close($out);
+    close($in);
+    my $said = `fail2ban-regex $sample '$filter' 2>&1`;
+    unlink $sample;
+    my ( $lines, $matched ) = $said =~ m/^Lines:[ ](\d+)[ ]lines,[ ]\d+[ ]ignored,[ ](\d+)[ ]matched/m;
+    return ( $lines, $matched, $said );
+}
+
+subtest 'the jail for probes of secrets counts a probe, and not an ordinary miss' => sub {
+    my $failregex = jail_option( 'nginx-secret-probe', 'failregex' );
+    ok( $failregex, 'the jail is in the file of the jails of the domain' ) or return;
+    my $filter = "/tmp/fail2ban-probe-$$.conf";
+    open( my $fh, '>', $filter ) or return;
+    print {$fh} "[Definition]\nfailregex = $failregex\n";
+    close($fh);
+
+    # A Host that no server block names goes to the default site of Ubuntu,
+    # which keeps the access log of the http block.
+    my $marker = "probe-check-$$-" . time;
+    my @probes = qw{/.env /.git/config /phpinfo.php /config.json /@fs/etc/passwd};
+    my @misses = qw{/robots.txt /favicon.ico /llms.txt /.well-known/no-such-thing};
+    is( fetch( 'nosuch.test.test', $marker, @probes, @misses ), @probes + @misses, 'nginx answers each request' );
+
+    my ( $lines, $matched, $said ) = regex_counts( '/var/log/nginx/access.log', $marker, $filter );
+    unlink $filter;
+    is( $lines,   @probes + @misses, 'and logs each one' ) or diag $said;
+    is( $matched, scalar(@probes),   'the probes match, and the misses of robots.txt, favicon.ico, llms.txt and .well-known do not' ) or diag $said;
+};
+[% IF limits.requests -%]
+
+subtest 'the jail of the limit of requests counts the refusals of the zone of the domain' => sub {
+    my $filter = jail_option( 'nginx-limit-req-[% domain %]', 'filter' );
+    ok( $filter, 'the jail is in the file of the jails of the domain' ) or return;
+
+    # More at once than the limit and its burst let through.
+    my $marker = "limit-check-$$-" . time;
+    fetch( '[% domain %]', $marker, ('/') x ( 3 * ( [% limits.requests %] + [% IF limits.burst %][% limits.burst %][% ELSE %]0[% END %] ) + 10 ) );
+
+    # The error log names the request, but not the user agent.
+    my ( $lines, $matched, $said ) = regex_counts( '/var/log/nginx/error.log', 'zone "req_[% domain %]"', $filter );
+    ok( $lines, 'nginx refused some of them, in the zone of the domain' ) or diag $said;
+    is( $matched, $lines, 'and the jail counts each refusal' ) or diag $said;
+
+    # The guest tests after this one fetch from the vhost too, so wait until the
+    # limit lets a request through again.
+    my $through = 0;
+    for ( 1 .. 30 ) {
+        my $status = `curl -s --max-time 10 -o /dev/null -w '%{http_code}' -H 'Host: [% domain %]' http://127.0.0.1/`;
+        last if $through = $status ne '429';
+        sleep 1;
+    }
+    ok( $through, 'and the limit lets a request through again afterwards' );
+};
+[% END -%]
+
 done_testing();
