@@ -70,6 +70,28 @@ subtest 'nginx sends its access log to syslog too' => sub {
     }
     like( $journal, qr/\Q$marker\E/, 'the request is in the journal, tagged nginx_access' ) or diag $journal;
 };
+
+subtest 'nginx still writes its errors to the file that the jails read' => sub {
+    require IO::Socket::INET;
+
+    # A body larger than client_max_body_size is an error that nginx logs at
+    # the level error, with the request line, whatever the site serves.  It
+    # refuses on the header alone, so no body is sent.
+    my $marker = "errorlog-check-$$-" . time;
+    my $sock   = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 80, Proto => 'tcp', Timeout => 10 );
+    ok( $sock, 'nginx answers on port 80' ) or return;
+    print $sock "POST /$marker HTTP/1.0\r\nHost: nosuch.test.test\r\nContent-Length: 1099511627776\r\n\r\n";
+    1 while <$sock>;
+    close($sock);
+
+    my $log = '';
+    for ( 1 .. 5 ) {
+        $log = do { local ( @ARGV, $/ ) = '/var/log/nginx/error.log'; <> } // '';
+        last if $log =~ m/\Q$marker\E/;
+        sleep 1;
+    }
+    like( $log, qr/too large body.*\Q$marker\E/, 'the error is in /var/log/nginx/error.log' ) or diag substr( $log, -2000 );
+};
 [% END -%]
 [% IF proxied -%]
 
