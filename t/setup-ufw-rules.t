@@ -55,7 +55,7 @@ subtest '--dry-run' => sub {
     ok( scalar @$calls, 'ufw is asked to change something' );
     is_deeply( [ grep { !m/^--dry-run[ ]/ } @$calls ], [], 'and every one of those commands is a dry run' );
     ok( ( grep { m/^--dry-run[ ]--force[ ]delete[ ]limit[ ]in[ ]OpenSSH$/ } @$calls ), 'the limit a profile carries is not deleted' );
-    ok( ( grep { m/^--dry-run[ ]allow[ ]in[ ]67:68\/udp$/ } @$calls ),                 'and DHCP is not allowed' );
+    ok( ( grep { m/^--dry-run[ ]allow[ ]out[ ]67:68\/udp$/ } @$calls ),                'and DHCP is not allowed' );
 };
 
 subtest 'without --dry-run' => sub {
@@ -73,11 +73,9 @@ subtest 'without --dry-run' => sub {
             'default deny incoming',
             ( map { ( "allow out $_", "allow in $_" ) } qw{OpenSSH proxied outbound} ),
             'allow out 67:68/udp',
-            'allow in 67:68/udp',
             'allow out 546:547/udp',
-            'allow in 546:547/udp',
         ],
-        'the rules are the defaults, each profile, and DHCP, and no range of ports, because ufw lets the replies to a connection of the guest in without one'
+        'the rules are the defaults, each profile, and DHCP out, and no range of ports in, because ufw lets the replies to a connection of the guest in without one'
     ) or diag explain $calls;
 };
 

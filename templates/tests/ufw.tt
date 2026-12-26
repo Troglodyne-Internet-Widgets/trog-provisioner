@@ -41,6 +41,25 @@ else {
         or diag `timedatectl show-timesync 2>&1`;
 }
 
+# The guest renews its leases through ufw, which lets nothing of DHCP in.
+# setup-ufw-rules says why the answer needs no rule.  A renewal sets the
+# lifetime of the address back to the whole lease, so a lifetime that grows is
+# an answer that came in.
+foreach my $line (split m/\n/, `ip -4 -o addr show dynamic 2>/dev/null`) {
+    my ($nic, $address, $before) = $line =~ m/^\d+:\s+(\S+)\s+inet\s+(\S+).*\bvalid_lft\s+(\d+)sec/ or next;
+    sleep 2;
+    system('networkctl', 'renew', $nic);
+    my $after = 0;
+    foreach my $try (1 .. 20) {
+        ($after) = `ip -4 -o addr show dev $nic dynamic 2>/dev/null` =~ m/\Q$address\E.*\bvalid_lft\s+(\d+)sec/;
+        last if ($after // 0) > $before;
+        sleep 1;
+    }
+    cmp_ok($after // 0, '>', $before, "$nic renews the lease of $address through ufw");
+}
+my $added = `ufw show added 2>/dev/null`;
+unlike($added, qr{^ufw[ ]allow[ ](?:in[ ])?(?:67:68|546:547)/udp$}m, 'and nothing of DHCP is let in') or diag $added;
+
 my $ufw_status = `ufw status 2>/dev/null | head -1`;
 chomp $ufw_status;
 like($ufw_status, qr/active/i, 'ufw is active');

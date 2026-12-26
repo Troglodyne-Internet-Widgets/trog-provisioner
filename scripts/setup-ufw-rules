@@ -29,9 +29,18 @@ answer only some hosts, such as a port that believes the address in a PROXY
 header, or when it only connects out on the port.  A profile without a file is
 allowed in from anywhere.
 
-No rule opens a range of ports.  ufw is stateful, so the reply to a connection
-that the guest opened comes back through the RELATED,ESTABLISHED accept of
-F<before.rules>, whatever the local port of that connection.  A port rule
+The guest is a DHCP client, so it may send to the servers of DHCP, on 67/udp
+and on 547/udp for IPv6.  It does not let DHCP in.  It runs no DHCP server, and
+a client needs no rule for the answers.  Before it has an address, the client
+of systemd-networkd sends and receives on a packet socket, which takes the
+frame before netfilter sees it.  A renewal is a packet to the server that had
+the lease, and the RELATED,ESTABLISHED accept of F<before.rules> lets its
+answer in.  The F<before.rules> of ufw also accepts an answer from port 67 to
+port 68, and for IPv6 one from 547 to 546 between link-local addresses.
+
+No other rule opens a range of ports.  ufw is stateful, so the reply to a
+connection that the guest opened comes back through the RELATED,ESTABLISHED
+accept of F<before.rules>, whatever the local port of that connection.  A port rule
 matches the destination port of a packet.  For a connection that the guest
 opens, that is the port of the server, so the connection needs a profile that
 names that port, and not the local port that the kernel picked.
@@ -106,13 +115,12 @@ foreach my $app (@apps) {
     push( @rules, [ qw{allow in from}, $_, qw{to any app}, $app ] ) for @$from;
 }
 
-# Allow DHCP for IPv4 and IPv6.
+# The guest asks for a lease, for IPv4 and IPv6, and lets nothing of DHCP in.
+# The DESCRIPTION says why the answers need no rule.
 push(
     @rules,
     [qw{allow out 67:68/udp}],
-    [qw{allow in 67:68/udp}],
     [qw{allow out 546:547/udp}],
-    [qw{allow in 546:547/udp}],
 );
 
 ufw(@$_) for @rules;
