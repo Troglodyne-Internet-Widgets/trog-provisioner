@@ -50,9 +50,10 @@ subtest 'every distribution requires it' => sub {
 
 subtest 'args' => sub {
     my %opts = $validate->();
-    is( $opts{sysctl}{'kernel.kptr_restrict'}, 2, 'a guest that names nothing gets each value' );
-    is( scalar keys %{ $opts{sysctl} },        8, 'all eight of them' ) or diag explain $opts{sysctl};
-    is_deeply( $opts{blocked_modules}, [qw{dccp sctp rds tipc usb-storage}], 'and the modules that no guest uses are blocked' );
+    is( $opts{sysctl}{'kernel.kptr_restrict'}, 2,  'a guest that names nothing gets each value' );
+    is( scalar keys %{ $opts{sysctl} },        12, 'all twelve of them' ) or diag explain $opts{sysctl};
+    is_deeply( $opts{blocked_modules},     [qw{dccp sctp rds tipc usb-storage}],                                                  'and the modules that no guest uses are blocked' );
+    is_deeply( $opts{private_directories}, [qw{/etc/cron.d /etc/cron.daily /etc/cron.hourly /etc/cron.weekly /etc/cron.monthly}], 'and only root reads the cron directories' );
 
     # The defaults are on the members, so a value that an operator names
     # replaces that value and keeps the others.
@@ -61,8 +62,10 @@ subtest 'args' => sub {
     is( $opts{sysctl}{'kernel.dmesg_restrict'}, 1, 'and adds another' );
     is( $opts{sysctl}{'fs.suid_dumpable'},      0, 'and keeps the rest' );
 
-    like( exception { $validate->( sysctl          => { 'fs.suid_dumpable' => 'bogus' } ) }, qr/suid_dumpable/,   'a value that is not a number is refused' );
-    like( exception { $validate->( blocked_modules => ['../bogus'] ) },                      qr/blocked_modules/, 'and so is a module name that is a path' );
+    like( exception { $validate->( sysctl              => { 'fs.suid_dumpable' => 'bogus' } ) }, qr/suid_dumpable/,       'a value that is not a number is refused' );
+    like( exception { $validate->( blocked_modules     => ['../bogus'] ) },                      qr/blocked_modules/,     'and so is a module name that is a path' );
+    like( exception { $validate->( private_directories => ['etc/cron.d'] ) },                    qr/private_directories/, 'and a directory that is not absolute' );
+    like( exception { $validate->( private_directories => ['/etc/cron.d; rm -rf /'] ) },         qr/private_directories/, 'or that the shell would read as more than a path' );
 };
 
 subtest 'the sysctl file has each value' => sub {
@@ -83,6 +86,21 @@ subtest 'modprobe refuses each blocked module' => sub {
         IPC::Run3::run3( [ $modprobe, '-C', $conf->filename, '--show-depends', $module ], \undef, \my $out, \my $err );
         like( $out, qr{^install[ ]/bin/false[ ]?$}m, "modprobe would run /bin/false for $module" ) or diag "$out$err";
     }
+};
+
+subtest 'no core dumps in a session of PAM' => sub {
+    my @lines = grep { m/\S/ && !m/\A\s*[#]/ } split m/\n/, render( 'hardening.limits.conf.tt', $validate->() );
+    is_deeply( [ map { [split] } @lines ], [ [qw{* soft core 0}], [qw{* hard core 0}] ], 'every user gets a soft and a hard limit of 0' ) or diag explain \@lines;
+};
+
+subtest 'only root reads the private directories' => sub {
+    my $fragment = $recipe->render_raw( 'hardening.global.tt', $validate->( private_directories => [qw{/etc/cron.d /etc/cron.daily}] ), packager_remove_invocation => 'apt-get remove -y' );
+    my $force    = qr{--force-statoverride-add[ ]--update[ ]--add};
+    my $override = qr{dpkg-statoverride[ ]$force[ ]root[ ]root[ ]0700};
+    my @dirs     = $fragment =~ m{^$override[ ](\S+)$}mg;
+    is_deeply( \@dirs, [qw{/etc/cron.d /etc/cron.daily}], 'dpkg gives each one the mode 0700, and keeps it' ) or diag $fragment;
+    my $limits = qr{/etc/security/limits[.]d/60-hardening[.]conf};
+    like( $fragment, qr{^install[ ].*[ ]hardening_limits[.]conf[ ]$limits$}m, 'and the limits go where pam_limits reads them' );
 };
 
 subtest 'fwupd stays off the guest' => sub {

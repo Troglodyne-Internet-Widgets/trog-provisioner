@@ -1,6 +1,6 @@
 package Provisioner::Recipe::hardening;
 
-#ABSTRACT: The kernel settings, the kernel modules and the firmware daemon that every guest does without, and the accounting that every guest keeps.
+#ABSTRACT: The kernel settings, the kernel modules, the core dumps and the firmware daemon that every guest does without, and the accounting that every guest keeps.
 
 use 5.041;
 
@@ -11,11 +11,13 @@ use re '/aasx';
 use parent qw{Provisioner::Recipe};
 
 my $MODULE_NAME = qr/\A [\w-]+ \z/;
+my $DIRECTORY   = qr{\A (?: / [\w.-]+ )+ \z};
 
 =head1 NAME
 
 Provisioner::Recipe::hardening - the sysctl values, the blocked kernel
-modules, the removed firmware daemon and the accounting of every guest.
+modules, the limit on core dumps, the modes of the cron directories, the
+removed firmware daemon and the accounting of every guest.
 
 =head1 CONFIGURATION
 
@@ -35,12 +37,17 @@ value for a domain, name it:
 L<Provisioner::Recipe::lynis> audits each guest, and its test KRNL-6000
 compares the sysctl values of the kernel with a profile.  Its tests NETW-3200
 and USB-1000 look for network protocols and for USB storage that the kernel
-can load on demand.  This recipe sets what a guest of this fleet can do without.
+can load on demand.  KRNL-5820 looks for a limit on core dumps, and FILE-7524
+for the modes of the cron directories.  This recipe sets what a guest of this
+fleet can do without.
 
 =head2 sysctl
 
-F</etc/sysctl.d/60-hardening.conf>, which the fragment applies at once and the
-kernel reads at each boot:
+F</etc/sysctl.d/99-zz-hardening.conf>, which the fragment applies at once and
+systemd-sysctl applies at each boot.  systemd-sysctl reads the files of every
+F<sysctl.d> in the order of their names, and the last value of a key wins.
+The package C<procps> ships F</usr/lib/sysctl.d/99-protect-links.conf>, which sets
+C<fs.protected_fifos> to 1, so the name of this file sorts after it:
 
 =over 4
 
@@ -54,8 +61,22 @@ directory such as F</tmp> that another user owns.
 =item * C<fs.suid_dumpable=0>.  A setuid program writes no core dump, which
 can hold the secrets that it read as root.
 
+=item * C<kernel.core_uses_pid=1>.  A core dump that the kernel writes to a
+file has the PID in its name, so a second crash does not overwrite the first.
+
 =item * C<kernel.kptr_restrict=2>.  Kernel addresses read as zero, also to
 root, so an exploit has to find them another way.
+
+=item * C<kernel.sysrq=0>.  No key on the console can sync, remount or reboot
+the guest, which Ubuntu allows from the keyboard.  The hypervisor still has
+C<virsh reset> and C<virsh destroy> for a guest that does not answer, and
+F<bin/debug_boot> sends keys to the boot menu, not to the kernel.  Root can
+still write to F</proc/sysrq-trigger>, which this value does not cover.
+
+=item * C<net.ipv4.conf.all.log_martians=1> and
+C<net.ipv4.conf.default.log_martians=1>.  The kernel logs a packet with an
+address that cannot be on the interface that it came in on.  With the loose
+C<rp_filter> of Ubuntu, that is a spoofed packet or a broken route.
 
 =item * C<net.core.bpf_jit_harden=2>.  The BPF JIT blinds the constants of
 every program, so that a program cannot plant code in the JIT output.
@@ -81,9 +102,6 @@ boot, and a guest loads modules after boot.
 =item * C<net.ipv4.conf.all.rp_filter>, because the strict value 1 drops
 packets on an asymmetric route, such as the one of the VPN.  Ubuntu sets 2.
 
-=item * C<kernel.sysrq>, because the console of the hypervisor is how an
-operator reaches a guest that does not answer.
-
 =back
 
 =head2 Blocked modules
@@ -95,6 +113,33 @@ by alias.  The default list is the protocols DCCP, SCTP, RDS and TIPC, which
 no guest uses, and C<usb-storage>, because nobody plugs a disk into a guest.
 
 A module that is already loaded stays loaded until the next boot.
+
+=head2 No core dumps
+
+F</etc/security/limits.d/60-hardening.conf> sets the soft and the hard limit
+of the size of a core dump to 0 for every user.  pam_limits applies it to each
+session that PAM opens: a login, C<sudo>, C<su>, cron and at.  So a program
+that crashes there writes no core, which can hold what the program read, such
+as a password or a key.  A service that systemd starts gets its limits from
+systemd, not from PAM.  C<fs.suid_dumpable=0> above covers a setuid program
+everywhere.
+
+The image ships C<apport>, which takes every core dump through a pipe in
+C<kernel.core_pattern> to write a crash report, and which sets
+C<fs.suid_dumpable> to 2 when it starts at boot, after systemd-sysctl.  So the
+global fragment stops F<apport.service>, which puts back the C<core_pattern>
+of the kernel, and masks it.  The package stays,
+because removing it also removes C<ubuntu-server>, the package that pulls in
+the server set of Ubuntu.
+
+=head2 Modes of the cron directories
+
+The packages make F</etc/cron.d> and the four directories of run-parts 0755,
+so every user can read which jobs root runs, and when.  Only cron and
+run-parts, as root, read them.  So the global fragment gives each directory of
+C<private_directories> the mode 0700 with C<dpkg-statoverride>, which also keeps
+the mode when an upgrade of the package unpacks the directory again.  A file in
+F</etc/cron.d> keeps its own mode, which cron checks.
 
 =head2 No fwupd
 
@@ -154,8 +199,9 @@ there.  So the file is read by nothing, and nothing restarts.
 =head2 args()
 
 The schema of the options: C<sysctl>, a map from each sysctl key to an integer,
-with a default for each key that L</sysctl> names, and C<blocked_modules>, a
-list of names of kernel modules.
+with a default for each key that L</sysctl> names, C<blocked_modules>, a list
+of names of kernel modules, and C<private_directories>, a list of the
+directories that only root reads.
 
 Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
@@ -176,8 +222,12 @@ sub args {
                     'dev.tty.ldisc_autoload'                    => { type => 'integer', default => 0 },
                     'fs.protected_fifos'                        => { type => 'integer', default => 2 },
                     'fs.suid_dumpable'                          => { type => 'integer', default => 0 },
+                    'kernel.core_uses_pid'                      => { type => 'integer', default => 1 },
                     'kernel.kptr_restrict'                      => { type => 'integer', default => 2 },
+                    'kernel.sysrq'                              => { type => 'integer', default => 0 },
                     'net.core.bpf_jit_harden'                   => { type => 'integer', default => 2 },
+                    'net.ipv4.conf.all.log_martians'            => { type => 'integer', default => 1 },
+                    'net.ipv4.conf.default.log_martians'        => { type => 'integer', default => 1 },
                     'net.ipv4.conf.all.send_redirects'          => { type => 'integer', default => 0 },
                     'net.ipv4.conf.default.send_redirects'      => { type => 'integer', default => 0 },
                     'net.ipv4.conf.default.accept_source_route' => { type => 'integer', default => 0 },
@@ -190,15 +240,22 @@ sub args {
                 items       => { type => 'string', pattern => "$MODULE_NAME" },
                 description => 'The kernel modules that the guest never loads.',
             },
+            private_directories => {
+                type        => 'array',
+                default     => [qw{/etc/cron.d /etc/cron.daily /etc/cron.hourly /etc/cron.weekly /etc/cron.monthly}],
+                uniqueItems => 1,
+                items       => { type => 'string', pattern => "$DIRECTORY" },
+                description => 'The directories that get the mode 0700, so that only root reads them.',
+            },
         },
     );
 }
 
 =head2 template_files()
 
-The drop-ins of sysctl, of modprobe and of C<systemd-timesyncd>, which are the
-same on every guest, so it takes no list of recipes.  Accounting needs no file:
-see L</Accounting>.
+The drop-ins of sysctl, of modprobe, of pam_limits and of C<systemd-timesyncd>,
+which are the same on every guest, so it takes no list of recipes.  Accounting
+needs no file: see L</Accounting>.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -212,6 +269,7 @@ sub template_files {
         'hardening.sysctl.conf.tt'    => 'hardening_sysctl.conf',
         'hardening.modprobe.conf.tt'  => 'hardening_modprobe.conf',
         'hardening.timesyncd.conf.tt' => 'hardening_timesyncd.conf',
+        'hardening.limits.conf.tt'    => 'hardening_limits.conf',
     );
 }
 

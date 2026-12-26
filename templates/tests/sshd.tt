@@ -24,6 +24,8 @@ like( $effective, qr/^x11forwarding no$/m,                        'and forwards 
 ok( !-e '/etc/ssh/sshd_config.d/100-security.conf', 'and the policy has one copy, in the drop-in of the sshd recipe' );
 my $main = do { local ( @ARGV, $/ ) = '/etc/ssh/sshd_config'; <> } // '';
 unlike( $main, qr/^\s*PermitRootLogin\s/mi, 'and the main sshd_config, which a person reads, does not contradict it' );
+my @main_stat = stat '/etc/ssh/sshd_config';
+is( sprintf( '%o', ( $main_stat[2] // 0 ) & oct 7777 ), '600', 'and only root reads it' );
 
 my $scan    = `ssh-keyscan -T 10 -t rsa,ecdsa,ed25519 127.0.0.1 2>/dev/null`;
 my @offered = map { [ ( split ' ' )[ 1, 2 ] ] } grep { m/\S/ && !m/\A#/ } split( m/\n/, $scan );

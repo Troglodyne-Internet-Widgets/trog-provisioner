@@ -1,12 +1,26 @@
 [%# Provisioner::Recipe::hardening has the whole account. -%]
-install -o root -g root -m 0644 hardening_sysctl.conf /etc/sysctl.d/60-hardening.conf
-sysctl -p /etc/sysctl.d/60-hardening.conf
+[%# The name sorts after 99-protect-links.conf of procps, which sets
+    fs.protected_fifos to 1 at boot.  The file had the name 60-hardening.conf
+    before, on a guest provisioned in place. -%]
+rm -f /etc/sysctl.d/60-hardening.conf
+install -o root -g root -m 0644 hardening_sysctl.conf /etc/sysctl.d/99-zz-hardening.conf
+[%# apport sets fs.suid_dumpable to 2 when it starts, after systemd-sysctl.  Its
+    stop puts back the core_pattern of the kernel, and it runs only while the
+    unit is not masked yet. -%]
+! systemctl cat apport.service >/dev/null 2>&1 || { systemctl stop apport.service && systemctl mask apport.service; }
+sysctl -p /etc/sysctl.d/99-zz-hardening.conf
 install -o root -g root -m 0644 hardening_modprobe.conf /etc/modprobe.d/hardening.conf
 install -D -o root -g root -m 0644 hardening_timesyncd.conf /etc/systemd/timesyncd.conf.d/50-poll-interval.conf
 systemctl daemon-reload
 [%# timesyncd reads the file only when it starts.  Where chrony runs instead,
     timesyncd is not there, and this does nothing. -%]
 if systemctl is-active --quiet systemd-timesyncd; then systemctl restart systemd-timesyncd; fi
+install -o root -g root -m 0644 hardening_limits.conf /etc/security/limits.d/60-hardening.conf
+[%# --force-statoverride-add replaces an override that a build before this one
+    added, so the fragment runs again on a guest provisioned in place. -%]
+[% FOR dir IN private_directories -%]
+dpkg-statoverride --force-statoverride-add --update --add root root 0700 [% dir %]
+[% END -%]
 [%# The image ships fwupd, so the pin of dep_conflicts alone leaves it.  apt
     exits 0 when the package is not there. -%]
 [% packager_remove_invocation | mark_raw %] --autoremove fwupd

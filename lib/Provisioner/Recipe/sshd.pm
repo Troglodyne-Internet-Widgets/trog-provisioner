@@ -48,6 +48,11 @@ before that line.  But a person reads the main file alone.  So the fragment
 comments out that line, and the drop-in is the one place that says who logs in
 as root.
 
+The fragment also makes the main file 0600, as Lynis asks in FILE-7524.  Only
+sshd and root read it.  The drop-ins stay 0644, so C<sshd_port> of
+L<Trog::Machine>, which runs as whoever logs in, still reads a Port line from
+them.  The main file of Ubuntu sets none.
+
 The makefile kept this policy in F<100-security.conf> before this recipe.  The
 fragment removes that file, so a guest provisioned in place has one copy of the
 policy.
