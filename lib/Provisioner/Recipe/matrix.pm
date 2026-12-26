@@ -416,7 +416,7 @@ sub enrich {
     $opts{relayed}         = relayed($domain) ? 1 : 0;
     if ( $opts{relayed} ) {
         $opts{passthrough_port} = $PASSTHROUGH_PORT;
-        $opts{proxy_from}       = ( Provisioner::Cookbook->domain_config($domain)->{nginx} // {} )->{proxy_from} // [ Provisioner::Recipe::nginx::relay_networks( $opts{ip_pool} ) ];
+        $opts{proxy_from}       = [ Provisioner::Recipe::nginx::proxied_networks( $domain, $opts{ip_pool} ) ];
     }
     $opts{homeserver_names} = [ List::Util::uniq( "matrix.$domain", $opts{relayed} ? () : $opts{server_name} ) ];
     return %opts;

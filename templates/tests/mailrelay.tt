@@ -231,4 +231,21 @@ subtest 'a mail client goes by its SNI name to its guest, with the PROXY protoco
 
 [% INCLUDE "files/postfix.trusted_clients.test.tt" %]
 
+# The ports that ufw opens.  Provisioner::Recipe::mailrelay has the whole
+# account, under Mail out.
+subtest 'ufw lets only the VPN networks reach the relay, and nothing in on 587' => sub {
+    my $rules = `ufw status verbose 2>&1`;
+    my @nets  = ([% FOR net IN relay_from %] '[% net %]',[% END %] );
+    my $file  = do { local ( @ARGV, $/ ) = ('/etc/ufw/ingress.d/mailrelay'); <> } // q{};
+    is_deeply( [ grep { m/\S/ } split m/\n/, $file ], \@nets, 'the file of the profile mailrelay names the networks of relay_from' );
+    foreach my $net (@nets) {
+        my $shown = $net =~ s{/32\z}{}r;
+        like( $rules, qr/[(]mailrelay[)]\s+ALLOW[ ]IN\s+\Q$shown\E\s*$/m, "ufw lets $net reach [% relay_port %]" ) or diag $rules;
+    }
+    unlike( $rules, qr/[(]mailrelay(?:[ ][(]v6[)])?[)]\s+ALLOW[ ]IN\s+Anywhere/m, 'and no other address' ) or diag $rules;
+    ok( -e '/etc/ufw/ingress.d/Postfix Submission' && -z _, 'Postfix Submission has an empty file in /etc/ufw/ingress.d' );
+    unlike( $rules, qr/[(]Postfix[ ]Submission(?:[ ][(]v6[)])?[)]\s+ALLOW[ ]IN\s/m, 'so ufw lets nothing in on 587, where nothing here listens' ) or diag $rules;
+    like( $rules, qr/[(]Postfix[ ]SMTPS[)]\s+ALLOW[ ]IN\s+Anywhere\s*$/m, 'and 465 stays open, where nginx passes the mail clients' ) or diag $rules;
+};
+
 done_testing();
