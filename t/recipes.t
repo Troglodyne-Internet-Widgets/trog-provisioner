@@ -1361,7 +1361,7 @@ subtest 'a recipe that salvages state puts it back' => sub {
 
     foreach my $recipe ( sort @available ) {
         my $class    = eval { Provisioner::Cookbook->load($recipe) } or next;
-        my %salvaged = eval { $class->remote_files( $install, $domain ) };
+        my %salvaged = eval { $class->remote_files( $install, $domain, admin_user => 'admin', user => 'svc' ) };
         next unless %salvaged;
 
         my $fragments = join "\n", map { File::Slurper::read_text($_) } grep { defined } ( fragment_for($recipe), fragment_for( $recipe, 'global.tt' ) );
@@ -1371,7 +1371,7 @@ subtest 'a recipe that salvages state puts it back' => sub {
         # their own fragments, because their destinations are owned by a service
         # that is already running and the restore has to sit between a stop and
         # a start.
-        my %restores = eval { $class->restores( install_dir => $install, domain => $domain, admin_user => 'admin' ) };
+        my %restores = eval { $class->restores( install_dir => $install, domain => $domain, admin_user => 'admin', user => 'svc' ) };
         my $declared = join "\n", map { $_->{from} // q{} } values %restores;
 
         foreach my $source ( sort keys %salvaged ) {

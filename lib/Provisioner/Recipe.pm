@@ -2626,7 +2626,7 @@ sub domain_aliases {
     return grep { $_ ne $opts{domain} } uniq( @$configured, @served );
 }
 
-=head3 $recipe->remote_prepare($install_dir, $domain)
+=head3 $recipe->remote_prepare($install_dir, $domain, %opts)
 
 Shell commands for the guest to run as root immediately before its
 C<remote_files> are fetched.
@@ -2650,6 +2650,8 @@ C<refresh_salvage> in C<bin/new_config> for when a failure dies.
 =item install_dir - Str - where the files of domains live on the guest
 
 =item domain - Str - the domain
+
+=item opts - HASH - optional: the configuration, as for C<remote_files>
 
 =back
 
@@ -2721,7 +2723,7 @@ sub restores {
     return ();
 }
 
-=head3 $recipe->remote_files($install_dir, $domain)
+=head3 $recipe->remote_files($install_dir, $domain, %opts)
 
 What to salvage off a guest that already runs this recipe.  Returns a map from
 the path on the guest to where it lands in the data directory.
@@ -2774,6 +2776,12 @@ there when the software allows it.
 =item install_dir - Str - where the files of domains live on the guest
 
 =item domain - Str - the domain
+
+=item opts - HASH - optional: the configuration of the recipe for the domain, with
+the settings of C<_global>.  C<bin/new_config> passes it, with C<admin_home> set
+to the home of the admin on the guest that it salvages from.  A caller that
+passes only C<install_dir> and C<domain> gets what the recipe can salvage
+without it.
 
 =back
 

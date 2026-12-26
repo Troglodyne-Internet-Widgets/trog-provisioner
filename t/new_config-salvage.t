@@ -188,6 +188,30 @@ subtest 'the salvage reads under --salvage-from, and under install_dir without i
     like( $said, qr{absolute[ ]path,[ ]not[ ]bogus/relative}, 'and the refusal says why' );
 };
 
+# The home of an admin who runs the domain is the directory of the domain, so
+# it moves with install_dir, and a home under /home does not.
+subtest 'the home of the admin is read under --salvage-from when it is under install_dir' => sub {
+    my $generator = Test::MockModule->new( 'Trog::Provisioner::Config::Generator', no_auto => 1 );
+    my @homes;
+    my %runs_it = ( install_dir => '/bogus/new', admin_home => '/bogus/new/move.test.test' );
+    my %other   = ( install_dir => '/bogus/new', admin_home => '/home/bogusadmin' );
+    $generator->redefine( expand_dependent_domains => sub ($domain) { return $domain } );
+    $generator->redefine(
+        handle_domain => sub ($domain) {
+            push @homes, map { scalar Trog::Provisioner::Config::Generator::salvage_home($_) } \%runs_it, \%other, { install_dir => '/bogus/new' };
+            return 0;
+        }
+    );
+
+    is( Trog::Provisioner::Config::Generator::main(qw{--salvage-from /bogus/old move.test.test}), 0, 'a run with --salvage-from' );
+    is( Trog::Provisioner::Config::Generator::main('move.test.test'),                             0, 'and the next run, without it' );
+    is_deeply(
+        \@homes,
+        [ '/bogus/old/move.test.test', '/home/bogusadmin', undef, '/bogus/new/move.test.test', '/home/bogusadmin', undef ],
+        'a home under install_dir moves to the directory it names, a home under /home stays, and no home is undef'
+    );
+};
+
 # A runner keeps the configuration of the fleet in a share of the hypervisor,
 # inside its domain directory, and a backup host keeps that, not the salvage.
 subtest 'the salvage leaves alone what is on a remote mount' => sub {

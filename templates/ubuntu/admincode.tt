@@ -1,5 +1,8 @@
 mkdir -p [% install_dir %]/[% domain %]/[% basedir %]
 mkdir -p [% admin_home %]/bin
+[%# The restore of the gh login makes a missing .config as root, before this
+    target runs.  Provisioner::Recipe::admincode has the login. -%]
+test ! -d [% admin_home %]/.config || chown [% admin_user %]:[% admin_user %] [% admin_home %]/.config
 chown [% admin_user %]:[% admin_user %] [% admin_home %]/bin
 chown [% admin_user %]:[% admin_user %] [% install_dir %]/[% domain %]/[% basedir %]
 [% IF admin_user != user %]

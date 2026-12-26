@@ -374,6 +374,24 @@ C<install_dir> of C<$global_config> when it named none.
 
 sub salvage_dir ($global_config) { return $salvage_from // $global_config->{install_dir} }
 
+=head2 salvage_home($global_config)
+
+The home of the admin on the running guest, from which a recipe such as
+C<admincode> salvages.  It is the C<admin_home> of C<$global_config>, but
+under C<salvage_dir> when that home is under C<install_dir>, as it is when
+the admin runs the domain.  Returns undef when C<$global_config> has no
+C<admin_home>.
+
+    my $home = salvage_home($global_config);
+
+=cut
+
+sub salvage_home ($global_config) {
+    my $home = $global_config->{admin_home}  // return;
+    my $from = $global_config->{install_dir} // return $home;
+    return index( $home, "$from/" ) == 0 ? salvage_dir($global_config) . substr( $home, length $from ) : $home;
+}
+
 =head2 salvage_around_mounts($remote, @mountpoints)
 
 Where the salvage of C<$remote> meets the remote mount points of the guest, see
@@ -1506,9 +1524,10 @@ sub handle_domain {
 
         if ($target_is_up) {
             print "Backing up $module files from $fqdn\n";
-            my $salvage_dir = salvage_dir($global_config);
-            my %tg          = $builder->remote_files( $salvage_dir, $fqdn );
-            my @skip        = $builder->remote_skip();
+            my $salvage_dir  = salvage_dir($global_config);
+            my @salvage_opts = ( %$global_config, %$pconf, admin_home => scalar salvage_home($global_config) );
+            my %tg           = $builder->remote_files( $salvage_dir, $fqdn, @salvage_opts );
+            my @skip         = $builder->remote_skip();
 
             # What lives on a remote mount is backed up where it lives.
             foreach my $remote ( sort keys %tg ) {
@@ -1524,7 +1543,7 @@ sub handle_domain {
                 admin_user => $admin_user,
                 cfg_dir    => $cfg_dir,
                 module     => $module,
-                commands   => [ $builder->remote_prepare( $salvage_dir, $fqdn ) ],
+                commands   => [ $builder->remote_prepare( $salvage_dir, $fqdn, @salvage_opts ) ],
                 watched    => [ sort keys %tg ],
             );
             foreach my $to_fetch ( sort keys(%tg) ) {
