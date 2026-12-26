@@ -1,6 +1,6 @@
 package Provisioner::Recipe::hardening;
 
-#ABSTRACT: The kernel settings and the kernel modules that every guest does without.
+#ABSTRACT: The kernel settings, the kernel modules and the firmware daemon that every guest does without.
 
 use 5.041;
 
@@ -14,8 +14,8 @@ my $MODULE_NAME = qr/\A [\w-]+ \z/;
 
 =head1 NAME
 
-Provisioner::Recipe::hardening - the sysctl values and the blocked kernel
-modules of every guest.
+Provisioner::Recipe::hardening - the sysctl values, the blocked kernel
+modules and the removed firmware daemon of every guest.
 
 =head1 CONFIGURATION
 
@@ -95,6 +95,20 @@ by alias.  The default list is the protocols DCCP, SCTP, RDS and TIPC, which
 no guest uses, and C<usb-storage>, because nobody plugs a disk into a guest.
 
 A module that is already loaded stays loaded until the next boot.
+
+=head2 No fwupd
+
+fwupd updates the firmware of the devices of a machine.  A guest has no
+firmware of its own: the hypervisor emulates each device.  The image of the
+distribution ships fwupd anyway.  It runs as root, a timer starts it many
+times a day to fetch the metadata of the firmware, and at each start it probes
+every device.  The sandbox of its unit does not let it open the empty CD-ROM
+drive of the seed, so each start logs an error.
+
+So the global fragment removes fwupd.  apt removes with it what only fwupd
+needs, such as udisks2, which probes the same drive at boot.  The distribution
+version of this recipe names fwupd in C<dep_conflicts>, so no other package
+brings it back.
 
 =head1 METHODS
 
