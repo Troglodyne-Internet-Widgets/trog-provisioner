@@ -9,6 +9,17 @@ install -m 0775 -o dovecot -g dovecot [% script_dir %]/dovecot_overquota /mail/s
     domains, after this file empties it, so it must not stay. -%]
 install -m 0644 -o root -g root amavis.global /etc/amavis/conf.d/40-trog-mail
 rm -f /etc/amavis/conf.d/50-user
+[%# ClamAV, which amavis asks about inbound mail.  The package of freshclam
+    does not enable its unit, so the build enables both units itself.  The
+    daemon of freshclam is stopped for the update here, because a second
+    freshclam fails on the lock of the first.  Provisioner::Recipe::mail has
+    the whole account, under Viruses. -%]
+usermod -a -G amavis clamav
+systemctl stop clamav-freshclam
+freshclam --stdout
+systemctl enable --now clamav-freshclam
+systemctl enable clamav-daemon
+[% script_dir %]/queue_postrun_task systemctl restart clamav-daemon
 [%# SpamAssassin.  The scores of the Validity lists and, where this guest has
     a resolver of its own, the address that SpamAssassin asks.  The file is in
     /etc/spamassassin, which amavis reads when it starts, and the restart of
