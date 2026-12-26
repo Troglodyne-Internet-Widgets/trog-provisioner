@@ -227,8 +227,10 @@ the F<provision.conf> of DOMAIN as C<depends_on>, and nothing else sets it.
 
 When that guest is up on its hypervisor, provision leaves it as it is.  It
 connects to it, runs the new cloud-init of DOMAIN again, and runs the makefile
-of DOMAIN.  When the guest is not up, provision builds it first.  To rebuild it,
-provision that domain itself.
+of DOMAIN.  When the guest is not up, provision builds it first, with every step
+of a guest that is provisioned on its own, such as its secrets, before it builds
+DOMAIN.  So a step that a build gains goes into C<finish_build>, which both
+builds go through.  To rebuild that guest, provision that domain itself.
 See L<Trog::HV> for what "the hypervisor" means when it is not this machine.
 
 =head2 The tmux window
@@ -837,12 +839,7 @@ sub build_guest {
                 # in the store.  Before it, this gets the key of the old guest.
                 $skey = Trog::Guest->key_path( $depends, "$domain_dir/$depends/key.rsa" );
                 return if $dryrun;
-                my $guest = Trog::Guest->new( name => $depends, host => $reuse, user => $reuser, key_path => $skey );
-                $guest->wait_for_ssh();
-                $guest->wait_for_cloud_init($depends);
-                $hv->release_seed($depends);
-                $guest->wait_for_makefile($depends)
-                  or die "The build for $depends failed; read /var/log/$depends.setup.log on the guest\n";
+                finish_build( hv => $hv, domain => $depends, user => $reuser, ip => $reuse, key => $skey );
             }
         );
 
@@ -857,42 +854,66 @@ sub build_guest {
             # After provision_domain, for the reason above.  A domain with a dependency
             # already has the key of that guest.
             $skey //= Trog::Guest->key_path( $domain, "$domain_dir/$domain/key.rsa" );
-
-            # --out, not a $(...) substitution.  Without --out, bin/guest_key writes a
-            # temporary file and removes it when it exits.  So ssh gets a path that is
-            # already gone.
-            print "bin/guest_key --out $domain.key $domain && ssh -i $domain.key $user\@$ip\n";
-            my $guest = Trog::Guest->new( name => $domain, host => $ip, user => $user, key_path => $skey );
-            $guest->wait_for_ssh();
-
-            my $map = "$domain_dir/$domain/devices.map";
-            if ( -f $map ) {    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- whether there is one to send; put_file dies if it has gone since
-                print "Syncing disk map\n";
-                $guest->put_file( $map, '/root/devices.map', sudo => 1 )
-                  or die "could not sync devices map!";
-            }
-
-            # setup.sh waits for the marker that this writes last, so the makefile
-            # that cloud-init schedules does not start without these files.
-            place_guest_secrets( $guest, $domain );
-
-            $guest->wait_for_cloud_init($domain);
-
-            # Only now.  cloud-init reads the seed ISO until it finishes, and without
-            # the ISO the guest gets no user, no keys and no netplan.  The ISO comes
-            # out only so that the guest does not boot from it next time.
-            $hv->release_seed($domain);
-
-            $guest->wait_for_makefile($domain)
-              or die "The build for $domain failed; read /var/log/$domain.setup.log on the guest\n";
-
-            # After the build, because the build publishes the name that the
-            # reverse DNS of a guest that sends mail points at.
-            Trog::Steps->apply( $domain, when => 'built', address => $ip, hvconf => $HVCONF );
+            finish_build( hv => $hv, domain => $domain, user => $user, ip => $ip, key => $skey );
         }
     );
 
     return 0;
+}
+
+=head2 finish_build(%args)
+
+Sees a domain through its build, from ssh to the end of its makefile, on the
+guest that C<provision_domain> built or reused for it, and returns 1.  The keys
+are C<hv>, C<domain>, C<user>, C<ip> and C<key>: the hypervisor, the domain, and
+the account, address and key that reach the guest.
+
+It sends the disk map when the domain has one, places the secrets of the
+domain, waits for cloud-init, releases the seed, waits for the makefile, and
+does the C<built> steps of L<Trog::Steps>.  Each domain that a run builds goes
+through here, including the shared host that a tenant builds first.  Dies when
+the makefile fails.
+
+    finish_build( hv => $hv, domain => $domain, user => $user, ip => $ip, key => $key );
+
+=cut
+
+sub finish_build (%args) {
+    my ( $hv, $domain, $user, $ip, $key ) = @args{qw{hv domain user ip key}};
+    my $domain_dir = $hv->domain_dir;
+
+    # --out, not a $(...) substitution.  Without --out, bin/guest_key writes a
+    # temporary file and removes it when it exits.  So ssh gets a path that is
+    # already gone.
+    print "bin/guest_key --out $domain.key $domain && ssh -i $domain.key $user\@$ip\n";
+    my $guest = Trog::Guest->new( name => $domain, host => $ip, user => $user, key_path => $key );
+    $guest->wait_for_ssh();
+
+    my $map = "$domain_dir/$domain/devices.map";
+    if ( -f $map ) {    ## no critic (ValuesAndExpressions::ProhibitFiletest_f) -- whether there is one to send; put_file dies if it has gone since
+        print "Syncing disk map\n";
+        $guest->put_file( $map, '/root/devices.map', sudo => 1 )
+          or die "could not sync devices map!";
+    }
+
+    # setup.sh waits for the marker that this writes last, so the makefile
+    # that cloud-init schedules does not start without these files.
+    place_guest_secrets( $guest, $domain );
+
+    $guest->wait_for_cloud_init($domain);
+
+    # Only now.  cloud-init reads the seed ISO until it finishes, and without
+    # the ISO the guest gets no user, no keys and no netplan.  The ISO comes
+    # out only so that the guest does not boot from it next time.
+    $hv->release_seed($domain);
+
+    $guest->wait_for_makefile($domain)
+      or die "The build for $domain failed; read /var/log/$domain.setup.log on the guest\n";
+
+    # After the build, because the build publishes the name that the
+    # reverse DNS of a guest that sends mail points at.
+    Trog::Steps->apply( $domain, when => 'built', address => $ip, hvconf => $HVCONF );
+    return 1;
 }
 
 =head2 with_rollback($domain, $on_failure, $code)
