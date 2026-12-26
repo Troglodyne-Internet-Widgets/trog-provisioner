@@ -5,6 +5,11 @@ use Test::More;
 
 ok(-f '/usr/lib/systemd/system/[% domain %].service', 'systemd service unit exists');
 
+# systemd reads the link at every daemon-reload, and logs a link to nothing as a
+# unit that it failed to open.  See THE UNIT in Provisioner::Recipe::tpsgi.
+my $unopened = `journalctl -b -q -o cat _PID=1 --grep 'Failed to open .*/[% domain %][.]service' 2>&1`;
+is($unopened, '', 'systemd never found the unit linked to a file that was not there') or diag $unopened;
+
 my $status = `systemctl is-active [% domain %] 2>/dev/null`;
 chomp $status;
 is($status, 'active', 'tpsgi service is running');
