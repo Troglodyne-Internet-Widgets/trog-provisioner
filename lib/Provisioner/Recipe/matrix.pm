@@ -15,6 +15,7 @@ use List::Util();
 use MIME::Base64();
 
 use Provisioner::Cookbook();
+use Provisioner::Recipe::nginx();
 
 my $ED25519_KEY_ID = qr/\A ed25519: \w+ \z/;
 my $KEY_BASE64     = qr{\A [[:alnum:]+/]{43} \z};
@@ -90,6 +91,12 @@ mapped to 8449, so the relay
 passes it alone through on 8448 to 8449 of the guest.  The vhost of the
 homeserver listens there, with the PROXY protocol.  See
 L<Provisioner::Recipe::nginx/Ports of its own>.
+
+ufw lets only the networks of the C<proxy_from> of nginx reach 8449, through
+the profile C<matrix-relay> and its file in F</etc/ufw/ingress.d>, as nginx does
+for 8443.  A client anywhere else has no PROXY header to send, so its
+connection only fills the error log.  8448 stays open to every host, because
+other servers federate with this one there.
 
 If C<server_name> is in no zone that the guest can publish and certify,
 C<nginx> publishes and certifies C<public.matrix.$domain> in its place.  Then
@@ -252,7 +259,8 @@ sub listens {
 8448, where the vhost of the homeserver serves federation, at the limit that
 C<nginx> gives 443.  Behind a relay, also the port where the relay passes 8448
 through.  See L</Behind a relay>.  The ufw profile C<matrix-homeserver> opens
-the same ports.
+8448 to every host, and C<matrix-relay> opens the other port to the networks of
+C<proxy_from> alone.
 
 =over 4
 
@@ -371,7 +379,9 @@ sub args {
 
 Adds C<federation_port>, 8448, and C<relayed>, true when the domain has a
 relay.  Behind a relay, it also adds C<passthrough_port>, where the relay
-passes 8448 through.  See L</Behind a relay>.
+passes 8448 through, and C<proxy_from>, the networks that may reach that port:
+the C<proxy_from> of nginx, which is the set that nginx believes a PROXY header
+from.  See L</Behind a relay>.
 
 Adds C<homeserver_names>, the C<server_name> of the vhost of the homeserver:
 C<matrix.$domain>, and C<server_name> without a relay.  Behind one, the file
@@ -402,9 +412,12 @@ sub enrich {
     die "matrix: server_name is $opts{server_name}, which the vhost of $domain answers for.  The homeserver needs a name of its own, which can be the name that it already has.\n"
       if $of_domain{ $opts{server_name} };
 
-    $opts{federation_port}  = $FEDERATION_PORT;
-    $opts{relayed}          = relayed($domain) ? 1 : 0;
-    $opts{passthrough_port} = $PASSTHROUGH_PORT if $opts{relayed};
+    $opts{federation_port} = $FEDERATION_PORT;
+    $opts{relayed}         = relayed($domain) ? 1 : 0;
+    if ( $opts{relayed} ) {
+        $opts{passthrough_port} = $PASSTHROUGH_PORT;
+        $opts{proxy_from}       = ( Provisioner::Cookbook->domain_config($domain)->{nginx} // {} )->{proxy_from} // [ Provisioner::Recipe::nginx::relay_networks( $opts{ip_pool} ) ];
+    }
     $opts{homeserver_names} = [ List::Util::uniq( "matrix.$domain", $opts{relayed} ? () : $opts{server_name} ) ];
     return %opts;
 }

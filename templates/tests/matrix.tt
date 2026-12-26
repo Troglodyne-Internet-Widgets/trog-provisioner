@@ -57,17 +57,26 @@ foreach my $port ( 443, [% federation_port %] ) {
 
 # Other servers reach federation from outside, so ufw lets it in.
 my $ufw = `ufw status 2>&1`;
-like( $ufw, qr/^matrix-homeserver\s+ALLOW/m, 'ufw lets federation in' ) or diag $ufw;
+like( $ufw, qr/^matrix-homeserver\s+ALLOW\s+Anywhere/m, 'ufw lets federation in from anywhere' ) or diag $ufw;
 
 # synapse sends its notices to smtp_host, and the guest denies outgoing
 # traffic that no profile names.
 like( $ufw, qr/^matrix-smtp\s+ALLOW[ ]OUT/m, 'ufw lets synapse send mail to port [% smtp_port %]' ) or diag $ufw;
+unlike( $ufw, qr/^matrix-smtp(?:\s+[(]v6[)])?\s+ALLOW\s+(?!OUT\b)/m, 'and lets nothing in on it' ) or diag $ufw;
 [% IF relayed %]
 
 # Where the relay passes federation through, with the PROXY protocol, which
 # curl sends.
 my $relayed = eval { JSON::PP::decode_json( fetch( 'https://[% server_name %]:[% passthrough_port %]/_matrix/federation/v1/version', '--haproxy-protocol' ) ) } // {};
 is( ( $relayed->{server} // {} )->{name}, 'Synapse', 'synapse answers federation on [% passthrough_port %], where the relay passes [% federation_port %] through' );
+
+# Only the relay may reach that port, since it believes a PROXY header.  ufw
+# shows a network of one address as the address alone.
+foreach my $net ([% FOR net IN proxy_from %] '[% net %]',[% END %] ) {
+    my $shown = $net =~ s{/32\z}{}r;
+    like( $ufw, qr/^matrix-relay\s+ALLOW\s+\Q$shown\E\s*$/m, "ufw lets $net of proxy_from reach [% passthrough_port %]" ) or diag $ufw;
+}
+unlike( $ufw, qr/^matrix-relay(?:\s+[(]v6[)])?\s+ALLOW\s+Anywhere/m, 'and no other host' ) or diag $ufw;
 
 # The relay passes 443 to 8443, with the PROXY protocol, for each public name.
 my $versions = eval { JSON::PP::decode_json( fetch( 'https://matrix.[% domain %]:8443/_matrix/client/versions', '--haproxy-protocol' ) ) } // {};
