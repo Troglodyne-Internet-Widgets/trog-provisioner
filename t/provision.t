@@ -926,10 +926,12 @@ subtest 'a domain goes onto its shared host as it is, and the host is built only
     $cookbook->redefine( configuration    => sub { {} } );
     $cookbook->redefine( upstream_domains => sub { () } );
 
-    my @provisioned;
+    # What happened to each guest, in order: its secrets placed, and its
+    # makefile waited for.
+    my ( @provisioned, @done );
     my $bin = Test::MockModule->new( 'Trog::Bin::Provisioner', no_auto => 1 );
     $bin->redefine( generate_config     => sub { 1 } );
-    $bin->redefine( place_guest_secrets => sub { 1 } );
+    $bin->redefine( place_guest_secrets => sub { my ( undef, $d ) = @_; push( @done, "secrets $d" ); return 1 } );
     $bin->redefine(
         provision_domain => sub {
             my (%args) = @_;
@@ -944,10 +946,10 @@ subtest 'a domain goes onto its shared host as it is, and the host is built only
     $guest->redefine( new                 => sub { my ( $class, %a ) = @_; $opened{ $a{name} } = $a{key_path}; return bless {%a}, $class } );
     $guest->redefine( wait_for_ssh        => sub { 1 } );
     $guest->redefine( wait_for_cloud_init => sub { 1 } );
-    $guest->redefine( wait_for_makefile   => sub { 1 } );
+    $guest->redefine( wait_for_makefile   => sub { my ( undef, $d ) = @_; push( @done, "makefile $d" ); return 1 } );
 
     my $run = sub {
-        @provisioned = ();
+        @provisioned = @done = ();
         Trog::HV->forget();
         return exception {
             quietly( sub { Trog::Bin::Provisioner::main( '--hvconf', $no_fleet, '--domaindir', $dir, qw{--on-failure keep tenant.test} ) } )
@@ -961,10 +963,19 @@ subtest 'a domain goes onto its shared host as it is, and the host is built only
         'only the tenant is provisioned, onto the host where it is, as its administrator'
     );
     like( $opened{'tenant.test'}, qr{/host[.]test/key[.]rsa\z}, 'with the key of the host' );
+    is_deeply( \@done, [ 'secrets tenant.test', 'makefile tenant.test' ], 'and only the tenant gets its secrets, because the host keeps the ones it has' );
 
     $up = 0;
     is( $run->(), undef, 'with the host not up, the run goes to the end too' );
     is_deeply( [ map { $_->{domain} } @provisioned ], [qw{host.test tenant.test}], 'but the host is built first' );
+
+    # setup.sh on the new host waits for the marker that place_guest_secrets
+    # writes, so a host without it never starts make.
+    is_deeply(
+        \@done,
+        [ 'secrets host.test', 'makefile host.test', 'secrets tenant.test', 'makefile tenant.test' ],
+        'and the host gets its own secrets before its makefile is waited for'
+    );
 };
 
 # Two guests become one: tenant.test has a guest of its own, and _shared now puts
