@@ -42,6 +42,25 @@ ok(length $[% mount.mountpoint.replace('[^a-zA-Z0-9]', '_') %]_mounted, '[% moun
     like(`systemctl show -P After '$unit'`, qr/\bnetwork-online[.]target\b/, 'and after the network is up');
 }
 [% END %]
+[%# The guest denies outgoing traffic by default, so the mount needs the rule
+    that lets it out to each server on 2049.  setup-ufw-egress writes one rule
+    for each address of the server, so this looks each one up as it did. -%]
+[% IF nfs.size() -%]
+{
+    use Socket qw{getaddrinfo getnameinfo SOCK_STREAM NI_NUMERICHOST NIx_NOSERV};
+
+    my $ufw = `ufw status 2>&1`;
+    my %server = map { $_ => 1 } ([% FOREACH mount IN nfs %]'[% mount.server %]', [% END %]);
+    foreach my $server (sort keys %server) {
+        my ( $err, @found ) = getaddrinfo( $server, undef, { socktype => SOCK_STREAM } );
+        ok( !$err && @found, "the NFS server $server has an address" ) or diag $err;
+        foreach my $ai (@found) {
+            my ( undef, $address ) = getnameinfo( $ai->{addr}, NI_NUMERICHOST, NIx_NOSERV );
+            like( $ufw, qr{^\Q$address\E\s+2049/tcp\s+ALLOW[ ]OUT\b}m, "ufw lets the guest out to $server at $address on 2049" ) or diag $ufw;
+        }
+    }
+}
+[% END -%]
 [% FOREACH mount IN fuse %]
 my $[% mount.servicename.replace('-', '_') %]_status = `systemctl --user is-active [% mount.servicename %] 2>/dev/null`;
 chomp $[% mount.servicename.replace('-', '_') %]_status;

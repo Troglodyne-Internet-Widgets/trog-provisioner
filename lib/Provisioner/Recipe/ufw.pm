@@ -53,6 +53,11 @@ address, and setup-ufw-rules allows each profile in as well as out.  A host
 can be a name.  F<scripts/setup-ufw-egress> looks it up on the guest when the
 target of this recipe runs, and allows the addresses that it has then.
 
+The target of this recipe resets the firewall of the whole guest, and each
+domain on a guest has the target.  So C<bin/new_config> also hands the
+C<egress> and the C<rate_limits> of a host to each of its tenants, as it does
+the C<listeners>, and the build of a tenant writes the rules of its host again.
+
 Refuses a connection to each address in C<metadata_addresses> from every
 account but root.  The metadata service of a cloud serves the user-data of the
 guest, which holds its private host keys, to any process that asks.  cloud-init

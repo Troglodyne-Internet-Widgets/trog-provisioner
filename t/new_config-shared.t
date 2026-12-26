@@ -344,6 +344,30 @@ subtest 'two recipes that cannot share a machine are refused on a host and its t
     is( $err, undef, 'and when neither names the other, both generate' ) or diag $err;
 };
 
+# Each domain has a ufw target, and setup-ufw-rules starts with a ufw reset, so
+# the build of a tenant removes every rule that the build of its host wrote.
+# The firewall of the tenant has to be the firewall of the whole guest.
+subtest 'a tenant keeps the egress that the recipes of its host asked ufw for' => sub {
+
+    # A recipe that listens gets ufw, so the tenant has a ufw target of its own.
+    for my $item (qw{tmpfs}) { Provisioner::Cookbook->load($item); }
+    my $tmpfs = Test::MockModule->new('Provisioner::Recipe::tmpfs');
+    $tmpfs->redefine( listens => sub { return 3001 } );
+    my $nosnap = Test::MockModule->new('Provisioner::Recipe::nosnap');
+    $nosnap->redefine( rate_limits => sub { return ( 3002 => 7 ) } );
+
+    my %nfs = ( server => '192.0.2.5', export => '/bogus/export', mountpoint => '/bogus/mnt/nfs' );
+    my ( $err, $domains ) = generate( host => { nosnap => undef, mounts => { nfs => [ {%nfs} ] } }, tenant => { tmpfs => undef } );
+    is( $err, undef, 'the generation runs to the end' ) or return diag $err;
+
+    my $egress = qr{setup-ufw-egress[^\n]*[ ]'192[.]0[.]2[.]5=2049'};
+    my $tenant = File::Slurper::read_text("$domains/$TENANT/Makefile");
+    like( File::Slurper::read_text("$domains/$HOST/Makefile"), $egress,                                   'the host lets the guest reach its NFS server' );
+    like( $tenant,                                             qr{/setup-ufw-rules$}m,                    'the tenant resets the firewall of the guest in its own ufw target' );
+    like( $tenant,                                             $egress,                                   'and lets the guest reach the NFS server of its host again' );
+    like( $tenant,                                             qr{setup-ufw-ratelimits[^\n]*[ ]'3002=7'}, 'and limits the port of a recipe of its host again' );
+};
+
 # The usual way to turn on logging for a fleet is one logshipper in _base, which
 # every tenant inherits.  The machine runs one rsyslog, so the tenant gets the
 # shipping of its host, and an agent of OSSEC when the collector runs a manager.
