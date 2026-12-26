@@ -208,6 +208,7 @@ sub tuned_xml {
     $hv_mock->redefine( qemu_img_options      => sub { +{ cluster_size => 1, extended_l2 => 1 } } );
     $hv_mock->redefine( virtiofsd_version     => sub { $opts{virtiofsd} } );
     $hv_mock->redefine( libvirtd_may_run_shim => sub { $opts{shim_allowed} // 1 } );
+    $hv_mock->redefine( pci_device            => sub { $opts{pci}{ $_[1] } } );
 
     Trog::HV->forget();
     Trog::HV->new(
@@ -654,6 +655,65 @@ subtest 'a guest has an adapter on each bridge, dhcp_nics and then static_nics' 
         IPC::Run3::run3( [ $validate, $file, 'domain' ], \undef, \my $out, \my $err );
         is( $? >> 8, 0, 'the schema of libvirt takes the domain with four adapters' ) or diag $out, $err;
     }
+};
+
+# --- Devices of the hypervisor ------------------------------------------------
+#
+# libvirt defines a domain that names a device it cannot isolate, and the domain
+# then does not start.  So the build refuses each such list, and says what to
+# change.
+my %GPU = (
+    '0000:01:00.0' => { class => 0x0300, iommu_group => 11, group => [ '0000:01:00.0', '0000:01:00.1' ] },
+    '0000:01:00.1' => { class => 0x0403, iommu_group => 11, group => [ '0000:01:00.0', '0000:01:00.1' ] },
+);
+
+subtest 'a guest gets each PCI device that hostdev names' => sub {
+    my $xml = tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%GPU, config => { hostdev => '0000:01:00.0 0000:01:00.1' } );
+
+    my $dom  = Mojo::DOM->new->xml(1)->parse($xml);
+    my @devs = $dom->find('devices > hostdev')->each;
+    is( scalar @devs,              2,     'two devices, as asked' );
+    is( $devs[0]->attr('managed'), 'yes', 'and libvirt moves each to vfio-pci and back itself' );
+    my @addresses;
+    foreach my $dev (@devs) {
+        my $address = $dev->at('source > address');
+        push @addresses, join( q{,}, @{ $address->attr }{qw{domain bus slot function}} );
+    }
+    is_deeply(
+        \@addresses,
+        [ '0x0000,0x01,0x00,0x0', '0x0000,0x01,0x00,0x1' ],
+        'at the addresses of the hypervisor'
+    );
+    libvirt_takes( $xml, 'and the schema of libvirt takes the domain' );
+
+    my $none = tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%GPU );
+    unlike( $none, qr/<hostdev/, 'a guest without hostdev gets no device' );
+};
+
+subtest 'a device that cannot be isolated is refused before libvirt sees it' => sub {
+    my %case = (
+        'half of an IOMMU group'     => [ { hostdev => '0000:01:00.0' }, \%GPU,                                                                        qr/shares[ ]IOMMU[ ]group[ ]11[ ]with[ ]0000:01:00[.]1/ ],
+        'a device that is not there' => [ { hostdev => '0000:02:00.0' }, \%GPU,                                                                        qr/has[ ]no[ ]PCI[ ]device[ ]there/ ],
+        'a hypervisor with no IOMMU' => [ { hostdev => '0000:01:00.0' }, { '0000:01:00.0' => { class => 0x0300, iommu_group => undef, group => [] } }, qr/has[ ]no[ ]IOMMU[ ]group/ ],
+    );
+    foreach my $name ( sort keys %case ) {
+        my ( $config, $pci, $error ) = @{ $case{$name} };
+        like( exception { tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => $pci, config => $config ) }, $error, "$name is refused" );
+    }
+
+    # The bridge of a group stays with the host, so it need not be named.
+    my %bridged = (
+        '0000:03:00.0' => { class => 0x0300, iommu_group => 4, group => [ '0000:00:03.0', '0000:03:00.0' ] },
+        '0000:00:03.0' => { class => 0x0604, iommu_group => 4, group => [ '0000:00:03.0', '0000:03:00.0' ] },
+    );
+    my $xml = tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%bridged, config => { hostdev => '0000:03:00.0' } );
+    is( scalar( () = $xml =~ m/<hostdev[ ]/g ), 1, 'a bridge in the group stays with the host' );
+
+    like(
+        exception { tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%GPU, uri => 'qemu:///session', config => { hostdev => '0000:01:00.0 0000:01:00.1' } ) },
+        qr/hostdev[ ]needs[ ]the[ ]system[ ]URI/,
+        'and a session, whose qemu cannot take a device, is refused'
+    );
 };
 
 Test::NoWarnings::had_no_warnings();

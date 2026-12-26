@@ -25,6 +25,7 @@ use List::Util();
 use Cpanel::JSON::XS();
 use Net::CIDR();
 use Net::IP();
+use Mojo::DOM();
 use Provisioner::Cookbook();
 use Provisioner::Vars();
 use Trog::HV::Libvirt::BridgeHelper();
@@ -2558,6 +2559,120 @@ sub has_tpm {
     chomp $answer if defined $answer;
 
     return $self->{has_tpm} = ( ( $answer // '' ) eq 'yes' ) ? 1 : 0;
+}
+
+=head2 pci_device($address)
+
+=over 4
+
+=item address - Str - the PCI address of a device of the hypervisor, as
+C<lspci -D> writes it, such as C<0000:01:00.0>
+
+=back
+
+What libvirt knows of the PCI device at C<$address>, for a guest that the
+device is assigned to.  A hashref with these keys:
+
+=over 4
+
+=item C<class>
+
+The PCI class of the device, as a number.  C<0x0604> is a PCI bridge.
+
+=item C<iommu_group>
+
+The number of the IOMMU group, or undef when the hypervisor has no IOMMU.
+
+=item C<group>
+
+The PCI address of each device of that group, C<$address> among them, in the
+form of C<$address>.  The IOMMU isolates a group, not a device, so a guest can
+have a device only when it has the whole group.  A bridge of the group does not
+go to the guest.  The host keeps it, and C<vfio-pci> lets it stay with its own
+driver.
+
+=back
+
+Returns HashRef, or undef when the hypervisor has no device at C<$address>.
+The answer is cached.
+
+    my $gpu = $hv->pci_device('0000:01:00.0');
+    die "No IOMMU\n" unless defined $gpu->{iommu_group};
+
+=cut
+
+sub pci_device ( $self, $address ) {
+    return $self->{pci_device}{$address} if exists $self->{pci_device}{$address};
+
+    # libvirt names a PCI device pci_DDDD_BB_SS_F.
+    my $name = 'pci_' . ( lc($address) =~ tr{:.}{__}r );
+    my $xml  = eval { $self->vmm->get_node_device_by_name($name)->get_xml_description() };
+    return $self->{pci_device}{$address} = undef unless $xml;
+
+    my $dom   = Mojo::DOM->new->xml(1)->parse($xml);
+    my $pci   = $dom->at('capability[type="pci"]');
+    my $iommu = $pci->at('iommuGroup');
+    my @group;
+    foreach my $member ( $iommu ? $iommu->find('address')->each : () ) {
+        push @group, sprintf( '%04x:%02x:%02x.%x', map { hex } @{ $member->attr }{qw{domain bus slot function}} );
+    }
+
+    return $self->{pci_device}{$address} = {
+        class       => hex( $pci->at('class')->text ) >> 8,
+        iommu_group => $iommu ? $iommu->attr('number') : undef,
+        group       => \@group,
+    };
+}
+
+=head2 hostdevs(@addresses)
+
+=over 4
+
+=item addresses - Str - PCI addresses of devices of the hypervisor, in the form
+that L</pci_device($address)> takes
+
+=back
+
+The devices at C<@addresses>, for the C<hostdev> elements of a domain that gets
+them.  Each is a hashref of the C<domain>, C<bus>, C<slot> and C<function> of
+its address, in hex with a C<0x> in front, in the order of C<@addresses>.
+
+libvirt defines a domain with a device that it cannot isolate, and that domain
+then does not start.  So this dies, and says what to change, when the URI is a
+session, when the hypervisor has no device at an address, or no IOMMU group for
+it, and when C<@addresses> leaves out a device of the IOMMU group of one.  The
+exception is a PCI bridge, which stays with the host.
+
+Returns Array, empty for no addresses.
+
+    my @devs = $hv->hostdevs( '0000:01:00.0', '0000:01:00.1' );
+
+=cut
+
+sub hostdevs ( $self, @addresses ) {
+    @addresses = map { lc } @addresses;
+    my %asked = map { $_ => 1 } @addresses;
+    die "hostdev needs the system URI, and " . $self->describe . " is a session, whose qemu cannot take a device from the host.\n" if @addresses && $self->is_session;
+
+    my @devs;
+    foreach my $address (@addresses) {
+        my $dev = $self->pci_device($address) // die "hostdev names $address, and " . $self->describe . " has no PCI device there.\n" . "lspci -D on the hypervisor lists what it has.\n";
+        die "hostdev names $address, and " . $self->describe . " has no IOMMU group for it, so it has no IOMMU that can isolate it.\n" . "Turn on the IOMMU in the firmware of the hypervisor, and on its kernel command line with intel_iommu=on on Intel.\n"
+          unless defined $dev->{iommu_group};
+
+        my @missing;
+        foreach my $member ( @{ $dev->{group} } ) {
+            next if $asked{$member};
+            my $class = ( $self->pci_device($member) // {} )->{class} // 0;
+            push @missing, $member unless $class == 0x0604;
+        }
+        die "hostdev names $address, which shares IOMMU group $dev->{iommu_group} with @missing.\n" . "The IOMMU isolates a group and not a device, so add them to hostdev.\n" if @missing;
+
+        my %part;
+        @part{qw{domain bus slot function}} = map { "0x$_" } split( m/[:.]/, $address );
+        push @devs, \%part;
+    }
+    return @devs;
 }
 
 =head2 libvirt_version, qemu_version

@@ -108,6 +108,10 @@ another template, not a rewrite of C<bin/provision>.
 
 =cut
 
+# A PCI address as lspci -D prints it, and a list of them separated by spaces.
+my $PCI_ADDRESS   = qr/[[:xdigit:]]{4}:[[:xdigit:]]{2}:[[:xdigit:]]{2}[.][0-7]/;
+my $PCI_ADDRESSES = qr/\A $PCI_ADDRESS (?: [ ] $PCI_ADDRESS )* \z/;
+
 # The limits, in the order libvirt wants them.
 my @IOTUNE_KEY = qw{
   total_bytes_sec read_bytes_sec write_bytes_sec
@@ -195,6 +199,12 @@ sub args {
                 type        => 'string',
                 default     => 'host-passthrough',
                 description => "libvirt <cpu mode>.  The default shows the guest the hypervisor's real CPU, including AVX and friends, which anything probing cpuid for vector extensions needs.  host-model or a named model buys migratability to a differently specced machine instead.",
+            },
+            hostdev => {
+                type        => 'string',
+                pattern     => "$PCI_ADDRESSES",
+                description =>
+                  'PCI devices of the hypervisor to give to the guest, by the address that lspci -D prints, separated by spaces: 0000:01:00.0 0000:01:00.1 for a GPU and its audio function.  Every device of an IOMMU group but its bridges, or the build refuses, because the IOMMU isolates a group and not a device.  libvirt takes each device from its driver on the host when the guest starts, and gives it back when the guest stops, so the host cannot use it meanwhile.  Only a hypervisor that has the devices can build the guest: name that one as hypervisor in the _global of the domain.  Spaces, not commas, because Config::Simple reads a comma in provision.conf as a list.',
             },
             disk_cache => {
                 type        => 'string',
@@ -367,10 +377,13 @@ guest looks like.
 Takes the options of the recipe.
 
 Returns them with C<tuning>, C<tpm>, C<partition>, C<session>, C<pcie>,
-C<interfaces>, C<disks>, C<filesystems> and C<devices_map> added.
+C<interfaces>, C<disks>, C<filesystems>, C<devices_map> and C<hostdevs> added.
 
 Dies if it gets a throttle that the hypervisor does not support, or a total
-throttle together with one of its halves.  Also dies if F<mounts.txt> asks for
+throttle together with one of its halves.  Dies if C<hostdev> names a device that the
+hypervisor does not have or cannot isolate, or leaves out a device of its IOMMU
+group, as L<Trog::HV::Libvirt/hostdevs(@addresses)> says.  Also dies if
+F<mounts.txt> asks for
 more devices than C<vdb> to C<vdz>, asks a session for anything but a file, or
 shares a disk over virtiofs on a hypervisor that cannot start virtiofsd.
 
@@ -496,6 +509,13 @@ domain, and the domain does not start.
 =item C<session>
 
 1 on a session URI, and absent otherwise.
+
+=item C<hostdevs>
+
+The PCI devices of C<hostdev>, each as the C<domain>, C<bus>, C<slot> and
+C<function> of its address in hex, for the C<hostdev> elements of the domain.
+Empty when C<hostdev> is not set.  L<Trog::HV::Libvirt/hostdevs(@addresses)>
+says which lists it refuses.
 
 =item C<interfaces>
 
@@ -674,6 +694,8 @@ sub enrich {
     $opts{disks}       = \@disks;
     $opts{filesystems} = \@filesystems;
     $opts{devices_map} = $map;
+
+    $opts{hostdevs} = [ $hv->hostdevs( split( q{ }, $opts{hostdev} // q{} ) ) ];
 
     return %opts;
 }
