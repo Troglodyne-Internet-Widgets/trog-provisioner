@@ -137,10 +137,18 @@ The logrotate configuration ends with a C<postrotate> that signals rsyslog.  Thi
 makes rsyslog reopen the files that logrotate moved.
 
 logrotate creates the new file before the signal, so rsyslog opens a file that
-logrotate made.  So C<create> names C<syslog> as the owner, the user that rsyslog
-runs as.  Group C<adm> can only read, so a file that root owns is a file that
-rsyslog cannot write.  It reports C<open error: Permission denied> to its own
-log, and loses each message for that sender until the file is removed.
+logrotate made.  So C<create> names C<log_owner> as the owner, C<syslog> by
+default, the user that rsyslog runs as.  Group C<log_group> can only read, so a
+file that root owns is a file that rsyslog cannot write.  It reports
+C<open error: Permission denied> to its own log, and loses each message for
+that sender until the file is removed.
+
+A change to C<create> applies only to the next file that logrotate makes.  And
+C<notifempty> keeps logrotate from rotating a file that nobody can write, so a
+file that root owns stays.  So each build also gives every F<*.log> and
+F<*.log.N> under C<log_dir> to C<log_owner> and C<log_group>.  The guest test
+checks the owner of each file there, and that rsyslog can append to a file that
+was there before it ran.
 
 =head2 It wants a guest of its own
 
@@ -211,6 +219,16 @@ sub args {
                 type        => 'string',
                 default     => '/var/log/hosts',
                 description => 'Where the per-sender log files are written.  Outside install_dir on purpose: the data target walks install_dir recursively on every provision.',
+            },
+            log_owner => {
+                type        => 'string',
+                default     => 'syslog',
+                description => 'The account that owns each file under log_dir: the account that rsyslog drops its privileges to, as PrivDropToUser in /etc/rsyslog.conf says.  The directory, the create line of the rotation and the repair of the files already there all use it, so that rsyslog can open every file.',
+            },
+            log_group => {
+                type        => 'string',
+                default     => 'adm',
+                description => 'The group of each file under log_dir.  It can only read them.  adm, the group of /var/log/syslog on the distribution.',
             },
             retain => {
                 type        => 'integer',

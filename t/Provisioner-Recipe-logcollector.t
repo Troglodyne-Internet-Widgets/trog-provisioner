@@ -157,7 +157,7 @@ subtest 'required_recipes' => sub {
 };
 
 subtest 'the directory is writable by the user rsyslog becomes' => sub {
-    my ( undef, $recipe, $vars ) = generated();
+    my ( $dir, $recipe, $vars ) = generated();
     my $fragment = $recipe->render_global(%$vars);
 
     # Ubuntu ships PrivDropToUser syslog, so rsyslog is not root by the time it
@@ -165,6 +165,16 @@ subtest 'the directory is writable by the user rsyslog becomes' => sub {
     # single file and says so once, to its own log, as "open error: Permission
     # denied" -- while everything else about the collector looks healthy.
     like( $fragment, qr{install[ ]-d[ ]-o[ ]syslog[ ]-g[ ]adm[ ]-m[ ]0750[ ]'/var/log/hosts'}, 'created as syslog rather than as root' );    ## no critic (RegularExpressions::ProhibitComplexRegexes)
+
+    # A collector built before the rotation created its files as syslog keeps
+    # per-host files that root owns, and notifempty means they never rotate
+    # away.  So the fragment gives the files the owner of the directory too.
+    like( $fragment, qr{find[ ]'/var/log/hosts'[ ].*-exec[ ]chown[ ]'syslog:adm'}, 'and the files already there are given to syslog' );
+
+    # One owner, read from one place.  The rotation creates the next file as
+    # the same account that the fragment gives the files that are there.
+    my $conf = slurp( $dir, 'logcollector.logrotate' );
+    like( $conf, qr/^\s+create[ ]0640[ ]syslog[ ]adm$/m, 'and the rotation creates the next one as syslog' );
 };
 
 subtest 'the profile is one ufw will not silently skip' => sub {

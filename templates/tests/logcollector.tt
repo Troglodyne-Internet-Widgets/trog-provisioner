@@ -2,11 +2,14 @@ use strict;
 use warnings;
 
 use Test::More;
+use IO::Socket::INET;
+use POSIX qw{strftime};
 
 my $port      = '[% port %]';
 my $relp_port = '[% relp_port %]';
 my $protocol = '[% protocol %]';
 my $log_dir  = '[% log_dir %]';
+my $log_owner = '[% log_owner %]';
 
 subtest 'rsyslog is running and accepts its configuration' => sub {
     chomp( my $active = `systemctl is-active rsyslog 2>/dev/null` );
@@ -91,6 +94,61 @@ subtest 'a message sent over the port lands in a file named for its sender' => s
       or diag "Nothing matching $marker under $log_dir after 10s.  Directory holds: " . ( `ls -la '$log_dir' 2>&1` // 'nothing' )
       . "\nrsyslog said: " . ( `journalctl -u rsyslog --no-pager -n 5 2>&1` // q{} );
     diag "filed as $found[0]" if @found;
+};
+
+# The create line of the rotation says who owns the next file, not who owns the
+# files that are there.  A collector built before that line was right keeps the
+# files that root owns, and rsyslog cannot open them.  So ask the files.
+subtest 'every file under the log directory belongs to the account rsyslog writes as' => sub {
+    chomp( my $runs_as = `ps -o user= -C rsyslogd 2>/dev/null | head -1` );
+    is( $runs_as, $log_owner, "rsyslog runs as $log_owner, the account that the recipe gives the files" );
+
+    # The owner only.  rsyslog creates a file with its own group, and rotation
+    # with log_group, and either can read.
+    my $uid = getpwnam($log_owner);
+    opendir( my $dh, $log_dir ) or die "$log_dir: $!";
+    my @files = sort grep { -f "$log_dir/$_" } readdir $dh;
+    ok( scalar @files, "there are files in $log_dir to look at" );
+    foreach my $file (@files) {
+        my $u = ( stat "$log_dir/$file" )[4];
+        is( $u, $uid, "$file belongs to $log_owner" ) or diag "$file belongs to " . ( getpwuid($u) // $u );
+    }
+};
+
+# The test above it writes a file that rsyslog itself creates, so it cannot see
+# a file that rsyslog cannot open.  This one writes to a file that was there
+# before.  An empty per-host file is the one to doubt: rotation created it, and
+# nothing has been written to it since.  Without one, any per-host file does.
+subtest 'rsyslog can append to a per-host file that was already there' => sub {
+    opendir( my $dh, $log_dir ) or die "$log_dir: $!";
+    my @logs   = sort grep { m/[.]log\z/ && -f "$log_dir/$_" } readdir $dh;
+    my ($file) = ( ( grep { -z "$log_dir/$_" } @logs ), @logs );
+    ok( defined $file, "there is a per-host file in $log_dir to append to" ) or return;
+    ( my $sender = $file ) =~ s/[.]log\z//;
+
+    # logger cannot set the name of the host, and the collector files on that
+    # name.  So the test writes the RFC3164 line itself.
+    my $marker = "logcollector-append-$$-" . time;
+    my $line   = '<14>' . strftime( '%b %e %H:%M:%S', localtime ) . " $sender logcollector-test: $marker\n";
+[% IF protocol == 'udp' %]
+    my $sock = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'udp' );
+[% ELSE %]
+    my $sock = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp' );
+[% END %]
+    ok( $sock, "connected to the listener on $port" ) or return;
+    print {$sock} $line;
+    close $sock;
+
+    # rsyslog writes asynchronously, as above.
+    my $found;
+    foreach ( 1 .. 20 ) {
+        $found = !system( 'grep', '-q', '-F', $marker, "$log_dir/$file" );
+        last if $found;
+        select( undef, undef, undef, 0.5 );
+    }
+    ok( $found, "a line sent as $sender was appended to $file" )
+      or diag "Not in $log_dir/$file after 10s: " . ( `ls -la '$log_dir/$file' 2>&1` // q{} )
+      . "\nrsyslog said: " . ( `journalctl -u rsyslog --no-pager -n 5 2>&1` // q{} );
 };
 
 subtest 'the fleet logs do not also land in this guest own syslog' => sub {
