@@ -78,11 +78,23 @@ subtest 'nginx still writes its errors to the file that the jails read' => sub {
     # the level error, with the request line, whatever the site serves.  It
     # refuses on the header alone, so no body is sent.
     my $marker = "errorlog-check-$$-" . time;
-    my $sock   = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 80, Proto => 'tcp', Timeout => 10 );
+[% IF own_relay_port -%]
+[% IF proxied -%]
+    # The relay of this guest holds port 80, and closes the connection of a
+    # name that nobody registered before nginx reads the length of the body.
+    # So the request goes to a vhost of the guest, as the relay delivers it.
+    my $code = `curl -sk --max-time 10 --haproxy-protocol -o /dev/null -w '%{http_code}' --resolve '[% proxied.keys().sort().0 %]:8443:127.0.0.1' -X POST -H 'Content-Length: 1099511627776' 'https://[% proxied.keys().sort().0 %]:8443/$marker' 2>/dev/null`;
+    is( $code, '413', 'a vhost of the guest refuses the body on 8443' );
+[% ELSE -%]
+    plan skip_all => 'the relay of this guest holds port 80, and no vhost of the guest is behind it';
+[% END -%]
+[% ELSE -%]
+    my $sock = IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => 80, Proto => 'tcp', Timeout => 10 );
     ok( $sock, 'nginx answers on port 80' ) or return;
     print $sock "POST /$marker HTTP/1.0\r\nHost: nosuch.test.test\r\nContent-Length: 1099511627776\r\n\r\n";
     1 while <$sock>;
     close($sock);
+[% END -%]
 
     my $log = '';
     for ( 1 .. 5 ) {
@@ -293,12 +305,18 @@ subtest 'the jail for probes of secrets counts a probe, and not an ordinary miss
     print {$fh} "[Definition]\nfailregex = $failregex\n";
     close($fh);
 
-    # A Host that no server block names goes to the default site of Ubuntu,
-    # which keeps the access log of the http block.
     my $marker = "probe-check-$$-" . time;
     my @probes = qw{/.env /.git/config /phpinfo.php /config.json /@fs/etc/passwd};
     my @misses = qw{/robots.txt /favicon.ico /llms.txt /.well-known/no-such-thing};
+[% IF own_relay_port -%]
+    # A Host that nobody registered goes to the server of the relay on port 80.
+    # It closes the connection with no reply, and logs the request.
+    is( fetch( 'nosuch.test.test', $marker, @probes, @misses ), 0, 'the relay of this guest closes each request with no reply' );
+[% ELSE -%]
+    # A Host that no server block names goes to the default site of Ubuntu,
+    # which keeps the access log of the http block.
     is( fetch( 'nosuch.test.test', $marker, @probes, @misses ), @probes + @misses, 'nginx answers each request' );
+[% END -%]
 
     my ( $lines, $matched, $said ) = regex_counts( '/var/log/nginx/access.log', $marker, $filter );
     unlink $filter;
