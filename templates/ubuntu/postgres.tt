@@ -5,4 +5,5 @@ install -m 0750 postgres-restore.sh /usr/local/sbin/postgres-restore.sh
 /usr/local/sbin/postgres-restore.sh "[% install_dir %]/[% domain %]/postgres"[% FOR dump_file IN dumps %] "[% install_dir %]/[% domain %]/[% dump_file %]"[% END %]
 # Install the nightly logical backup script.  The cron recipe installs its job.
 install -m 0750 postgres-backup.sh /usr/local/sbin/postgres-backup.sh
+install -o root -g root -m 0644 postgres-backup.logrotate /etc/logrotate.d/postgres-backup
 mkdir -p /var/backups/postgres

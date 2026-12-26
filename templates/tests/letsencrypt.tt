@@ -120,4 +120,8 @@ subtest 'nginx serves the certificate that letsencrypt linked, and learns of a r
 [% END -%]
 [% END -%]
 
+# The global half installs this rule whatever the domain, and the nightly
+# renewal appends to the log.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/dehydrated", log = "/var/log/dehydrated.log" %]
+
 done_testing();

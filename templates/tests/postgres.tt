@@ -101,4 +101,7 @@ is(psql("SELECT count(*) FROM pg_database WHERE datname='$probe'"), '0', 'but it
 
 system("rm -rf $half");
 
+# The nightly backup appends to its log.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/postgres-backup", log = "/var/log/postgres-backup.log" %]
+
 done_testing();

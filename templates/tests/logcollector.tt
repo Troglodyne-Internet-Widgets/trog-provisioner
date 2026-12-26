@@ -37,19 +37,12 @@ subtest 'the firewall profile is one ufw will actually use' => sub {
 };
 
 subtest 'rotation is configured and logrotate will read it' => sub {
-    my $conf = '/etc/logrotate.d/logcollector';
-    ok( -f $conf, "$conf exists" ) or return;
-
-    # logrotate ignores a configuration that root does not own, or that the
-    # group can write.  It says so only in -d output.  templates/tests/backup.tt
-    # does the same test.
-    my $out = `logrotate -d $conf 2>&1`;
-    unlike( $out, qr/Ignoring/, 'logrotate does not ignore it' ) or diag $out;
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/logcollector", log = log_dir %]
 
     # Read the file, not the -d output.  On a new collector no logs have
     # rotated, so -d says "not running postrotate script, since no logs were
     # rotated".
-    my $body = do { open( my $fh, '<', $conf ) or die $!; local $/; <$fh> };
+    my $body = do { open( my $fh, '<', '/etc/logrotate.d/logcollector' ) or die $!; local $/; <$fh> };
     like( $body, qr{postrotate\s+/usr/lib/rsyslog/rsyslog-rotate}s, 'and rotation signals rsyslog, so it reopens the files it was writing' );
 
     # logrotate makes the new file, and rsyslog then reopens it.  A file that

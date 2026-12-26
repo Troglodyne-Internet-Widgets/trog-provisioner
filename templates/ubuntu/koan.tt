@@ -82,6 +82,7 @@ find '[% install_dir %]/[% domain %]/.venv' -type d -exec chmod 0750 {} +
 # systemd units
 install -o root -g root -m 0644 koan.service       /etc/systemd/system/koan.service
 install -o root -g root -m 0644 koan-awake.service /etc/systemd/system/koan-awake.service
+install -o root -g root -m 0644 koan.logrotate /etc/logrotate.d/koan-[% domain %]
 systemctl daemon-reload
 systemctl enable koan-awake.service
 systemctl enable koan.service

@@ -336,7 +336,8 @@ sub enrich {
 =head2 template_files()
 
 The configuration, the unit, the script that sets up the layout and the
-buckets, and the snapshot script and its cron file.  It takes no list of
+buckets, and the snapshot script with its cron file and the logrotate rule of
+its log.  It takes no list of
 recipes.
 
 Returns a list of pairs, from each template to the name of the file that it
@@ -348,11 +349,12 @@ renders in the configuration directory.
 
 sub template_files {
     return (
-        'garage.toml.tt'          => 'garage.toml',
-        'garage.service.tt'       => 'garage.service',
-        'garage_init.sh.tt'       => 'garage_init.sh',
-        'garage.snapshot.sh.tt'   => 'garage-snapshot.sh',
-        'garage.snapshot.cron.tt' => 'garage-snapshot.cron',
+        'garage.toml.tt'               => 'garage.toml',
+        'garage.service.tt'            => 'garage.service',
+        'garage_init.sh.tt'            => 'garage_init.sh',
+        'garage.snapshot.sh.tt'        => 'garage-snapshot.sh',
+        'garage.snapshot.cron.tt'      => 'garage-snapshot.cron',
+        'garage.snapshot.logrotate.tt' => 'garage-snapshot.logrotate',
     );
 }
 

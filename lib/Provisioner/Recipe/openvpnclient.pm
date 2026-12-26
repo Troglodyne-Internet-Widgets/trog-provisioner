@@ -325,8 +325,8 @@ sub grant_terms {
 
 =head2 $recipe->template_files()
 
-The configuration of the client, its lines for F</etc/hosts> and its ufw
-application profile.  It ignores the loaded recipes that the caller passes.
+The configuration of the client, the logrotate rule of its log, its lines for
+F</etc/hosts> and its ufw application profile.  It ignores the loaded recipes that the caller passes.
 
 Returns a map from each template to the file that it renders, as a list.
 
@@ -339,6 +339,7 @@ sub template_files {
 
     return (
         'openvpnclient.client.conf.tt' => 'client.conf',
+        'openvpnclient.logrotate.tt'   => 'openvpnclient.logrotate',
         'openvpnclient.hosts.tt'       => 'vpn.hosts',
         'openvpnclient.ufw.conf.tt'    => 'openvpnclient_ufw.conf',
     );

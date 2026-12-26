@@ -447,7 +447,8 @@ sub enrich {
 =head2 $recipe->template_files()
 
 Returns pairs of a template and the file that it renders to: the env file, the
-behavior configuration, the project list, the two systemd units, the ufw
+behavior configuration, the project list, the two systemd units, the logrotate
+rule of their logs, the ufw
 profile and the script that clones the projects.  They are the same
 whichever recipes are loaded, so it takes no list of recipes.
 
@@ -462,6 +463,7 @@ sub template_files {
         'koan.projects.yaml.tt' => 'koan.projects.yaml',
         'koan.service.tt'       => 'koan.service',
         'koan-awake.service.tt' => 'koan-awake.service',
+        'koan.logrotate.tt'     => 'koan.logrotate',
 
         # The ufw profile that opens the matrix federation port outbound.
         # It is always rendered, and the fragment installs it only for matrix.

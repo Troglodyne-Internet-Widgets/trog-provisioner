@@ -107,9 +107,10 @@ sub args {
 
 sub template_files {
     return (
-        'postgres.backup.sh.tt'   => 'postgres-backup.sh',
-        'postgres.backup.cron.tt' => 'postgres-backup.cron',
-        'postgres.restore.sh.tt'  => 'postgres-restore.sh',
+        'postgres.backup.sh.tt'        => 'postgres-backup.sh',
+        'postgres.backup.cron.tt'      => 'postgres-backup.cron',
+        'postgres.backup.logrotate.tt' => 'postgres-backup.logrotate',
+        'postgres.restore.sh.tt'       => 'postgres-restore.sh',
     );
 }
 

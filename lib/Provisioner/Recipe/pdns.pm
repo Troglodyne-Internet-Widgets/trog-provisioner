@@ -826,7 +826,7 @@ Dies when C<$address> is not one IPv4 or IPv6 address.
 =cut
 
 sub allowed_first ( $, $guest, $client, $address, $command ) {
-    return $command unless defined $address;
+    return $command                                                                    unless defined $address;
     die "The vhost of the API of $guest allows addresses, and '$address' is not one\n" unless $address =~ m/\A[[:xdigit:].:]+\z/ && Net::IP->new($address);
     return "$Provisioner::Vars::SCRIPT_DIR/pdns_client allow $client $address && $command";
 }
@@ -1088,8 +1088,9 @@ sub enrich {
 =head2 template_files()
 
 The zonefile, the configuration of the authoritative server and of the
-recursor, the files of the API proxy, and the timer that forwards the new zones
-of a secondary.  It ignores the loaded recipes that
+recursor, the rule of rsyslog for its log and the logrotate rule of that log,
+the files of the API proxy, and the timer that forwards the new zones of a
+secondary.  It ignores the loaded recipes that
 the caller passes.
 
 Returns a map from each template to the file that it renders, as a list of
@@ -1110,6 +1111,7 @@ sub template_files {
         'pdns.recursor.tt'         => 'pdns-recursor-domain.conf',
         'pdns.recursor.lua.tt'     => 'pdns-recursor-domain.lua',
         'pdns.rsyslog.tt'          => '10-powerdns.conf',
+        'pdns.logrotate.tt'        => 'pdns.logrotate',
         'pdns.api.tt'              => 'pdns-api.conf',
         'pdns.acl.psgi.tt'         => 'pdns-acl.psgi',
         'pdns.api_key.tt'          => 'pdns-api-key',

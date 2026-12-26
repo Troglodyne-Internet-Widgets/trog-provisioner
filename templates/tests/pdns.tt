@@ -376,4 +376,7 @@ SKIP: {
         or diag $bogus;
 }
 
+# rsyslog writes what pdns logs into its own file, which no package rotates.
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/pdns", log = "/var/log/pdns.log" %]
+
 done_testing();
