@@ -19,4 +19,8 @@ rm -f /etc/nginx/sites-enabled/default
 install -o root -g root -m 0644 nginxrelay.stream /etc/nginx/relay-stream.d/nginxrelay.conf
 install -o root -g root -m 0644 nginxrelay.http.conf /etc/nginx/conf.d/00-nginxrelay.conf
 install -o root -g root -m 0644 nginxrelay_ufw.conf /etc/ufw/applications.d/nginxrelay
+[%# The upstreams are ports of other guests, so nothing may reach them here.
+    An empty file lets the profile out and not in.  See setup-ufw-rules. -%]
+install -d -o root -g root -m 0755 /etc/ufw/ingress.d
+install -o root -g root -m 0644 /dev/null /etc/ufw/ingress.d/nginxrelay-upstream
 [% script_dir %]/queue_postrun_task systemctl reload nginx

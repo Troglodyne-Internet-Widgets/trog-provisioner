@@ -7,7 +7,7 @@ use re '/aasx';
 
 =head1 NAME
 
-t/setup-ufw-rules.t - scripts/setup-ufw-rules: --dry-run reaches every ufw command that changes a rule
+t/setup-ufw-rules.t - scripts/setup-ufw-rules: --dry-run reaches every ufw command that changes a rule, and a file in the ingress directory narrows who may reach a profile
 
 =cut
 
@@ -17,6 +17,7 @@ use File::Temp qw{tempdir};
 use File::Slurper::Temp();
 use File::Slurper();
 use IPC::Run3();
+use List::Util();
 
 use FindBin;
 use FindBin::libs;
@@ -29,13 +30,18 @@ my $dir = tempdir( CLEANUP => 1 );
 File::Slurper::Temp::write_text( "$dir/ufw", <<"UFW" );
 #!/bin/sh
 echo "\$*" >> "$dir/calls"
-[ "\$*" = 'app list' ] && printf 'Available applications:\\n  OpenSSH\\n'
+[ "\$*" = 'app list' ] && printf 'Available applications:\\n  OpenSSH\\n  proxied\\n  outbound\\n'
 exit 0
 UFW
 chmod( 0755, "$dir/ufw" ) or die "Cannot make the fake ufw executable: $!";
 
+# An ingress directory with no file in it, so that the files of the machine
+# that runs the test decide nothing.
+my $no_ingress = tempdir( CLEANUP => 1 );
+
 sub calls {
     my (@args) = @_;
+    @args = ( @args, '--ingress-dir', $no_ingress ) unless List::Util::any { $_ eq '--ingress-dir' } @args;
 
     unlink("$dir/calls");
     local $ENV{PATH} = "$dir:$ENV{PATH}";
@@ -56,6 +62,23 @@ subtest 'without --dry-run' => sub {
     my $calls = calls();
     is_deeply( [ grep { index( $_, '--dry-run' ) >= 0 } @$calls ], [], 'no command is a dry run' );
     ok( ( grep { $_ eq 'allow in OpenSSH' } @$calls ), 'and each profile is allowed' );
+};
+
+subtest 'a file in the ingress directory' => sub {
+    my $ingress = tempdir( CLEANUP => 1 );
+    File::Slurper::Temp::write_text( "$ingress/proxied",  "# the relay\n192.0.2.0/25\n\n  198.51.100.7/32  \n" );
+    File::Slurper::Temp::write_text( "$ingress/outbound", q{} );
+    my $calls = calls( '--ingress-dir', $ingress );
+    my @in    = grep { m/^allow[ ]in[ ]/ } @$calls;
+
+    is_deeply(
+        [ grep { index( $_, 'proxied' ) >= 0 } @in ],
+        [ 'allow in from 192.0.2.0/25 to any app proxied', 'allow in from 198.51.100.7/32 to any app proxied' ],
+        'lets the profile in from each network that it names, and from nowhere else'
+    );
+    is_deeply( [ grep { index( $_, 'outbound' ) >= 0 } @in ], [], 'an empty one lets the profile in from nowhere' );
+    ok( ( grep { $_ eq 'allow out outbound' } @$calls ), 'and still lets it out' );
+    ok( ( grep { $_ eq 'allow in OpenSSH' } @in ),       'a profile without a file is let in from anywhere' );
 };
 
 Test::NoWarnings::had_no_warnings();

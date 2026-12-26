@@ -5,11 +5,13 @@ use 5.014;
 use strict;
 use warnings FATAL => 'all';
 
+use Getopt::Long();
+
 =head1 setup-ufw-rules
 
 =head2 SYNOPSIS
 
-    setup-ufw-rules [--dry-run]
+    setup-ufw-rules [--dry-run] [--ingress-dir DIR]
 
 =head2 DESCRIPTION
 
@@ -17,6 +19,15 @@ Reset ufw and allow every application profile that C<ufw app list> shows, in
 and out.  A recipe declares a profile to say that this guest uses a port.  The
 default denies outgoing traffic, so the C<allow out> is the only rule that lets
 the guest send on that port.
+
+A profile can have a file of the same name in the ingress directory,
+F</etc/ufw/ingress.d> unless C<--ingress-dir> names another.  Then the profile
+is allowed in only from the networks in that file, one on each line.  A blank
+line, and a line that starts with C<#>, name no network.  So an empty file
+allows the profile out and not in.  A recipe writes the file when a port must
+answer only some hosts, such as a port that believes the address in a PROXY
+header, or when it only connects out on the port.  A profile without a file is
+allowed in from anywhere.
 
 With C<--dry-run>, every ufw command that changes a rule gets C<--dry-run> too.
 ufw then prints what it would do and changes nothing.
@@ -26,7 +37,21 @@ limits and the networks that are exempt from them.
 
 =cut
 
-my $DRY_RUN = ( grep { $_ eq '--dry-run' } @ARGV ) ? 1 : 0;
+my $DRY_RUN     = 0;
+my $INGRESS_DIR = '/etc/ufw/ingress.d';
+Getopt::Long::GetOptions( 'dry-run' => \$DRY_RUN, 'ingress-dir=s' => \$INGRESS_DIR )
+  or die "Usage: setup-ufw-rules [--dry-run] [--ingress-dir DIR]\n";
+
+# The networks that may reach $app, or undef when any host may.
+sub ingress_networks {
+    my ($app) = @_;
+    my $path = "$INGRESS_DIR/$app";
+    return unless -e $path;
+    open( my $fh, '<', $path ) or die "Cannot read $path: $!\n";
+    my @nets = grep { $_ ne q{} && !m/\A[#]/ } map { s/\A\s+|\s+\z//gr } <$fh>;
+    close($fh) or die "Cannot read $path: $!\n";
+    return \@nets;
+}
 
 # Every change goes through here, so that --dry-run covers all of them.
 sub ufw {
@@ -65,7 +90,13 @@ foreach my $app (@apps) {
     ufw( qw{--force delete limit out}, $app );
 
     push( @rules, [ "allow", "out", $app ] );
-    push( @rules, [ "allow", "in",  $app ] );
+
+    my $from = ingress_networks($app);
+    if ( !$from ) {
+        push( @rules, [ qw{allow in}, $app ] );
+        next;
+    }
+    push( @rules, [ qw{allow in from}, $_, qw{to any app}, $app ] ) for @$from;
 }
 
 # Allow the ports that Linux gives to outgoing connections, so that the guest

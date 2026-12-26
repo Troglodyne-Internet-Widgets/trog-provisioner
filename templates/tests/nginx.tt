@@ -142,7 +142,12 @@ subtest 'nginx believes X-Forwarded-For on 8080 only from proxy_from' => sub {
 
     # The requests above pass no firewall, and the proxy is on another host.
     my $ufw = `ufw status 2>&1`;
-    like( $ufw, qr/^nginx-proxy\s+ALLOW\s/m, 'ufw lets the proxy reach the two ports' ) or diag $ufw;
+    # ufw shows a network of one address as the address alone.
+    foreach my $net ([% FOR net IN proxy_from %] '[% net %]',[% END %] ) {
+        my $shown = $net =~ s{/32\z}{}r;
+        like( $ufw, qr/^nginx-proxy\s+ALLOW\s+\Q$shown\E\s*$/m, "ufw lets $net of proxy_from reach the two ports" ) or diag $ufw;
+    }
+    unlike( $ufw, qr/^nginx-proxy(?:\s+[(]v6[)])?\s+ALLOW\s+Anywhere/m, 'and no other host, since the port believes a PROXY header' ) or diag $ufw;
 };
 [% END -%]
 [% IF own_relay -%]

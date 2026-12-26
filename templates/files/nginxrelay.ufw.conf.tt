@@ -8,8 +8,8 @@ ports=[% tls_port %]/tcp
 [%# Outbound: the guests deny outgoing traffic by default, and
     setup-ufw-rules issues "allow out" for every profile.  Without it, nginx
     cannot reach the ports where a guest listens for this one.  Those are the
-    proxy_ports of Provisioner::Recipe::nginx.  The profile also opens the
-    ports inbound, where nothing listens. -%]
+    proxy_ports of Provisioner::Recipe::nginx.  The fragment gives the profile
+    an empty file in /etc/ufw/ingress.d, so it opens nothing inbound. -%]
 [nginxrelay-upstream]
 title=Web relay upstreams
 description=The ports of the guests behind this relay
