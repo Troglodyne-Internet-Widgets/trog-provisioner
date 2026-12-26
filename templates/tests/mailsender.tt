@@ -19,6 +19,8 @@ my $check = `postfix check 2>&1`;
 unlike( $check, qr/^(?:postfix: )?(?:fatal|error):/mi, 'postfix accepts its configuration' ) or diag $check;
 ok( !-e '/etc/mail/sendmail.conf', 'and sendmail is not installed beside it' );
 
+[% INCLUDE "files/postfix.greeting.test.tt" %]
+
 my @listening = grep { m/:25\s/ } split( m/\n/, `ss -Hltn 2>&1` );
 ok( scalar(@listening), 'postfix listens on 25' );
 my @outside = grep { !m/\s(?:127[.]0[.]0[.]1|\[::1\]):25\s/ } @listening;

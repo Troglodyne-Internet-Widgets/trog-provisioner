@@ -72,10 +72,12 @@ sub generated {
 subtest 'without a relay, the guest delivers straight to the MX of each recipient' => sub {
     my %got = generated();
     unlike( $got{main}, qr/^relayhost/m, 'postfix has no relay host' );
-    like( $got{main}, qr/^myhostname[ ]=[ ]\Q$DOMAIN\E$/m,         'and sends as the name of the machine' );
-    like( $got{main}, qr/^inet_interfaces[ ]=[ ]loopback-only$/m,  'and takes mail from the guest itself only' );
-    like( $got{main}, qr/^alias_maps[ ]=[ ]hash:\/etc\/aliases$/m, 'and applies the aliases, which send the mail of root to the contact' );
-    like( $got{ufw},  qr{^ports=25/tcp$}m,                         'the firewall lets the guest out on 25' );
+    like( $got{main}, qr/^myhostname[ ]=[ ]\Q$DOMAIN\E$/m,            'and sends as the name of the machine' );
+    like( $got{main}, qr/^inet_interfaces[ ]=[ ]loopback-only$/m,     'and takes mail from the guest itself only' );
+    like( $got{main}, qr/^alias_maps[ ]=[ ]hash:\/etc\/aliases$/m,    'and applies the aliases, which send the mail of root to the contact' );
+    like( $got{main}, qr/^smtpd_banner[ ]=[ ]\$myhostname[ ]ESMTP$/m, 'and greets with the host name and no software' );
+    like( $got{main}, qr/^disable_vrfy_command[ ]=[ ]yes$/m,          'and does not say which addresses exist' );
+    like( $got{ufw},  qr{^ports=25/tcp$}m,                            'the firewall lets the guest out on 25' );
     my $main_cf = qr{/etc/postfix/main[.]cf};
     like( $got{fragment}, qr{^install[ ].*mailsender[.]main[.]cf[ ]$main_cf$}m, 'the fragment installs main.cf' );
     like( $got{fragment}, qr{^rm[ ]-f[ ]/etc/postfix/sasl_passwd[ ]}m,          'and removes a login that an earlier build left' );

@@ -1,5 +1,6 @@
 [%# The part of a guest test that asks port 25 what it tells a client, from
-    files/postfix.smtpd_restrictions.tt.  A mail guest and a mail relay both
+    files/postfix.smtpd_restrictions.tt, or from mailsender.main.cf.tt on a
+    guest that only sends.  A mail guest, a mail relay and a mail sender all
     include it. -%]
 subtest 'port 25 names no software, and does not say which addresses exist' => sub {
     require IO::Socket::IP;
