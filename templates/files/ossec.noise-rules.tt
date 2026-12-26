@@ -37,4 +37,24 @@
     <description>A finding of Lynis, which its dashboard shows.</description>
   </rule>
 
+  <!-- augenrules loads the rules of auditd with auditctl, which prints the
+       setting of its failure mode (-f) as "failure" and a digit.  An error
+       of auditctl is a line in another form. -->
+  <rule id="100203" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^augenrules$</program_name_pcre2>
+    <pcre2>^failure [0-9]$</pcre2>
+    <description>auditctl reported the setting of its failure mode.</description>
+  </rule>
+
+  <!-- grub-initrd-fallback has the description "GRUB failed boot
+       detection", and runs at each boot.  A failure of the unit starts with
+       other words. -->
+  <rule id="100205" level="0">
+    <if_sid>1002</if_sid>
+    <program_name_pcre2>^systemd$</program_name_pcre2>
+    <pcre2>^(?:Starting|Started|Finished|Stopping|Stopped) grub-initrd-fallback\.service - GRUB failed boot detection\.*$</pcre2>
+    <description>grub-initrd-fallback started or stopped, and its description says failed.</description>
+  </rule>
+
 </group>
