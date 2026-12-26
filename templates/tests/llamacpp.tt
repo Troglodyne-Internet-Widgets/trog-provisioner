@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 
-my $base = 'http://[% IF bind == '0.0.0.0' %]127.0.0.1[% ELSE %][% bind %][% END %]:[% port %]';
+my $base = 'http://[% client_host %]:[% port %]';
 # The key, out of the file that the service reads, so that it is not written
 # into this test as well.  The tests run as root, who can read the file.
 my $auth = q{};

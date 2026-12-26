@@ -99,12 +99,23 @@ subtest 'only the guest reaches it, unless it asks for a key' => sub {
     ok( !exception { recipe()->validated( config() ) }, 'on loopback, no key is needed' );
     like( exception { recipe()->validated( config( bind => '0.0.0.0' ) ) }, qr/api_key/, 'on any other address, a missing key is refused' );
     ok( !exception { recipe()->validated( config( bind => '0.0.0.0', api_key => 'not-a-real-key' ) ) }, 'and a key lets it listen there' );
+    foreach my $bad ( "two\nlines", ' leading-space', q{"quoted"}, 'back\\slash', q{} ) {
+        ok( exception { recipe()->validated( config( bind => '0.0.0.0', api_key => $bad ) ) }, 'a key that the environment file would not carry as it is is refused' );
+    }
 
     is_deeply( [ recipe()->listens() ],                                  [qw{127.0.0.1:9931}], 'it claims its port on loopback by default' );
     is_deeply( [ recipe()->listens( bind => '0.0.0.0', port => 8080 ) ], [qw{8080}],           'and every address when it binds them all' );
 
     my $said = recipe()->render( config() );
     unlike( $said, qr/applications[.]d|llamacpp[.]env/, 'on loopback it opens no port and installs no key' );
+    $said = recipe()->render( config( bind => '::1' ) );
+    unlike( $said, qr/applications[.]d/, 'nor on the loopback of IPv6' );
+
+    my %host = ( '127.0.0.1' => '127.0.0.1', '::1' => '[::1]', '0.0.0.0' => '127.0.0.1', q{::} => '[::1]', '192.0.2.7' => '192.0.2.7', '2001:db8::7' => '[2001:db8::7]' );
+    foreach my $bind ( sort keys %host ) {
+        my %enriched = recipe()->enrich( recipe()->validated( config( bind => $bind, api_key => 'not-a-real-key' ) ) );
+        is( $enriched{client_host}, $host{$bind}, "the guest test reaches a server on $bind at $host{$bind}" );
+    }
     $said = recipe()->render( config( bind => '0.0.0.0', api_key => 'not-a-real-key' ) );
     like( $said, qr{/etc/ufw/applications[.]d/llamacpp},                 'off loopback, ufw gets a profile for the port' );
     like( $said, qr{-m[ ]0600[ ]-o[ ]root[ ]-g[ ]root[ ]llamacpp[.]env}, 'and the key goes where only root reads it' );

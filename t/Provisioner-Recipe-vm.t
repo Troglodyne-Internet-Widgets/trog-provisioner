@@ -686,6 +686,9 @@ subtest 'a guest gets each PCI device that hostdev names' => sub {
     );
     libvirt_takes( $xml, 'and the schema of libvirt takes the domain' );
 
+    my $twice = tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%GPU, config => { hostdev => '0000:01:00.0 0000:01:00.1 0000:01:00.0' } );
+    is( scalar( () = $twice =~ m/<hostdev[ ]/g ), 2, 'an address named twice is one device' );
+
     my $none = tuned_xml( libvirt => libvirt( 12, 0, 0 ), qemu => libvirt( 10, 2, 1 ), pci => \%GPU );
     unlike( $none, qr/<hostdev/, 'a guest without hostdev gets no device' );
 };

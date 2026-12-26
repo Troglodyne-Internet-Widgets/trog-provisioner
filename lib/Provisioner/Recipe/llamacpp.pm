@@ -11,6 +11,8 @@ no autovivification;
 
 use parent qw{Provisioner::Recipe};
 
+use List::Util();
+
 # A commit of llama.cpp, in full, because a short id can come to name two.
 my $COMMIT = qr/\A [[:xdigit:]]{40} \z/;
 
@@ -35,6 +37,10 @@ my $PRESET_KEY = qr/\A [[:lower:]] [[:lower:][:digit:]-]* \z/;
 
 # The addresses that only the guest itself reaches.
 my @LOOPBACK = qw{127.0.0.1 ::1};
+
+# A key as the environment file and the guest test can carry it unquoted:
+# systemd strips quotes and backslashes from a value, and cuts it at a newline.
+my $API_KEY = qr/\A [[:alnum:]._~+\/=-]+ \z/;
 
 =head1 Provisioner::Recipe::llamacpp
 
@@ -169,8 +175,9 @@ sub args {
             },
             api_key => {
                 type        => 'string',
+                pattern     => "$API_KEY",
                 'x-secret'  => 1,
-                description => 'The key that each request must give, as a bearer token or as x-api-key.',
+                description => 'The key that each request must give, as a bearer token or as x-api-key.  Letters, digits and ._~+/=- only, as a token of base64 or hex has, because the environment file that carries it takes no quote, space or backslash as it is.',
             },
             sleep_idle_seconds => {
                 type        => 'integer',
@@ -255,6 +262,16 @@ values of its section of the presets file.
 
 The name of the first of them, which the guest test asks for one token.
 
+=item C<loopback>
+
+True when C<bind> is an address that only the guest reaches, so no port is
+opened for it.
+
+=item C<client_host>
+
+The host part of a URL by which the guest reaches the server: loopback when
+C<bind> is every address, and an IPv6 address in brackets.
+
 =back
 
     my %enriched = $recipe->enrich(%opts);
@@ -267,6 +284,11 @@ sub enrich {
     $opts{src_dir}        = "$opts{install_dir}/$opts{domain}/llama.cpp";
     $opts{model_dir}      = "$opts{install_dir}/$opts{domain}/models";
     $opts{llamacpp_short} = substr( $opts{llamacpp_commit}, 0, 7 );
+    $opts{loopback}       = ( List::Util::any { $_ eq $opts{bind} } @LOOPBACK ) ? 1 : 0;
+
+    my %any  = ( '0.0.0.0' => '127.0.0.1', q{::} => '::1' );
+    my $host = $any{ $opts{bind} } // $opts{bind};
+    $opts{client_host} = index( $host, q{:} ) >= 0 ? "[$host]" : $host;
 
     my ( @files, @presets );
     foreach my $name ( sort keys %{ $opts{models} } ) {

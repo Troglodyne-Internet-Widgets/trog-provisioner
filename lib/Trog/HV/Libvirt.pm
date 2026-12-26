@@ -2609,8 +2609,9 @@ sub pci_device ( $self, $address ) {
     my $xml  = eval { $self->vmm->get_node_device_by_name($name)->get_xml_description() };
     return $self->{pci_device}{$address} = undef unless $xml;
 
-    my $dom   = Mojo::DOM->new->xml(1)->parse($xml);
-    my $pci   = $dom->at('capability[type="pci"]');
+    my $dom = Mojo::DOM->new->xml(1)->parse($xml);
+    my $pci = $dom->at('capability[type="pci"]');
+    return $self->{pci_device}{$address} = undef unless $pci;
     my $iommu = $pci->at('iommuGroup');
     my @group;
     foreach my $member ( $iommu ? $iommu->find('address')->each : () ) {
@@ -2635,7 +2636,8 @@ that L</pci_device($address)> takes
 
 The devices at C<@addresses>, for the C<hostdev> elements of a domain that gets
 them.  Each is a hashref of the C<domain>, C<bus>, C<slot> and C<function> of
-its address, in hex with a C<0x> in front, in the order of C<@addresses>.
+its address, in hex with a C<0x> in front, in the order of C<@addresses>.  An
+address named twice gives one device.
 
 libvirt defines a domain with a device that it cannot isolate, and that domain
 then does not start.  So this dies, and says what to change, when the URI is a
@@ -2650,7 +2652,7 @@ Returns Array, empty for no addresses.
 =cut
 
 sub hostdevs ( $self, @addresses ) {
-    @addresses = map { lc } @addresses;
+    @addresses = List::Util::uniq( map { lc } @addresses );
     my %asked = map { $_ => 1 } @addresses;
     die "hostdev needs the system URI, and " . $self->describe . " is a session, whose qemu cannot take a device from the host.\n" if @addresses && $self->is_session;
 

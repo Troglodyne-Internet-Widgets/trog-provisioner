@@ -38,7 +38,7 @@ install -m 0640 -o root -g [% user %] presets.ini /etc/llamacpp-presets.ini
 install -m 0600 -o root -g root llamacpp.env /etc/llamacpp.env
 [% END -%]
 install -m 0644 -o root -g root llamacpp.service /etc/systemd/system/llamacpp.service
-[% IF bind != '127.0.0.1' -%]
+[% IF !loopback -%]
 install -m 0644 -o root -g root llamacpp_ufw.conf /etc/ufw/applications.d/llamacpp
 [% END -%]
 [% script_dir %]/queue_postrun_task systemctl daemon-reload
