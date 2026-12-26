@@ -69,4 +69,15 @@ subtest 'sysstat collects' => sub {
     is( $?, 0, 'iotop runs' ) or diag $out;
 }
 
+SKIP: {
+    # Provisioner::Recipe::hardening says why 1024 s.  systemctl show has no
+    # such property for the unit: the daemon reports it on its own bus.
+    skip 'timesyncd does not run here, which is a guest with chrony', 1
+      unless system(qw{systemctl is-active --quiet systemd-timesyncd}) == 0;
+    my $max = `timedatectl show-timesync -p PollIntervalMaxUSec --value 2>&1`;
+    chomp $max;
+    is( $max, '17min 4s', 'timesyncd polls at least every 1024 s, under the age at which lynis warns' )
+      or diag `ls -l /etc/systemd/timesyncd.conf.d 2>&1`;
+}
+
 done_testing();
