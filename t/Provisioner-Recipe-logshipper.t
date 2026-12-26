@@ -186,6 +186,12 @@ subtest 'the legal banner' => sub {
     like( $fragment, qr{^install[ ].*[ ]logshipper_issue[ ]/etc/issue$}m,       'the fragment installs it as /etc/issue' );
     like( $fragment, qr{^install[ ].*[ ]logshipper_issue[ ]/etc/issue[.]net$}m, 'and as /etc/issue.net' );
 
+    my $sshd = File::Slurper::read_text("$dir/logshipper_sshd.conf");
+    like( $sshd,     qr{^Banner[ ]/etc/issue[.]net$}m,                            'sshd shows the banner of /etc/issue.net' );
+    like( $fragment, qr{[ ]logshipper_sshd[.]conf[ ]/etc/ssh/sshd_config[.]d/},   'from a drop-in of its own' );
+    like( $fragment, qr{^/root/bin/check_sshd_config$}m,                          'that sshd -t checks before the build goes on' );
+    like( $fragment, qr{^/root/bin/queue_postrun_task[ ]/root/bin/reload_sshd$}m, 'and every sshd reloads after the build' );
+
     my ($custom) = generated( banner => q{Keep out, & "mean" it.} );
     is( File::Slurper::read_text("$custom/logshipper_issue"), qq{Keep out, & "mean" it.\n}, 'a domain sets its own text, as written' );
 

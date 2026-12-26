@@ -157,8 +157,16 @@ The C<getty> reads a backslash in F</etc/issue> as the start of an escape, such 
 C<\n> for the name of the host.  A network login shows the same text as it is.
 The two files hold one text, so C<banner> takes no backslash.
 
-sshd shows no banner, because its C<Banner> is not set.  This recipe leaves it
-so.
+sshd shows F</etc/issue.net> before a login, from the drop-in
+F</etc/ssh/sshd_config.d/20-logshipper.conf>.  sshd sends it before
+authentication, and the ssh client prints it on its standard error.  The fast
+lane sshd of L<Provisioner::Recipe::sshfastlane> includes the main
+configuration, so it shows the banner too, and F<scripts/reload_sshd> reloads
+both.
+
+sshd takes the first C<Banner> that it reads, and no file before this one sets
+it.  A client that must not print the banner, such as a script that reads what
+ssh says, passes C<-q> or C<-o LogLevel=ERROR>.
 
 =head2 Which logs arrive
 
@@ -349,8 +357,9 @@ sub args {
 =head2 $recipe->template_files()
 
 The rsyslog configuration F<logshipper.conf>, the ufw profile
-F<logshipper_ufw.conf>, and the banner F<logshipper_issue>.  They are the same
-whichever recipes are loaded, so it takes no list of recipes.
+F<logshipper_ufw.conf>, the banner F<logshipper_issue>, and the sshd drop-in
+F<logshipper_sshd.conf> that shows it.  They are the same whichever recipes
+are loaded, so it takes no list of recipes.
 
 Returns a list of pairs, from each template to the name of the file that it
 renders in the configuration directory.
@@ -369,6 +378,9 @@ sub template_files {
 
         # /etc/issue and /etc/issue.net.  See L</The legal banner>.
         'logshipper.issue.tt' => 'logshipper_issue',
+
+        # The Banner of sshd.  See L</The legal banner>.
+        'logshipper.sshd.tt' => 'logshipper_sshd.conf',
     );
 }
 

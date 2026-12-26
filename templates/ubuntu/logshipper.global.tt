@@ -2,6 +2,12 @@
     Provisioner::Recipe::logshipper, under The legal banner. -%]
 install -o root -g root -m 0644 logshipper_issue /etc/issue
 install -o root -g root -m 0644 logshipper_issue /etc/issue.net
+[%# sshd shows the banner of /etc/issue.net.  The check fails the target here,
+    where a reload in the postrun would fail with no reason.  reload_sshd, so
+    that the fast lane shows it too. -%]
+install -o root -g root -m 0644 logshipper_sshd.conf /etc/ssh/sshd_config.d/20-logshipper.conf
+[% script_dir %]/check_sshd_config
+[% script_dir %]/queue_postrun_task [% script_dir %]/reload_sshd
 [%# A guest that is its own destination installs no forwarder, and its
     generated file is empty.  See Provisioner::Recipe::logshipper. -%]
 [% IF target -%]
