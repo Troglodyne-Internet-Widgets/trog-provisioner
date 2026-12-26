@@ -80,6 +80,6 @@ foreach my $unit (qw{koan.service koan-awake.service}) {
 [% END -%]
 
 # Both units append to their logs for as long as they run.
-[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/koan-[% domain %]", log = install_dir _ "/" _ domain _ "/koan/logs/run.log" %]
+[% INCLUDE "files/logrotate.test.tt" WITH conf = "/etc/logrotate.d/koan-" _ domain, log = install_dir _ "/" _ domain _ "/koan/logs/run.log" %]
 
 done_testing();

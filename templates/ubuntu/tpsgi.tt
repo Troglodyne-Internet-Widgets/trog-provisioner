@@ -10,6 +10,7 @@ cd '[% install_dir %]/[% domain %]' && git clone --no-checkout '[% repo_url %]' 
 HOME='[% install_dir %]/[% domain %]' git config --global --add safe.directory '[% install_dir %]/[% domain %]'
 cd '[% install_dir %]/[% domain %]' && HOME='[% install_dir %]/[% domain %]' git reset --hard HEAD
 mv tpsgi.ini '[% install_dir %]/[% domain %]/.tpsgi.ini'
+install -o root -g root -m 0644 tpsgi.logrotate /etc/logrotate.d/tpsgi-[% domain %]
 [%# The checkout is in the domain directory itself, beside what data and the
     other recipes put there.  So chown what git checked out, and not the
     domain directory: data owns that, and admincode owns its basedir.  www-data
