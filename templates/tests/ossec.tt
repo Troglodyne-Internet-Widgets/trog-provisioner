@@ -146,6 +146,16 @@ subtest 'a line that is not a fault raises nothing, and an error of the same pro
         [ 100202, 'lynis: suggestion HTTP-6714: Check your nginx error_log statements' ],
         [ 100202, 'lynis: warning AUTH-9216: grpck binary found errors in one or more group files' ],
         [ 1002,   'lynis: Fatal error: the report file could not be written' ],
+        [ 100203, 'augenrules[1]: failure 1' ],
+        [ 1002,   'augenrules[1]: There was an error in line 12 of /etc/audit/audit.rules' ],
+        [ 1002,   'other[1]: failure 1' ],
+        [ 100204, 'apparmor.systemd[1]: /lib/apparmor/apparmor.systemd: 148: [: Illegal number: yes' ],
+        [ 1002,   'apparmor.systemd[1]: /lib/apparmor/apparmor.systemd: 148: [: Illegal number: maybe' ],
+        [ 1002,   'apparmor.systemd[1]: Error: At least one profile failed to load' ],
+        [ 100205, 'systemd[1]: Starting grub-initrd-fallback.service - GRUB failed boot detection...' ],
+        [ 100205, 'systemd[1]: Finished grub-initrd-fallback.service - GRUB failed boot detection.' ],
+        [ 1002,   'systemd[1]: Failed to start grub-initrd-fallback.service - GRUB failed boot detection.' ],
+        [ 1002,   q{systemd[1]: grub-initrd-fallback.service: Failed with result 'exit-code'.} ],
     );
     foreach my $case (@cases) {
         my ( $want, $line ) = @$case;
