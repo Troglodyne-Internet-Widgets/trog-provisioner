@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 use Path::Tiny();
 
@@ -306,7 +307,8 @@ its copy is private.
 
 The salvage takes the C<.backup> of C<sqlite3> of each, and C<remote_files>
 hides each from the tree that holds it.  See C<kept> in
-L<Provisioner::Recipe>.  A database that tCMS has not made yet is not copied.
+L<Provisioner::RecipeRole::StagedSalvage>.  A database that tCMS has not made
+yet is not copied.
 
 Each goes back owned by the service user and its group, with the mode C<0640>
 that the C<data> target gives the domain directory.  The fragment closes the
@@ -346,8 +348,8 @@ sub kept {
 The log directory of tpsgi, where tCMS keeps some persistent logs, and the
 whole checkout.  Not only the directories in it that hold content: the commit
 that the guest serves is state too, and F<.git> records it.  The databases of
-C<kept> do not come down with them, but as the copies in the stage of
-C<kept_files>.
+C<kept> do not come down with them, but as the copies in the stage that the
+role adds.
 
 =over 4
 
@@ -369,7 +371,6 @@ sub remote_files {
     return (
         "$install_dir/$domain/log"   => "log/",
         "$install_dir/$domain/tCMS/" => "tCMS/",
-        $self->kept_files( $install_dir, $domain ),
     );
 }
 
@@ -450,5 +451,7 @@ Returns the host names, as a list.
 sub fetch_hosts ( $, %opts ) {
     return ( Provisioner::Utils::host_of( $opts{repo_url} // $DEFAULT_REPO ), qw{raw.githubusercontent.com cdn.jsdelivr.net} );
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

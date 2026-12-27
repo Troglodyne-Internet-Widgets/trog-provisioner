@@ -10,6 +10,7 @@ use re '/aasx';
 no autovivification;
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::pdns
 
@@ -1130,11 +1131,11 @@ sub template_files {
 =head2 $recipe->kept()
 
 C<%KEPT>: the tokens and the zones.  See L</What survives a rebuild>, and
-C<kept> in L<Provisioner::Recipe>, which makes the salvage, the fetch and the
-restore of each.
+C<kept> in L<Provisioner::RecipeRole::StagedSalvage>, which makes the salvage,
+the fetch and the restore of each.
 
 Returns a list of pairs, from the name of each copy to a HashRef, as C<kept>
-in L<Provisioner::Recipe> says.
+in L<Provisioner::RecipeRole::StagedSalvage> says.
 
     my %kept = $recipe->kept();
 
@@ -1147,7 +1148,8 @@ sub kept {
 
 =head2 $recipe->kept_stage()
 
-C<$STAGE_DIR>, which C<kept_stage> in L<Provisioner::Recipe> describes.
+C<$STAGE_DIR>, which C<kept_stage> in L<Provisioner::RecipeRole::StagedSalvage>
+describes.
 
 Returns Str, the path.
 
@@ -1161,7 +1163,8 @@ sub kept_stage {
 
 =head2 $recipe->kept_salvage()
 
-C<$SALVAGED>, which C<kept_salvage> in L<Provisioner::Recipe> describes.
+C<$SALVAGED>, which C<kept_salvage> in
+L<Provisioner::RecipeRole::StagedSalvage> describes.
 
 Returns Str, the path in the data directory.
 
@@ -1224,5 +1227,7 @@ sub cache_classes {
     my ($self) = @_;
     return $self->apt_repo_classes('repo.powerdns.com');
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

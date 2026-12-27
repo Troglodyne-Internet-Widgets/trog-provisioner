@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::plexmediaserver
 
@@ -148,10 +149,9 @@ sub args {
 }
 
 sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
+    my ( $self, undef, undef ) = @_;
     return (
         '/var/lib/plexmediaserver/' => 'plexmediaserver/',
-        $self->kept_files( $install_dir, $domain ),
     );
 }
 
@@ -164,7 +164,7 @@ The two databases of the library in F<Plug-in Support/Databases>:
 F<com.plexapp.plugins.library.db>, the metadata and the watch history, and
 F<com.plexapp.plugins.library.blobs.db>.  Plex holds them open and writes them
 in WAL mode, so the salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::Recipe>.
+L<Provisioner::RecipeRole::StagedSalvage>.
 
 They have no owner and no mode, because the C<chown -R> and C<chmod -R> of the
 fragment cover them with the rest of the library.
@@ -185,28 +185,28 @@ sub kept {
     return map { local ($_) = $_; $_ => { path => "$DATABASES/$_", sqlite => 1 } } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db};
 }
 
-=head2 $recipe->restores()
+=head2 $recipe->kept_restored_by_fragment()
 
-Nothing.  The C<data> target restores before every recipe target, and the
+True.  The C<data> target restores before every recipe target, and the
 package started Plex before that, at the first boot, so Plex has made new
 databases of its own by then.  The restore of a database would decline, and
 the fragment then removes the whole library with them.  So the fragment
 restores the databases itself, after the tree.  See C<enrich>.
 
-Returns an empty list.
+Returns 1.
 
-    my %restores = $recipe->restores();
+    my $late = $recipe->kept_restored_by_fragment;
 
 =cut
 
-sub restores {
-    return ();
+sub kept_restored_by_fragment {
+    return 1;
 }
 
 =head2 $recipe->enrich(%opts)
 
 Adds C<kept_restores>, the restores of C<kept>, which the fragment runs after it
-restores the library.  See C<restores>.
+restores the library.  See C<kept_restored_by_fragment>.
 
 Returns C<%opts> with C<kept_restores>, a HashRef from each destination to a
 HashRef with C<from>, as C<restores> in L<Provisioner::Recipe> says.
@@ -256,5 +256,7 @@ sub cache_classes {
     my ($self) = @_;
     return $self->apt_repo_classes('repo.plex.tv');
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

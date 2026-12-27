@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::gogs
 
@@ -192,7 +193,8 @@ sub datadirs {
 
 F<data/gogs.db> in C<$install_dir/git.$domain>, the database of the users,
 the issues and the settings.  Gogs writes it at any time, so the salvage takes
-the C<.backup> of C<sqlite3>.  See C<kept> in L<Provisioner::Recipe>.
+the C<.backup> of C<sqlite3>.  See C<kept> in
+L<Provisioner::RecipeRole::StagedSalvage>.
 
 It has no owner and no mode.  The account of gogs does not exist yet when the
 C<data> target restores it, and the C<chown -R> and C<chmod -R> of this recipe
@@ -218,14 +220,14 @@ sub kept {
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged C<gogs> directory back at C<$install_dir/git.$domain>.  That
-is every repository and the configuration.  Then the database goes back from
-the copy of C<kept>.  The C<data> target does the restore before the target of
-this recipe runs.
+is every repository and the configuration.  The C<data> target does the
+restore before the target of this recipe runs.  The role puts the database back
+from the copy of C<kept>.
 
 C<%opts> must hold C<install_dir> and C<domain>.
 
 Returns the pair C<$install_dir/git.$domain> and a hash reference whose
-C<from> is C<$install_dir/$domain/gogs>, and the pairs of C<kept_restores>.
+C<from> is C<$install_dir/$domain/gogs>.
 
     my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test' );
 
@@ -237,7 +239,7 @@ sub restores {
 
     # No owner: this recipe makes the account after data runs, and its chown -R
     # covers the restored tree.
-    return ( "$install_dir/git.$domain" => { from => "$install_dir/$domain/gogs" }, $self->kept_restores(%opts) );
+    return ( "$install_dir/git.$domain" => { from => "$install_dir/$domain/gogs" } );
 }
 
 =head2 $recipe->remote_files($install_dir, $domain)
@@ -259,7 +261,7 @@ rebuild.  See C<args> above.
 =back
 
 Returns the pair C<$install_dir/git.$domain/> and C<gogs/>, the path on the
-guest and where its salvage goes, and the pair of C<kept_files>.
+guest and where its salvage goes.
 
     my %path_map = $recipe->remote_files( '/opt/domains', 'test.test' );
 
@@ -269,7 +271,6 @@ sub remote_files {
     my ( $self, $install_dir, $domain ) = @_;
     return (
         "$install_dir/git.$domain/" => 'gogs/',
-        $self->kept_files( $install_dir, $domain ),
     );
 }
 
@@ -343,5 +344,7 @@ sub cache_classes {
     my ($class) = @_;
     return $class->github_release_classes;
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

@@ -7,9 +7,9 @@ use re '/aasx';
 
 =head1 NAME
 
-t/Provisioner-Recipe-kept.t - kept in Provisioner::Recipe: a recipe declares
-its databases once, and gets the salvage, the fetch, the hide and the restore
-of each
+t/Provisioner-RecipeRole-StagedSalvage.t - a recipe that composes
+Provisioner::RecipeRole::StagedSalvage declares its databases once in kept,
+and gets the salvage, the fetch, the hide and the restore of each
 
 =head1 DESCRIPTION
 
@@ -27,6 +27,7 @@ use File::Path       qw{make_path};
 use File::Slurper();
 use File::Slurper::Temp();
 use Capture::Tiny qw{capture};
+use Test::Deep    qw{cmp_bag};
 use IPC::Run3();
 use DBI();
 
@@ -49,24 +50,51 @@ my $ME = join( q{:}, scalar getpwuid $<, scalar getgrgid( ( split q{ }, $( )[0] 
 
     package Provisioner::Recipe::Test::keptdemo;
     use parent -norequire, 'Provisioner::Recipe';
+    use Role::Tiny::With;
 
     our %KEPT;
     our $STAGE = '/bogus/stage';
     our $TREE  = '/bogus/tree';
 
-    sub kept         { return %KEPT }
-    sub kept_stage   { return $STAGE }
-    sub remote_files { my ( $self, @args ) = @_; return ( "$TREE/" => 'tree/', $self->kept_files(@args) ) }
+    sub kept           { return %KEPT }
+    sub kept_stage     { return $STAGE }
+    sub remote_prepare { return ('true') }
+    sub remote_files   { return ( "$TREE/" => 'tree/' ) }
+    sub restores       { my ( $self, %opts ) = @_; return ( '/bogus/own' => { from => "$opts{install_dir}/$opts{domain}/own" } ) }
+
+    with 'Provisioner::RecipeRole::StagedSalvage';
+}
+
+# A recipe whose fragment restores what it keeps, after the data target.
+{
+
+    package Provisioner::Recipe::Test::keptlate;
+    use parent -norequire, 'Provisioner::Recipe::Test::keptdemo';
+
+    sub kept_restored_by_fragment { return 1 }
 }
 
 {
 
     package Provisioner::Recipe::Test::keepsnothing;
     use parent -norequire, 'Provisioner::Recipe';
+    use Role::Tiny::With;
+
+    sub kept { return () }
+
+    with 'Provisioner::RecipeRole::StagedSalvage';
+}
+
+{
+
+    package Provisioner::Recipe::Test::withoutrole;
+    use parent -norequire, 'Provisioner::Recipe';
 }
 
 my $CLASS   = 'Provisioner::Recipe::Test::keptdemo';
 my $NOTHING = 'Provisioner::Recipe::Test::keepsnothing';
+my $LATE    = 'Provisioner::Recipe::Test::keptlate';
+my $PLAIN   = 'Provisioner::Recipe::Test::withoutrole';
 
 # $run is what the fake does in place of runuser, such as writing down how it
 # was called.
@@ -184,7 +212,15 @@ sub kept_under {
     );
 }
 
+subtest 'a recipe without the role' => sub {
+    ok( !$PLAIN->DOES('Provisioner::RecipeRole::StagedSalvage'), 'does not do the role, which is what bin/new_config asks before it hides' );
+    is_deeply( [ $PLAIN->remote_prepare( '/bogus', $DOMAIN ) ],                    [], 'prepares nothing' );
+    is_deeply( { $PLAIN->remote_files( '/bogus', $DOMAIN ) },                      {}, 'fetches nothing' );
+    is_deeply( { $PLAIN->restores( install_dir => '/bogus', domain => $DOMAIN ) }, {}, 'and restores nothing' );
+};
+
 subtest 'kept' => sub {
+    ok( $NOTHING->DOES('Provisioner::RecipeRole::StagedSalvage'), 'a recipe that composes the role does it' );
     is_deeply( { $NOTHING->kept( install_dir => '/bogus', domain => $DOMAIN ) },     {}, 'a recipe keeps nothing unless it says so' );
     is_deeply( [ $NOTHING->remote_prepare( '/bogus', $DOMAIN ) ],                    [], 'and then it prepares nothing' );
     is_deeply( { $NOTHING->remote_files( '/bogus', $DOMAIN ) },                      {}, 'fetches nothing' );
@@ -201,13 +237,28 @@ subtest 'kept_files and kept_restores' => sub {
     local %Provisioner::Recipe::Test::keptdemo::KEPT = kept_under('/bogus');
     is_deeply( { $CLASS->kept_files( '/bogus', $DOMAIN ) }, { '/bogus/stage/' => 'keptdemo-salvage/' }, 'the stage comes down into the salvage of the recipe' );
     is_deeply(
+        { $CLASS->remote_files( '/bogus', $DOMAIN ) },
+        { '/bogus/tree/' => 'tree/', '/bogus/stage/' => 'keptdemo-salvage/' },
+        'remote_files fetches what the recipe names, and the stage, which the role adds'
+    );
+    my @prepare = $CLASS->remote_prepare( '/bogus', $DOMAIN );
+    cmp_bag( \@prepare, [ 'true', $CLASS->kept_prepare( '/bogus', $DOMAIN ) ], 'remote_prepare runs what the recipe names, and the copies into the stage' );
+    is_deeply(
         { $CLASS->restores( install_dir => '/opt', domain => $DOMAIN ) },
         {
+            '/bogus/own'              => { from => "/opt/$DOMAIN/own" },
             '/bogus/tree/data/app.db' => { from => "/opt/$DOMAIN/keptdemo-salvage/app.db",   owner => $ME, mode => '0600', private => 1 },
             '/bogus/settings'         => { from => "/opt/$DOMAIN/keptdemo-salvage/settings", owner => $ME },
         },
-        'each path goes back from its copy, with what the recipe says of it'
+        'each path goes back from its copy, with what the recipe says of it, beside what the recipe restores'
     );
+    is_deeply(
+        { $LATE->restores( install_dir => '/opt', domain => $DOMAIN ) },
+        { '/bogus/own' => { from => "/opt/$DOMAIN/own" } },
+        'a recipe whose fragment restores what it keeps gets only its own restores'
+    );
+    my %late = $LATE->kept_restores( install_dir => '/opt', domain => $DOMAIN );
+    is_deeply( [ sort keys %late ], [qw{/bogus/settings /bogus/tree/data/app.db}], 'and kept_restores still answers, for the fragment' );
 };
 
 subtest 'kept_hide' => sub {

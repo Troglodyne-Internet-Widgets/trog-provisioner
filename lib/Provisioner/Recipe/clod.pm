@@ -10,6 +10,7 @@ use re '/aasx';
 no autovivification;
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 use B();
 use Digest::SHA();
@@ -688,7 +689,8 @@ sub telemetry_target {
 The Minion database, F<clod-state/minion.db>, and the evidence of failed jobs
 beside it, F<clod-state/evidence>.  The worker writes the database all the
 time, so the salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::Recipe>.  On a guest without them, the salvage keeps what it had.
+L<Provisioner::RecipeRole::StagedSalvage>.  On a guest without them, the
+salvage keeps what it had.
 
 Both go back owned by the service C<user> and the group of C<admin_user>, and
 the database with the mode C<0640>.  The evidence gets no mode, because
@@ -812,5 +814,7 @@ sub fetch_hosts {
     my ( $self, %opts ) = @_;
     return Provisioner::Utils::host_of( $opts{repo_url} // $DEFAULT_REPO ) || ();
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

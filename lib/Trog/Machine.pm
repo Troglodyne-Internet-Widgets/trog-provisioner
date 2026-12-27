@@ -1048,7 +1048,7 @@ sub put_file {
 # neither fetched nor moved.  A path that C<hide> names is not fetched, and our
 # copy of it moves, as if the far side no longer had it.  That is for a live
 # database in a tree, which comes down as a consistent copy of its own: see
-# C<kept_hide> in L<Provisioner::Recipe>.
+# C<kept_hide> in L<Provisioner::RecipeRole::StagedSalvage>.
 #
 # The files that arrive belong to the user that runs this tool, not to the uids
 # that they had on the guest.  rsync restores ownership only when the

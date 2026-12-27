@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 use Crypt::PRNG();
 use List::Util();
@@ -544,8 +545,8 @@ sub remote_skip {
 F<homeserver.db> in C<$install_dir/matrix.$domain>, which holds every room,
 message and account.  Synapse holds it open and writes it in WAL mode, so the
 salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::Recipe>.  It holds the hashes of the passwords and the access
-tokens, so the copy is private.
+L<Provisioner::RecipeRole::StagedSalvage>.  It holds the hashes of the
+passwords and the access tokens, so the copy is private.
 
 It has no owner and no mode, because the C<chown -R> and C<chmod -R> of this
 recipe cover it with the rest of the tree.
@@ -570,7 +571,7 @@ sub kept {
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged homeserver back at C<$install_dir/matrix.$domain>.  That is
-the media store, and then the database from the copy of C<kept>.
+the media store.  The role puts the database back from the copy of C<kept>.
 
 =over 4
 
@@ -579,8 +580,7 @@ C<domain>
 
 =back
 
-Returns each destination mapped to where it comes from: the tree, and the pairs
-of C<kept_restores>.
+Returns the destination mapped to where it comes from, as a list of one pair.
 
     my %restores = $recipe->restores( install_dir => '/srv/domains', domain => 'test.test' );
 
@@ -591,7 +591,7 @@ sub restores {
     my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
 
     # No owner: the fragment chowns the whole tree after it installs synapse.
-    return ( "$install_dir/matrix.$domain" => { from => "$install_dir/$domain/matrix" }, $self->kept_restores(%opts) );
+    return ( "$install_dir/matrix.$domain" => { from => "$install_dir/$domain/matrix" } );
 }
 
 =head2 $recipe->remote_files($install_dir, $domain)
@@ -612,8 +612,8 @@ release on every provision.
 
 =back
 
-Returns each path on the guest mapped to the path in the data directory: the
-tree, and the pair of C<kept_files>.
+Returns the path on the guest mapped to the path in the data directory, as a
+list of one pair.
 
     my %path_map = $recipe->remote_files( '/srv/domains', 'test.test' );
 
@@ -624,7 +624,6 @@ sub remote_files {
 
     return (
         "$install_dir/matrix.$domain/" => 'matrix/',
-        $self->kept_files( $install_dir, $domain ),
     );
 }
 
@@ -702,5 +701,7 @@ sub cache_classes {
     my ($class) = @_;
     return ( $class->apt_repo_classes('packages.matrix.org'), $class->github_release_classes );
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;

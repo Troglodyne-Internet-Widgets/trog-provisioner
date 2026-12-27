@@ -1556,17 +1556,22 @@ subtest 'what a recipe asks the guest to run before a salvage is something it in
     }
 };
 
-# kept in Provisioner::Recipe gives the default remote_prepare, remote_files
-# and restores.  A recipe that overrides one of them must still return what
-# the kept_ methods give, or it keeps a database that never comes down, or
-# never goes back.  And sqlite3, which takes the copy, must be on the guest.
+# Provisioner::RecipeRole::StagedSalvage wraps remote_prepare, remote_files
+# and restores in the class that composes it.  A subclass that overrides one of
+# them again is not wrapped, and keeps a database that never comes down, or
+# never goes back.  A kept without the role does nothing at all.  And sqlite3,
+# which takes the copy, must be on the guest.
 subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
     my $install = '/opt/domains';
     my $domain  = 'vm.test';
 
     foreach my $recipe ( sort @available ) {
         my $class = eval { Provisioner::Cookbook->load( $recipe, distro => $DISTRO ) } or next;
-        my %kept  = $class->kept( install_dir => $install, domain => $domain );
+        unless ( $class->DOES('Provisioner::RecipeRole::StagedSalvage') ) {
+            ok( !$class->can('kept'), "$recipe: declares kept only with the role that acts on it" );
+            next;
+        }
+        my %kept = $class->kept( install_dir => $install, domain => $domain );
         next unless %kept;
 
         my %prepare = map { $_ => 1 } $class->remote_prepare( $install, $domain );
@@ -1586,6 +1591,12 @@ subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
         foreach my $dest ( sort keys %wanted ) {
             is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores, or the fragment after it, puts back $dest" );
         }
+
+        # The data target runs before the fragment, so a path that both
+        # restore is put back early, and the restore of the fragment declines.
+        my %early = $class->restores(%config);
+        my @twice = grep { exists $early{$_} } sort keys %{ { late_restores( $class, %config ) } };
+        is_deeply( \@twice, [], "$recipe: the data target leaves to the fragment what the fragment restores" );
 
         is( exception { $class->kept_hide( $install, $domain ) }, undef, "$recipe: kept_hide answers" );
 
@@ -1616,6 +1627,7 @@ subtest 'each live SQLite database is kept, and no tree fetches it' => sub {
 
     foreach my $recipe ( sort keys %live ) {
         my $class = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
+        ok( $class->DOES('Provisioner::RecipeRole::StagedSalvage'), "$recipe: composes the role that stages what it keeps" );
         my %kept  = $class->kept( install_dir => $install, domain => $domain );
         my %path  = map { local ($_) = $_; $kept{$_}{path} => $kept{$_} } keys %kept;
         my %files = $class->remote_files( $install, $domain );

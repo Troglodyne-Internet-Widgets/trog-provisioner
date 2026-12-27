@@ -13,6 +13,7 @@ use UUID ();
 use Provisioner::Recipe::nginx();
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::roundcube
 
@@ -167,9 +168,10 @@ sub enrich {
 
 =head2 $recipe->kept(%opts)
 
-F<roundcube.db> in C<$install_dir/webmail.${domain}_data>, the database of
-user data.  See L</DESCRIPTION>.  php-fpm writes it in WAL mode, so the salvage
-takes the C<.backup> of C<sqlite3>.  See C<kept> in L<Provisioner::Recipe>.
+F<roundcube.db> in C<$install_dir/webmail.${domain}_data>, the database of user
+data.  See L</DESCRIPTION>.  php-fpm writes it in WAL mode, so the salvage
+takes the C<.backup> of C<sqlite3>.  See C<kept> in
+L<Provisioner::RecipeRole::StagedSalvage>.
 
 It goes back owned by the service user and the C<www-data> group, with the mode
 C<0640> that the DSN in F<config.inc.php> names.  The salvage gets only
@@ -273,5 +275,7 @@ sub cache_classes {
     my ($class) = @_;
     return $class->github_release_classes;
 }
+
+with 'Provisioner::RecipeRole::StagedSalvage';
 
 1;
