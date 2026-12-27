@@ -226,7 +226,8 @@ foreach my $program (sort keys %runs) {
     is(scalar getpwuid($st[4] // -1), '[% user %]', 'and belongs to [% user %]');
     is(scalar getgrgid($st[5] // -1), $agent, "with the group $agent");
 [% IF agent_user -%]
-    my $env = "env PERL5LIB=$lib/lib/perl5 PATH=$lib/bin:/usr/bin:/bin";
+    # The perl of the units, which built the lib, before the perl of the system.
+    my $env = "env PERL5LIB=$lib/lib/perl5 PATH=$lib/bin:/opt/perl5/current/bin:/usr/bin:/bin";
     my $said = qx{runuser -u '[% agent_user %]' -- $env perl -MPerl::Critic::Policy::Variables::RequireNoAutovivification -e 1 2>&1};
     is($? >> 8, 0, '[% agent_user %] loads a policy of the standards from it') or diag $said;
     system('runuser', '-u', '[% agent_user %]', '--', 'test', '-w', "$lib/lib/perl5");
