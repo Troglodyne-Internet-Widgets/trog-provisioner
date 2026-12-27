@@ -393,21 +393,18 @@ subtest 'claude runs as the agent account' => sub {
     my ( $status, $out ) = $run->();
     is_deeply( [ $status, $out ], [ 0, "sk-agent|-p --verbose\n" ], 'with it, claude gets the token of the agent, and every argument' );
 
-    # clod-podman.sh, on copies of the files of subordinate ids, with fakes
-    # that say what they were asked.  THE REPLICA in Provisioner::Recipe::clod.
+    # clod-podman.sh, with fakes that say what they were asked, and the
+    # rootless_podman of script_dir among them.  t/rootless_podman.t tests that
+    # script.  THE REPLICA in Provisioner::Recipe::clod.
     my $etc    = tempdir( CLEANUP => 1 );
     my $fakes  = tempdir( CLEANUP => 1 );
     my $asked  = "$fakes/asked";
-    my $podman = File::Slurper::read_text("$dir/clod-podman.sh") =~ s{/etc/sub}{$etc/sub}gr =~ s/\Q$got{agent_home}\E/$etc/gr;
+    my $podman = File::Slurper::read_text("$dir/clod-podman.sh") =~ s{/bogus/bin/}{$fakes/}gr =~ s/\Q$got{agent_home}\E/$etc/gr;
     File::Slurper::Temp::write_text( "$etc/podman.sh", $podman );
-    for my $fake (qw{usermod loginctl systemctl runuser}) {
+    for my $fake (qw{rootless_podman runuser}) {
         File::Slurper::Temp::write_text( "$fakes/$fake", qq{#!/bin/sh\necho $fake "\$*" >> '$asked'\n} );
         chmod 0755, "$fakes/$fake" or die "chmod: $!";
     }
-    File::Slurper::Temp::write_text( "$fakes/id", "#!/bin/sh\necho 4321\n" );
-    chmod 0755, "$fakes/id" or die "chmod: $!";
-    File::Slurper::Temp::write_text( "$etc/subuid", "one:100000:65536\ntwo:300000:65536\n" );
-    File::Slurper::Temp::write_text( "$etc/subgid", "one:100000:400000\n" );
     my $podman_run = sub {
         unlink $asked;
         local $ENV{PATH} = "$fakes:/usr/bin:/bin";
@@ -419,18 +416,15 @@ subtest 'claude runs as the agent account' => sub {
     is_deeply(
         [ split m/\n/, $podman_asked ],
         [
-            'usermod --add-subuids 500000-565535 test-agent',
-            'usermod --add-subgids 500000-565535 test-agent',
-            'loginctl enable-linger test-agent',
-            'systemctl start user@4321.service',
+            'rootless_podman test-agent',
             "runuser -u test-agent -- env HOME=$etc PATH=/opt/perl5/current/bin:/usr/bin:/bin /opt/perl5/current/bin/perl -I/bogus/bot.test.test/App-Clod/lib /bogus/bot.test.test/App-Clod/script/clod-replica build",
         ],
-        'it gives the agent the ids after every range of either file, lingering, and then builds the replica as the agent'
+        'it lets the agent run rootless podman, and then builds the replica as the agent'
     );
-    File::Slurper::Temp::write_text( "$etc/subuid", "test-agent:100000:65536\n" );
-    File::Slurper::Temp::write_text( "$etc/subgid", "test-agent:100000:65536\n" );
-    ( undef, $podman_asked ) = $podman_run->();
-    unlike( $podman_asked, qr/^usermod/m, 'and gives no more ids to an agent that has its own' );
+    File::Slurper::Temp::write_text( "$fakes/rootless_podman", "#!/bin/sh\nexit 3\n" );
+    ( $podman_exit, $podman_asked ) = $podman_run->();
+    isnt( $podman_exit, 0, 'and fails without a build when the agent cannot run podman' );
+    unlike( $podman_asked, qr/^runuser/m, 'which it then does not try' );
     my $podman_queued = index( $said, "/bogus/bin/queue_postrun_task '/bogus/bot.test.test/clod-podman.sh'" );
     ok( $podman_queued > index( $said, 'packages_restore' ), 'the postrun runs it last, because the bot runs without the image' );
 

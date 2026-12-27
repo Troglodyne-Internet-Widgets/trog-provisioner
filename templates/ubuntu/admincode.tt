@@ -22,6 +22,10 @@ install -m 0600 /dev/null [% install_dir %]/[% domain %]/.repos_for.token
 printf '%s' '[% repo.token %]' > [% install_dir %]/[% domain %]/.repos_for.token
 cd [% install_dir %]/[% domain %]/[% basedir %] && sudo -u [% admin_user %] [% admin_home %]/bin/repos_for [% repo.api_url %] [% repo.repos_for.join(' ') %] < [% install_dir %]/[% domain %]/.repos_for.token; status=$$?; rm -f [% install_dir %]/[% domain %]/.repos_for.token; exit $$status
 [% END -%]
+[%# Before the smoke, because a clone such as App-Clod declares podman in its
+    metamerge.yml, and its tests run podman as the admin.  Rootless podman in
+    Provisioner::Recipe::admincode. -%]
+[% script_dir %]/queue_postrun_task [% script_dir %]/rootless_podman [% admin_user %]
 [% IF modules.grep('^claude$').size() %]
 [%# Deferred, because the claude recipe installs the settings file, and its
     target can run after this one.  Each clone becomes a directory the agent

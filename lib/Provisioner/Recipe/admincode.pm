@@ -120,6 +120,20 @@ The install runs as root, and the tests run as the admin, who owns the clones.
 Every file that the install leaves in a clone goes to the admin afterwards.  See
 F<scripts/smoke_perl_modules.pl>.
 
+=head2 Rootless podman
+
+The admin may run rootless podman, so that the tests of a clone can run it as
+the admin.  App-Clod does this: C<clod-replica build> makes a podman image of
+the bot host, and its author tests run jobs in that image.  So in the postrun,
+before the smoke, F<scripts/rootless_podman> gives the admin a range of
+subordinate ids, if the admin has none yet, and lingering.  The clod recipe
+does the same for its agent.  See THE REPLICA in L<Provisioner::Recipe::clod>.
+
+The recipe does not install podman.  A repository that needs it declares
+C<podman> and C<uidmap> in its F<metamerge.yml>, as App-Clod does, and the
+smoke installs them.  Without the C<perl> recipe there is no smoke, so the
+admin then has the ids and the lingering, and no podman.
+
 =head2 Cloning while the fetch cache is in front of it
 
 F<scripts/repos_for> asks each C<api_url> for the repositories of an entity.

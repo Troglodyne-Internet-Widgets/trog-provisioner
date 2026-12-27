@@ -249,8 +249,8 @@ can give:
 
 =item * Subordinate ids in F</etc/subuid> and F</etc/subgid>, which podman
 maps the accounts of the image to.  F<useradd> gives none to a system account,
-and the claude recipe makes the agent one.  So F<clod-podman.sh> gives it the
-65536 ids after every range that the two files give out already.
+and the claude recipe makes the agent one.  So F<scripts/rootless_podman>
+gives it the 65536 ids after every range that the two files give out already.
 
 =item * Lingering, so that systemd keeps an instance of the account and its
 F</run/user>.  Without it, podman fails at once.
@@ -259,7 +259,8 @@ F</run/user>.  Without it, podman fails at once.
 
 =back
 
-F<clod-podman.sh> does the first two in the postrun, after the units start,
+F<clod-podman.sh> does the first two in the postrun, with
+F<scripts/rootless_podman>, after the units start,
 because the claude recipe makes the account after this fragment runs, and the
 bot runs without the image.  Then it builds the image, as C<agent_user>, from
 the checkout of the bot.  The build fetches the base image and packages from

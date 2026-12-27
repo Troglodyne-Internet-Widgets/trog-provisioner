@@ -1,0 +1,45 @@
+#!/bin/bash
+
+# Let an account run rootless podman.
+#
+#     rootless_podman <account>
+#
+# Rootless podman needs two things that only root can give.  The first is a
+# range of subordinate ids in /etc/subuid and /etc/subgid, which podman maps
+# the accounts of a container to.  useradd gives none to a system account.  So
+# an account with no range gets the 65536 ids after every range of either
+# file, and at least 100000, the SUB_UID_MIN of login.defs, so that no two
+# accounts share an id.  An account that has a range keeps it.
+#
+# The second is lingering, so that systemd keeps an instance of the account and
+# its /run/user while nobody is logged in as it.  Without it, podman fails at
+# once.  The start waits for the instance that makes the directory.
+#
+# It does not install podman, which a recipe names in deps, or a repository in
+# its metamerge.yml.  ROOTLESS_PODMAN_SUBUID and ROOTLESS_PODMAN_SUBGID name
+# other files for a test.
+
+set -euo pipefail
+
+account="${1:?usage: rootless_podman <account>}"
+subuid="${ROOTLESS_PODMAN_SUBUID:-/etc/subuid}"
+subgid="${ROOTLESS_PODMAN_SUBGID:-/etc/subgid}"
+count=65536
+
+id -u "$account" >/dev/null
+
+next_free() {
+    awk -F: 'BEGIN { n = 100000 } NF >= 3 && $2 + $3 > n { n = $2 + $3 } END { print n }' "$subuid" "$subgid"
+}
+
+if ! grep -q "^$account:" "$subuid"; then
+    start="$(next_free)"
+    usermod --add-subuids "$start-$((start + count - 1))" "$account"
+fi
+if ! grep -q "^$account:" "$subgid"; then
+    start="$(next_free)"
+    usermod --add-subgids "$start-$((start + count - 1))" "$account"
+fi
+
+loginctl enable-linger "$account"
+systemctl start "user@$(id -u "$account").service"
