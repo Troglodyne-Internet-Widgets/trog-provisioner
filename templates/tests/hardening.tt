@@ -13,6 +13,46 @@ use Test::More;
 }
 [% END -%]
 
+{
+    # The value that the next boot gets is the last one that systemd-sysctl
+    # reads, in the order of the names of the files of every sysctl.d.
+    my $config = `/usr/lib/systemd/systemd-sysctl --cat-config 2>&1`;
+    my %at_boot;
+    foreach my $line ( split m/\n/, $config ) {
+        next unless $line =~ m/^\s*-?([\w.\/-]+)\s*=\s*(\S+)/;
+        ( my $key = $1 ) =~ tr{/}{.};
+        $at_boot{$key} = $2;
+    }
+[% FOR key IN sysctl.keys().sort() -%]
+    is( $at_boot{'[% key %]'}, '[% sysctl.$key %]', 'and the next boot sets [% key %] = [% sysctl.$key %]' ) or diag $config;
+[% END -%]
+}
+
+{
+    # Provisioner::Recipe::hardening says why apport may not start at boot.
+    my $apport = `systemctl is-enabled apport.service 2>&1`;
+    chomp $apport;
+    ok( $apport eq 'masked' || $apport =~ m/not[ -]found|No such file/, 'apport does not start at boot, where it sets fs.suid_dumpable to 2' ) or diag $apport;
+    my $pattern = `cat /proc/sys/kernel/core_pattern`;
+    unlike( $pattern, qr/apport/, 'and takes no core dump through its pipe' ) or diag $pattern;
+}
+
+{
+    # sudo opens a session through PAM, as a login and cron do, so pam_limits
+    # sets the limits of hardening.limits.conf.
+    my $limits = `sudo -u nobody sh -c 'ulimit -S -c; ulimit -H -c' 2>&1`;
+    is( $limits, "0\n0\n", 'a session of PAM may write no core dump' ) or diag $limits;
+}
+
+[% FOR dir IN private_directories -%]
+{
+    my @st = stat '[% dir %]';
+    is( sprintf( '%o', ( $st[2] // 0 ) & oct 7777 ), '700', 'only root reads [% dir %]' );
+    my $override = `dpkg-statoverride --list [% dir %] 2>&1`;
+    like( $override, qr{^root root 0?700 \Q[% dir %]\E$}m, 'and dpkg keeps that mode through an upgrade' ) or diag $override;
+}
+[% END -%]
+
 [% FOR module IN blocked_modules -%]
 {
     # --show-depends prints what modprobe would do, and loads nothing.
