@@ -218,8 +218,13 @@ SKIP: {
     system('runuser', '-u', '[% restricted_user %]', '--', 'ls', '[% install_dir %]/[% domain %]');
     isnt($? >> 8, 0, 'and cannot list that directory');
 
-    my @strays = grep { length } split m/\n/, qx{find '$restricted' ! -user '[% restricted_user %]' -printf '%u %p\\n' 2>&1};
-    is_deeply(\@strays, [], 'everything in its home belongs to [% restricted_user %]') or diag join "\n", @strays;
+    # The subordinate ids of the account own what its rootless containers
+    # made, such as the layers of an image in its store.
+    my @own    = map { [ (split /:/)[1, 2] ] } grep { m/^\Q[% restricted_user %]\E:/ } split /\n/, (do { local (@ARGV, $/) = '/etc/subuid'; <> } // '');
+    my $mapped = sub { my ($uid) = @_; return grep { $uid >= $_->[0] && $uid < $_->[0] + $_->[1] } @own };
+    my @strays = grep { my ($uid) = m/^(\d+)[ ]/; !defined $uid || !$mapped->($uid) }
+                 grep { length } split m/\n/, qx{find '$restricted' ! -user '[% restricted_user %]' -printf '%U %p\\n' 2>&1};
+    is_deeply(\@strays, [], 'everything in its home belongs to [% restricted_user %], or to one of its subordinate ids') or diag join "\n", @strays;
 }
 [% END %]
 
