@@ -1998,6 +1998,21 @@ subtest 'prune_base_images removes what no disk is backed by, and never the newe
     is_deeply( \@deleted, [], 'a disk that qemu-img does not answer for keeps every volume' );
     like( $warned, qr/Could[ ]not[ ]read[ ]the[ ]backing[ ]file[ ]of[ ]two-qcow2/, 'and says so' );
 
+    # A directory in the pool, such as the pool of a session, has no backing
+    # file, and qemu-img refuses it.
+    @deleted = @asked = ();
+    %backing = map { local ($_) = $_; $_ => $json->(undef) } keys %backing;
+    push @{ $pool->{volumes} }, FakeBaseVolume->new( name => 'session', path => '/pool/session', type => Sys::Virt::StorageVol::TYPE_DIR() );
+    $warned = '';
+    {
+        local $SIG{__WARN__} = sub { $warned .= $_[0] };
+        quietly( sub { $hv->prune_base_images } );
+    }
+    is_deeply( [ sort @deleted ], [ sort $middle, $oldest ], 'a directory in the pool does not stop the old volumes going' );
+    ok( !( grep { m{/pool/session\z} } @asked ), 'because qemu-img is not asked about it' );
+    is( $warned, '', 'and nothing warns' );
+    pop @{ $pool->{volumes} };
+
     # The newest is not known without dates.
     @deleted         = ();
     %backing         = map { local ($_) = $_; $_ => $json->(undef) } keys %backing;
@@ -2032,6 +2047,7 @@ subtest 'prune_base_images removes what no disk is backed by, and never the newe
     sub new      ( $class, %info ) { return bless {%info}, $class }
     sub get_name ($self)           { return $self->{name} }
     sub get_path ($self)           { return $self->{path} }
+    sub get_info ($self)           { return { type => $self->{type} // Sys::Virt::StorageVol::TYPE_FILE() } }
 }
 
 {
