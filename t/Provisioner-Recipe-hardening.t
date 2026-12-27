@@ -138,6 +138,40 @@ subtest 'timesyncd polls at least every 1024 s' => sub {
     ok( $line{'if systemctl is-active --quiet systemd-timesyncd; then systemctl restart systemd-timesyncd; fi'},                  'and restarts timesyncd only where it runs' ) or diag $fragment;
 };
 
+# The hook runs as /etc/ufw/after.init runs it, with a fake sysctl that says
+# what it was asked, and fails when told to.
+subtest 'the hook of ufw applies the sysctl values again after ufw does' => sub {
+    my %files = $recipe->template_files();
+    is( $files{'hardening.after.init.tt'}, 'hardening_after_init', 'the hook is rendered' );
+    my $fragment = $recipe->render_raw( 'hardening.global.tt', $validate->(), packager_remove_invocation => 'apt-get remove -y' );
+    my %line     = map { $_ => 1 } split m/\n/, $fragment;
+    ok( $line{'install -o root -g root -m 0750 hardening_after_init /etc/ufw/after.init.d/hardening-sysctl'}, 'and installed under a name with no dot, which run-parts runs' ) or diag $fragment;
+
+    my $bin   = File::Temp->newdir();
+    my $asked = "$bin/asked";
+    File::Slurper::Temp::write_text( "$bin/sysctl", qq{#!/bin/sh\necho "\$*" >> '$asked'\nexit \${FAKE_EXIT:-0}\n} );
+    chmod 0755, "$bin/sysctl" or die "chmod: $!";
+    my $hook = File::Temp->new();
+    File::Slurper::Temp::write_text( $hook->filename, render( 'hardening.after.init.tt', $validate->() ) );
+    my $run = sub ( $arg, $fail = 0 ) {
+        unlink $asked;
+        local $ENV{PATH}      = "$bin:/usr/bin:/bin";
+        local $ENV{FAKE_EXIT} = $fail;
+        IPC::Run3::run3( [ 'sh', $hook->filename, $arg ], \undef, \my $out, \my $err );
+        return ( $? >> 8, ( -e $asked ? File::Slurper::read_text($asked) : q{} ), $err );
+    };
+
+    my ( $status, $said ) = $run->('start');
+    is_deeply( [ $status, $said ], [ 0, "-q -p /etc/sysctl.d/99-zz-hardening.conf\n" ], 'on start it applies the file of the recipe' );
+    foreach my $arg (qw{stop flush-all}) {
+        ( $status, $said ) = $run->($arg);
+        is_deeply( [ $status, $said ], [ 0, q{} ], "and on $arg it does nothing, because the values do not depend on the rules" );
+    }
+    ( $status, undef, my $err ) = $run->( 'start', 1 );
+    is( $status, 0, 'a sysctl that fails does not fail the firewall' );
+    like( $err, qr/after[.]init:[ ]sysctl[ ]-p[ ]\S+[ ]failed/, 'and says so' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing;
