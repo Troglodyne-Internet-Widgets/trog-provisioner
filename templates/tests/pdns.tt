@@ -49,11 +49,7 @@ ok(-s $zonedb, 'which is /var/spool/powerdns/zones.db on the host');
 # A secondary holds the zones of its primary, and builds none.  See
 # "Secondaries" in Provisioner::Recipe::pdns.
 my $global = do { local (@ARGV, $/) = '/etc/powerdns/pdns.d/00-global.conf'; <> } // '';
-like($global, qr/^secondary=yes$/m,     'pdns is a secondary') or diag $global;
-like($global, qr/^autosecondary=yes$/m, 'and makes a zone that its primary notifies it of') or diag $global;
-
-my $autoprimary = `sqlite3 -batch '$zonedb' "SELECT nameserver FROM supermasters WHERE ip = '[% primary_address %]'" 2>&1`;
-is($autoprimary, "[% secondary_name %]\n", 'its primary at [% primary_address %] is its autoprimary, for the name of this guest') or diag $autoprimary;
+like($global, qr/^secondary=yes$/m, 'pdns is a secondary') or diag $global;
 my $keys = `sqlite3 -batch '$zonedb' "SELECT COUNT(*) FROM tsigkeys WHERE name = '[% secondary_name %]'" 2>&1`;
 is($keys, "1\n", 'with the TSIG key that its primary issued') or diag $keys;
 
@@ -112,6 +108,21 @@ for my $try ( 1 .. 30 ) {
 }
 ok( @copies && !@untaken, 'and pdns here takes each zone again, signed with its key' ) or diag "not taken again: @untaken";
 
+# The members of the catalog of the primary, from a transfer with the key of
+# this guest, and the members here.  pdns makes and deletes a member here as
+# the catalog lists it, so the two are the same once the catalog is current.
+my ( @listed, @members );
+for my $try (1 .. 60) {
+    @listed  = sort map { m/\sPTR\s+(\S+?)\.?$/ ? lc $1 : () } split m/\n/, `dig +nocmd +nostats +time=3 +tries=1 -k @{[ $keyconf->filename ]} \@[% primary_address %] catalog.invalid AXFR 2>&1`;
+    @members = sort grep { m/\S/ } split m/\n/, `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type = 'SLAVE' AND catalog = 'catalog.invalid'" 2>&1`;
+    last if @listed && "@listed" eq "@members";
+    sleep 2;
+}
+ok(@listed, 'its primary lists its zones in a catalog, which it transfers with the key (' . scalar(@listed) . ')');
+is("@members", "@listed", 'and each member of that catalog is a zone here, and nothing else is') or diag "here: @members";
+my $unkeyed = `sqlite3 -batch '$zonedb' "SELECT name FROM domains d WHERE type IN ('SLAVE', 'CONSUMER') AND NOT EXISTS (SELECT 1 FROM domainmetadata m WHERE m.domain_id = d.id AND m.kind = 'AXFR-MASTER-TSIG')" 2>&1`;
+is($unkeyed, '', 'and it transfers each with the key, also a zone that the catalog made') or diag $unkeyed;
+
 # A zone that arrives after the build is forwarded too.
 my $timer = `systemctl is-active pdns-forwards.timer 2>&1`;
 chomp $timer;
@@ -127,8 +138,10 @@ my $global = do { local (@ARGV, $/) = '/etc/powerdns/pdns.d/00-global.conf'; <> 
 like($global, qr/^primary=yes$/m, 'pdns is a primary, which notifies its secondaries') or diag $global;
 SKIP: {
     skip 'this guest has no secondary', 2 unless @secondaries;
-    my $native = `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type <> 'MASTER'" 2>&1`;
+    my $native = `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type <> 'MASTER' AND name <> 'catalog.invalid'" 2>&1`;
     is($native, '', 'every zone is a primary zone, which pdns notifies a secondary of') or diag $native;
+    my $outside = `sqlite3 -batch '$zonedb' "SELECT name FROM domains WHERE type = 'MASTER' AND catalog IS NOT 'catalog.invalid'" 2>&1`;
+    is($outside, '', 'and a member of the catalog, so a secondary deletes a zone that this guest deletes') or diag $outside;
     foreach my $secondary (@secondaries) {
         my $without = `sqlite3 -batch '$zonedb' "SELECT name FROM domains d WHERE NOT EXISTS (SELECT 1 FROM domainmetadata m WHERE m.domain_id = d.id AND m.kind = 'ALSO-NOTIFY' AND m.content = '$secondary->[1]')" 2>&1`;
         is($without, '', "and notifies $secondary->[0] of each") or diag $without;
@@ -254,9 +267,10 @@ like($zones, qr/^\Q[% domain %]\E=127\.0\.0\.1:2500$/m,
 [% END -%]
 
 # Every zone that the authoritative server holds, the zones of other guests
-# among them, is one that the recursor answers for.  Otherwise the CA of this
+# among them, is one that the recursor answers for.  The catalog is not a zone
+# that anybody asks for.  Otherwise the CA of this
 # guest, which asks the recursor, cannot see the challenge of such a zone.
-my @held = grep { m/\S/ } split m/\n/, `sqlite3 -batch /var/spool/powerdns/zones.db 'SELECT name FROM domains' 2>&1`;
+my @held = grep { m/\S/ } split m/\n/, `sqlite3 -batch /var/spool/powerdns/zones.db "SELECT name FROM domains WHERE name <> 'catalog.invalid'" 2>&1`;
 ok(scalar @held, 'the authoritative server holds zones') or diag "@held";
 foreach my $zone (@held) {
     my $soa = `dig +short +time=3 +tries=1 \@127.0.0.1 '$zone' SOA 2>&1`;

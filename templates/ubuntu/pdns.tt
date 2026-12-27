@@ -16,10 +16,11 @@ grep -qF 'addNTA("[% domain %]"' /etc/powerdns/recursor.lua 2>/dev/null || cat p
 [% END -%]
 rm -f pdns-recursor-domain.conf pdns-recursor-domain.lua
 [% IF secondary_of -%]
-[%# A secondary builds no zone.  It takes every zone of its primary, which
-    notifies it from primary_address, with the key that bin/provision got from
-    the primary.  See "Secondaries" in Provisioner::Recipe::pdns. -%]
-[% script_dir %]/pdns_client follow [% primary_address %] [% secondary_name %]
+[%# A secondary builds no zone.  It takes every zone that the catalog of its
+    primary lists, with the key that bin/provision got from the primary.  In
+    the postrun, because pdns_client follow asks the API, which pdns answers
+    only once it is up.  See "Secondaries" in Provisioner::Recipe::pdns. -%]
+[% script_dir %]/queue_postrun_task [% script_dir %]/pdns_client follow [% primary_address %] [% secondary_name %]
 rm -f zonefile pdns-held-zones.sh
 install -o root -g root -m 0644 pdns-forwards.service /etc/systemd/system/pdns-forwards.service
 install -o root -g root -m 0644 pdns-forwards.timer /etc/systemd/system/pdns-forwards.timer

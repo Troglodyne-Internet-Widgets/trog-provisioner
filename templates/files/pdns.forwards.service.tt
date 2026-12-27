@@ -1,12 +1,15 @@
-[%# On a secondary, the recursor forwards each zone that its primary sent
-    since the last run, as the build does for the zones that it holds.  See
+[%# On a secondary, pdns_client follow gives the key of the primary to each
+    zone that the catalog of the primary made since the last run.  Then the
+    recursor forwards each zone that the secondary holds, and no zone that the
+    catalog deleted, as the build does for the zones that it holds.  See
     "Secondaries" in Provisioner::Recipe::pdns. -%]
 [Unit]
-Description=Forward each zone that pdns holds to it, from the recursor
+Description=Follow the catalog of the primary, and forward each zone that pdns holds to it, from the recursor
 After=pdns.service pdns-recursor.service
 
 [Service]
 Type=oneshot
+ExecStart=[% script_dir %]/pdns_client follow [% primary_address %] [% secondary_name %]
 ExecStart=[% script_dir %]/pdns_client forwards
 ExecStart=/usr/bin/rec_control reload-zones
 ExecStart=/usr/bin/rec_control reload-lua-config

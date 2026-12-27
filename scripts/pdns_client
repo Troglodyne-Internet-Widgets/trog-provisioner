@@ -13,6 +13,7 @@ use Data::Validate::Domain ();
 use Data::Validate::IP     ();
 use IPC::Open3             ();
 use List::Util             qw{any uniq};
+use JSON                   ();
 
 =head1 pdns_client
 
@@ -62,7 +63,9 @@ C<release> deletes the zone and the token, and the forward.  Any of them can be
 gone already.
 
 C<forwards> writes the forward and the trust anchor of each zone in the
-database.  Each zone keeps one of each, however often it runs.  The build of this guest
+database.  Each zone keeps one of each, however often it runs.  It deletes the
+forward and the trust anchor of a zone that the database no longer holds, but
+only a forward to the authoritative server of this guest.  The build of this guest
 runs it before it starts the recursor, because the database comes back from the
 salvage of the guest before it, and the recursor configuration does not.
 
@@ -99,12 +102,10 @@ C<secondary> makes NAME, a guest at ADDRESS, a secondary of every zone on this
 guest.  It records NAME and ADDRESS in F</var/spool/powerdns/secondaries>, which
 a rebuild keeps: see C<%KEPT> in L<Provisioner::Recipe::pdns>.  It replaces the TSIG key of NAME with a new
 one, then runs C<serve> and C<notify>.  It writes the secret of the key to
-F</etc/powerdns/tsig/NAME.key>, and after it the name of each zone, each after
-a comma on the same line, last and only after all of that worked.  It prints
-nothing.  C<bin/provision> reads that file and removes it.  A NOTIFY that fails is no
-failure.  C<bin/provision> asks for the key before it builds the secondary, so
-the secondary is usually not up to take the NOTIFY.  The list of zones is how it
-gets them.
+F</etc/powerdns/tsig/NAME.key>, last and only after all of that worked.  It
+prints nothing.  C<bin/provision> reads that file and removes it.  A NOTIFY that
+fails is no failure.  The new secondary is not up yet, and takes the zones from
+the catalog.
 
 C<unsecondary> takes NAME back out: its line, its TSIG key, and the C<NS>
 record that names it in each zone.  Then it runs C<serve> for the secondaries
@@ -119,22 +120,38 @@ No C<ALLOW-AXFR-FROM> names the address.  pdns allows a transfer that either
 one admits, so the address alone would admit an unsigned one, and the key would
 add nothing.  C<serve> removes such a setting that an older C<serve> gave.  C<SOA-EDIT-API> is
 C<INCREASE> where the zone has no rule yet, so a change through the API moves
-the serial.  Each secondary is in the C<NS> set of the zone, because an
-autosecondary takes only a zone that names it.  Where that adds a record, the
+the serial.  Each secondary is in the C<NS> set of the zone, because it
+answers for the zone as well.  Where that adds a record, the
 serial of the zone goes up by one.  It writes the database and not the API,
 because the build runs it before pdns starts.  With no secondaries, it removes
 those settings, and changes nothing else.
 
+C<serve> also keeps the catalog zone C<catalog.invalid> (RFC 9432) of the
+secondaries.  pdns lists each zone in it as a member, and raises its serial at
+each change of a member, so a secondary learns of a zone that this guest makes
+or deletes.  The catalog gets the settings of the secondaries as any zone does.
+With no secondaries, C<serve> deletes the catalog, and each zone leaves it.
+
 C<notify> asks pdns, through the API, to send a C<NOTIFY> for each C<MASTER>
 zone, where this guest has secondaries.  It fails when one of them fails.
 
-C<follow> is for a secondary.  It makes the guest at ADDRESS an autoprimary of
-this guest, which this guest knows as NAME, and loads the TSIG key that
-C<secondary> issued for NAME from F</etc/powerdns/tsig/NAME.key>.  It replaces
-an autoprimary of NAME and a key of NAME that a build before this one made.
-Each zone that the file names becomes a secondary zone of ADDRESS, which pdns
-transfers with that key when it starts, unless this guest holds the zone
-already.  A zone that the primary makes later arrives by its NOTIFY.
+C<follow> is for a secondary, whose primary at ADDRESS knows it as NAME.  It
+loads the TSIG key that C<secondary> issued for NAME from
+F</etc/powerdns/tsig/NAME.key>, and replaces a key of NAME that a build before
+this one made.  Through the API, it makes C<catalog.invalid> a consumer zone of
+ADDRESS, which pdns transfers with that key.  pdns then makes each zone that
+the catalog of the primary lists, and deletes each zone that the catalog no
+longer lists.  pdns gives no key to a zone that it makes from a catalog, so
+C<follow> gives the key to each member that has none, and asks pdns to
+transfer it again.  The timer F<pdns-forwards.timer> runs C<follow> each minute
+for this reason.  It needs a pdns that is up, so the build runs it in the
+postrun.  It has pdns transfer the catalog at once, and waits up to a minute
+for it and for each member that it keyed, because the build next asks the
+recursor for names in those zones.  It fails when the API refuses a step, or
+when the catalog does not arrive.  A member that does not arrive in time, or
+a transfer that pdns does not start, is a warning, and pdns tries again by
+itself.
+
 C<allow> lets CLIENT reach the vhost of the API from ADDRESS, one IPv4 or IPv6
 address.  The vhost answers only the addresses that it allows, and each request
 needs a token as well.  It replaces the file of CLIENT in
@@ -184,6 +201,16 @@ our $SECONDARIES = '/var/spool/powerdns/secondaries';
 # bin/provision takes it, and on the secondary, where follow reads it.
 our $TSIG_DIR       = '/etc/powerdns/tsig';
 our $TSIG_ALGORITHM = 'hmac-sha256';
+
+# The catalog zone of a primary, which lists each of its zones, so that a
+# secondary also deletes a zone that the primary deletes.  Under .invalid,
+# which no resolver ever asks a nameserver for.  See serve and follow.
+our $CATALOG = 'catalog.invalid';
+
+my $JSON = JSON->new->canonical;
+
+# How many seconds follow waits for pdns to transfer a zone that it asked for.
+our $SETTLE = 60;
 
 # The settings that serve gives a zone for each secondary, as the kind of the
 # metadata and which half of the secondary it names.
@@ -315,7 +342,15 @@ sub forwards {
     my $names;
     transaction( 'read the zones', sub { my ($dbh) = @_; $names = $dbh->selectcol_arrayref('SELECT name FROM domains') } );
 
-    my %held = map { $_ => 1 } grep { dns_name($_) } map { lc s/[.]\z//r } @{$names};
+    my %held = map { $_ => 1 } grep { dns_name($_) && $_ ne $CATALOG } map { lc s/[.]\z//r } @{$names};
+
+    # A forward to the authoritative server of a zone that it no longer holds,
+    # such as one that the catalog of the primary took away.
+    my $to   = "=$AUTH";
+    my @gone = grep { !$held{$_} } map { substr( $_, 0, -length $to ) } grep { length > length $to && substr( $_, -length $to ) eq $to } lines_of($FORWARDS);
+    foreach my $name (@gone) {
+        set_forwarded( $name, 0 );
+    }
     set_forwarded( $_, 1 ) foreach sort keys %held;
     return 0;
 }
@@ -538,7 +573,7 @@ sub bumped_soa {
 }
 
 # Each zone of the database, by its id, with its name, the names that its NS
-# records give, and the content of its SOA.
+# records give, and the content of its SOA.  The catalog is not one of them.
 sub zones_in {
     my ($dbh) = @_;
 
@@ -547,7 +582,7 @@ sub zones_in {
     my %zones;
     foreach my $row ( @{$rows} ) {
         my ( $id, $name, $kind, $type, $content ) = @{$row};
-        next unless dns_name( lc $name );
+        next if !dns_name( lc $name ) || lc $name eq $CATALOG;
         my $zone = $zones{$id} //= { name => lc $name, kind => uc( $kind // q{} ), ns => {} };
         next unless defined $type && defined $content;
         $zone->{ns}{ lc( $content =~ s/[.]\z//r ) } = 1        if $type eq 'NS';
@@ -572,20 +607,14 @@ sub serve {
             my ($dbh) = @_;
 
             my %zones = zones_in($dbh);
+            keep_catalog( $dbh, @secondaries );
             foreach my $id ( sort { $a <=> $b } keys %zones ) {
-                foreach my $kind ( ( map { $_->[0] } @SERVED ), @RETIRED ) {
-                    $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ? AND kind = ?', undef, $id, $kind );
-                }
+                serve_to( $dbh, $id, @secondaries );
+                $dbh->do( 'UPDATE domains SET catalog = ? WHERE id = ?', undef, @secondaries ? $CATALOG : undef, $id );
                 next unless @secondaries;
 
                 my $zone = $zones{$id};
                 $dbh->do( q{UPDATE domains SET type = 'MASTER' WHERE id = ?}, undef, $id );
-                foreach my $secondary (@secondaries) {
-                    my %half = ( name => $secondary->[0], address => $secondary->[1] );
-                    foreach my $served (@SERVED) {
-                        $dbh->do( 'INSERT INTO domainmetadata (domain_id, kind, content) VALUES (?, ?, ?)', undef, $id, $served->[0], $half{ $served->[1] } );
-                    }
-                }
                 $dbh->do( q{INSERT INTO domainmetadata (domain_id, kind, content) SELECT ?, 'SOA-EDIT-API', 'INCREASE' WHERE NOT EXISTS (SELECT 1 FROM domainmetadata WHERE domain_id = ? AND kind = 'SOA-EDIT-API')}, undef, $id, $id );
 
                 my @missing = grep { !$zone->{ns}{$_} } map { $_->[0] } @secondaries;
@@ -598,6 +627,53 @@ sub serve {
         }
     );
     return 0;
+}
+
+# Gives the zone with $id the settings in @SERVED for each of @secondaries,
+# and only those, and none of @RETIRED.
+sub serve_to {
+    my ( $dbh, $id, @secondaries ) = @_;
+
+    foreach my $kind ( ( map { $_->[0] } @SERVED ), @RETIRED ) {
+        $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ? AND kind = ?', undef, $id, $kind );
+    }
+    foreach my $secondary (@secondaries) {
+        my %half = ( name => $secondary->[0], address => $secondary->[1] );
+        foreach my $served (@SERVED) {
+            $dbh->do( 'INSERT INTO domainmetadata (domain_id, kind, content) VALUES (?, ?, ?)', undef, $id, $served->[0], $half{ $served->[1] } );
+        }
+    }
+    return;
+}
+
+# Makes the catalog where this guest has @secondaries, and serves it to them as
+# any other zone, and deletes it where it has none.
+sub keep_catalog {
+    my ( $dbh, @secondaries ) = @_;
+
+    my ($id) = $dbh->selectrow_array( 'SELECT id FROM domains WHERE name = ?', undef, $CATALOG );
+    if ( !@secondaries ) {
+        return unless defined $id;
+        $dbh->do( 'DELETE FROM records WHERE domain_id = ?',        undef, $id );
+        $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ?', undef, $id );
+        $dbh->do( 'DELETE FROM domains WHERE id = ?',               undef, $id );
+        return;
+    }
+
+    if ( !defined $id ) {
+        $dbh->do( q{INSERT INTO domains (name, type) VALUES (?, 'PRODUCER')}, undef, $CATALOG );
+        ($id) = $dbh->selectrow_array( 'SELECT id FROM domains WHERE name = ?', undef, $CATALOG );
+
+        # pdns makes the members from the column catalog of each zone, and
+        # sets the serial, which starts below the epoch, to the time of each
+        # change of them.
+        my @records = ( [ SOA => 'invalid. hostmaster.invalid. 1 3600 600 604800 1800' ], [ NS => 'invalid.' ] );
+        foreach my $record (@records) {
+            $dbh->do( 'INSERT INTO records (domain_id, name, type, content, ttl, prio, disabled, auth) VALUES (?, ?, ?, ?, 3600, 0, 0, 1)', undef, $id, $CATALOG, @{$record} );
+        }
+    }
+    serve_to( $dbh, $id, @secondaries );
+    return;
 }
 
 sub notify {
@@ -626,29 +702,26 @@ sub secondary {
     transaction( "store the TSIG key of $name", sub { my ($dbh) = @_; store_tsig_key( $dbh, $name, $secret ) } );
 
     serve();
-    my %zones = zones();
 
-    # The secondary is not up yet, so these NOTIFYs can fail, and the zones go
-    # in the file as well.  See follow.
-    warn "Could not send a NOTIFY of every zone to $name, which takes them from the file of its key instead\n" if notify();
+    # The new secondary is not up yet, and takes the zones from the catalog.
+    # The others learn of the new NS set of each zone.
+    warn "Could not send a NOTIFY of every zone\n" if notify();
 
-    write_secret( "$TSIG_DIR/$name.key", $secret, sort map { $_->{name} } values %zones );
+    write_secret( "$TSIG_DIR/$name.key", $secret );
     return 0;
 }
 
-# Writes $secret, and then each of @zones, on one line with a comma before
-# each zone, to $file, which only root can read, through a file beside it.
-# One line, because bin/provision takes a secret of one word.  Neither base64
-# nor a DNS name has a comma in it.
+# Writes $secret on one line to $file, which only root can read, through a
+# file beside it.  One line, because bin/provision takes a secret of one word.
 sub write_secret {
-    my ( $file, $secret, @zones ) = @_;
+    my ( $file, $secret ) = @_;
 
     my $umask  = umask oct 77;
     my $made   = -d $TSIG_DIR || mkdir $TSIG_DIR;
     my $opened = $made && open( my $fh, '>', "$file.new" );
     umask $umask;
     $opened or die "Cannot write $file.new: $!\n";
-    print {$fh} join( ',', $secret, @zones ), "\n";
+    print {$fh} "$secret\n";
     close $fh                    or die "Cannot write $file.new: $!\n";
     rename( "$file.new", $file ) or die "Cannot replace $file: $!\n";
     return;
@@ -681,29 +754,77 @@ sub follow {
     my ( $address, $name ) = @_;
 
     my $file = "$TSIG_DIR/$name.key";
-    my ( $secret, @zones ) = split m/,/, ( lines_of($file) )[0] // q{};
+    my ($secret) = lines_of($file);
     die "$file holds no TSIG key.  bin/provision puts the one that the primary issues there.\n" unless defined $secret && $secret =~ m{\A[[:alnum:]+/]+=*\z}a;
 
-    transaction(
-        "make $address the autoprimary of $name",
-        sub {
-            my ($dbh) = @_;
+    # In the database, because the API would take the secret on the command
+    # line of curl, which every user of the guest can read.
+    transaction( "store the TSIG key of $name", sub { my ($dbh) = @_; store_tsig_key( $dbh, $name, $secret ) } );
 
-            store_tsig_key( $dbh, $name, $secret );
-            $dbh->do( 'DELETE FROM supermasters WHERE nameserver = ?', undef, $name );
-            $dbh->do( q{INSERT INTO supermasters (ip, nameserver, account) VALUES (?, ?, '')}, undef, $address, $name );
+    # PUT changes the consumer that a run before this one made, and fails
+    # where there is none yet.
+    my %consumer = ( kind => 'Consumer', masters => [$address], slave_tsig_key_ids => ["$name."] );
+    my ( $said, $ok ) = api( 'PUT', "zones/$CATALOG.", $JSON->encode( \%consumer ) );
+    ( $said, $ok ) = api( 'POST', 'zones', $JSON->encode( { name => "$CATALOG.", %consumer } ) ) unless $ok;
+    die "Could not make $CATALOG a consumer zone of $address: $said\n" unless $ok;
 
-            # Each zone that the primary held when it issued the key, as a
-            # secondary zone of the primary, where this guest does not hold it
-            # yet.  pdns transfers each when it starts.
-            foreach my $zone ( grep { dns_name($_) } @zones ) {
-                $dbh->do( q{INSERT INTO domains (name, master, type) SELECT ?, ?, 'SLAVE' WHERE NOT EXISTS (SELECT 1 FROM domains WHERE name = ?)}, undef, $zone, $address, $zone );
-                $dbh->do( q{DELETE FROM domainmetadata WHERE kind = 'AXFR-MASTER-TSIG' AND domain_id = (SELECT id FROM domains WHERE name = ?)},    undef, $zone );
-                $dbh->do( q{INSERT INTO domainmetadata (domain_id, kind, content) SELECT id, 'AXFR-MASTER-TSIG', ? FROM domains WHERE name = ? AND type = 'SLAVE'}, undef, $name, $zone );
-            }
-        }
-    );
+    # pdns makes the members when it transfers the catalog, which it has not
+    # done yet after the first run.
+    api( 'PUT', "zones/$CATALOG./axfr-retrieve" ) unless is_transferred($CATALOG);
+    die "pdns did not transfer $CATALOG from $address within $SETTLE seconds\n" if still_untransferred($CATALOG);
+
+    my @unkeyed = unkeyed_members($name);
+    foreach my $member (@unkeyed) {
+        ( $said, $ok ) = api( 'PUT', "zones/$member.", $JSON->encode( { slave_tsig_key_ids => ["$name."] } ) );
+        die "Could not give $member the key of $name: $said\n" unless $ok;
+        ( $said, $ok ) = api( 'PUT', "zones/$member./axfr-retrieve" );
+        warn "Could not have pdns transfer $member again with the key: $said\n" unless $ok;
+    }
+
+    # The build goes on to ask the recursor for names in these zones.
+    my @late = still_untransferred(@unkeyed);
+    warn "pdns did not transfer @late within $SETTLE seconds, and tries again by itself\n" if @late;
     return 0;
+}
+
+# Whether pdns transferred $zone, which then has a serial.
+sub is_transferred {
+    my ($zone) = @_;
+
+    my ( $said, $ok ) = api( 'GET', "zones/$zone.?rrsets=false" );
+    return $ok && $JSON->decode($said)->{serial};
+}
+
+# Each of @zones that pdns has still not transferred after $SETTLE seconds.
+sub still_untransferred {
+    my (@zones) = @_;
+
+    my @left = grep { !is_transferred($_) } @zones;
+    for ( my $waited = 0; @left && $waited < $SETTLE; $waited++ ) {
+        sleep 1;
+        @left = grep { !is_transferred($_) } @left;
+    }
+    return @left;
+}
+
+# The members of the catalog that pdns transfers with no key, or with a key
+# other than $name, without the final dot.  pdns gives no key to a member that
+# it makes from the catalog.
+sub unkeyed_members {
+    my ($name) = @_;
+
+    my ( $said, $ok ) = api( 'GET', 'zones' );
+    die "Could not list the zones: $said\n" unless $ok;
+    my @members = grep { dns_name($_) } map { lc( $_->{name} =~ s/[.]\z//r ) } grep { ( $_->{catalog} // q{} ) eq "$CATALOG." } @{ $JSON->decode($said) };
+
+    my @unkeyed;
+    foreach my $member (@members) {
+        ( $said, $ok ) = api( 'GET', "zones/$member.?rrsets=false" );
+        die "Could not read the zone $member: $said\n" unless $ok;
+        my $keys = $JSON->decode($said)->{slave_tsig_key_ids} // [];
+        push( @unkeyed, $member ) unless "@{$keys}" eq "$name.";
+    }
+    return @unkeyed;
 }
 
 # The file of the addresses of $client in $CLIENTS.

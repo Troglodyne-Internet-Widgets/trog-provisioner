@@ -24,6 +24,7 @@ use Test::MockModule qw{strict};
 use List::Util();
 use File::Temp();
 use DBI();
+use Cpanel::JSON::XS();
 
 use FindBin;
 use FindBin::libs;
@@ -37,6 +38,9 @@ my $recursor = File::Temp::tempdir( CLEANUP => 1 );
     no warnings 'once';
     $Trog::PdnsClient::FORWARDS = "$recursor/forward-zones";
     $Trog::PdnsClient::ANCHORS  = "$recursor/recursor.lua";
+
+    # The fake API transfers a zone at once, or never.
+    $Trog::PdnsClient::SETTLE = 0;
 }
 
 sub lines_in {
@@ -217,11 +221,11 @@ subtest 'a forward that the recursor does not take stops issue before it prints 
 };
 
 subtest 'forwards forwards each zone in the database, once, and asks the recursor nothing' => sub {
-    write_file( "$recursor/forward-zones", "own.test=127.0.0.1:2500", 'elsewhere.test=192.0.2.9' );
-    write_file( "$recursor/recursor.lua", q{addNTA("own.test", "the zone of the domain")} );
+    write_file( "$recursor/forward-zones", qw{own.test=127.0.0.1:2500 elsewhere.test=192.0.2.9 gone.test=127.0.0.1:2500} );
+    write_file( "$recursor/recursor.lua", q{addNTA("own.test", "the zone of the domain")}, q{addNTA("gone.test", "a zone that the catalog deleted")} );
 
     my $dbh = database( zone => 0 );
-    foreach my $name ( 'own.test', 'Client.other.test.', 'not a name' ) {
+    foreach my $name ( qw{own.test Client.other.test. catalog.invalid}, 'not a name' ) {
         $dbh->do( q{INSERT INTO domains (name, type) VALUES (?, 'NATIVE')}, undef, $name );
     }
 
@@ -231,10 +235,15 @@ subtest 'forwards forwards each zone in the database, once, and asks the recurso
     is_deeply( $ran, [], 'and runs nothing, so it reloads nothing, because the build starts the recursor after it' );
 
     my @forwards = lines_in("$recursor/forward-zones");
-    is_deeply( [ sort @forwards ], [ sort qw{client.other.test=127.0.0.1:2500 elsewhere.test=192.0.2.9 own.test=127.0.0.1:2500} ], 'each zone once, in the form that DNS compares, and a forward elsewhere stays' );
+    is_deeply(
+        [ sort @forwards ],
+        [ sort qw{client.other.test=127.0.0.1:2500 elsewhere.test=192.0.2.9 own.test=127.0.0.1:2500} ],
+        'each zone once, in the form that DNS compares, and not the catalog, and a forward elsewhere stays, and the forward of a zone that is gone goes'
+    );
     my @anchors = lines_in("$recursor/recursor.lua");
     is( scalar( grep { index( $_, 'addNTA("own.test"' ) == 0 } @anchors ),          1, 'a zone with a trust anchor has one still' );
     is( scalar( grep { index( $_, 'addNTA("client.other.test"' ) == 0 } @anchors ), 1, 'and a zone without one gets one' );
+    is( scalar( grep { index( $_, 'addNTA("gone.test"' ) == 0 } @anchors ),         0, 'and the trust anchor of the zone that is gone goes' );
 
     {
         no warnings 'once';
@@ -465,7 +474,7 @@ subtest 'secondary makes every zone a primary zone of the secondary, and leaves 
     is( $rc,  0,     'and exits 0' );
     is( $out, q{},   'and prints nothing, because the key goes to a file' );
     is_deeply( [ lines_in("$spool/secondaries") ],         ["$SECONDARY $ADDRESS"], 'it records the name and the address of the secondary' );
-    is_deeply( [ lines_in("$spool/tsig/$SECONDARY.key") ], ["$SECRET,$NAME"],       'and leaves the secret of the key where bin/provision takes it, with the zones that it holds' );
+    is_deeply( [ lines_in("$spool/tsig/$SECONDARY.key") ], [$SECRET],               'and leaves the secret of the key where bin/provision takes it' );
     is( ( stat "$spool/tsig/$SECONDARY.key" )[2] & oct 77, 0, 'where only its owner can read it' );
 
     is_deeply( rows( $dbh, 'SELECT name, algorithm, secret FROM tsigkeys' ), [ [ $SECONDARY, 'hmac-sha256', $SECRET ] ], 'the key goes into the database' );
@@ -476,8 +485,20 @@ subtest 'secondary makes every zone a primary zone of the secondary, and leaves 
         { 'ALSO-NOTIFY' => [$ADDRESS], 'TSIG-ALLOW-AXFR' => [$SECONDARY], 'SOA-EDIT-API' => ['INCREASE'] },
         'it is notified to the address of the secondary, which may transfer it only with the key, and a change through the API moves its serial'
     );
-    is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'the secondary joins the NS set, which an autosecondary asks for' );
+    is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'the secondary joins the NS set, because it answers for the zone as well' );
     is( serial_of($dbh), 101, 'and the serial goes up by one with it' );
+
+    is_deeply( rows( $dbh, 'SELECT name, type, catalog FROM domains ORDER BY id' ), [ [ $NAME, 'MASTER', 'catalog.invalid' ], [ 'catalog.invalid', 'PRODUCER', undef ] ], 'the zone is a member of the catalog, which pdns produces' );
+    is_deeply(
+        rows( $dbh, q{SELECT r.type, r.content FROM records r JOIN domains d ON d.id = r.domain_id WHERE d.name = 'catalog.invalid' AND r.name = d.name ORDER BY r.type} ),
+        [ [ 'NS', 'invalid.' ], [ 'SOA', 'invalid. hostmaster.invalid. 1 3600 600 604800 1800' ] ],
+        'the catalog has an SOA with a serial below the epoch, which pdns raises, and an NS'
+    );
+    is_deeply(
+        rows( $dbh, q{SELECT m.kind, m.content FROM domainmetadata m JOIN domains d ON d.id = m.domain_id WHERE d.name = 'catalog.invalid' ORDER BY m.kind} ),
+        [ [ 'ALSO-NOTIFY', $ADDRESS ], [ 'TSIG-ALLOW-AXFR', $SECONDARY ] ],
+        'and the secondary is notified of it and transfers it as any zone'
+    );
 
     my @notified = grep { is_api($_) && $_->{command}[7] eq 'PUT' } @{$ran};
     is( scalar @notified, 1, 'one NOTIFY goes out, for the one zone' );
@@ -494,6 +515,11 @@ subtest 'serve leaves the NS set and the serial alone where the secondary is in 
     is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'no second NS record of the secondary' );
     is( serial_of($dbh), 100, 'and no new serial' );
     is_deeply( metadata_of($dbh)->{'ALSO-NOTIFY'}, [$ADDRESS], 'and one setting of each kind' );
+    is_deeply(
+        rows( $dbh, q{SELECT COUNT(DISTINCT d.id), COUNT(r.id) FROM domains d JOIN records r ON r.domain_id = d.id WHERE d.name = 'catalog.invalid'} ),
+        [ [ 1, 2 ] ],
+        'and one catalog, with its two records'
+    );
 };
 
 subtest 'serve with no secondaries only takes their settings away' => sub {
@@ -504,8 +530,11 @@ subtest 'serve with no secondaries only takes their settings away' => sub {
 
     is( $err, undef, 'it succeeds' ) or diag $err;
     is_deeply( metadata_of($dbh), { 'SOA-EDIT-API' => ['INCREASE'] }, 'the settings of a secondary go, and the rule of the serial stays' );
-    is( serial_of($dbh),                       100, 'and the zone is as it was' );
-    is( ( against( \&answers, 'notify' ) )[1], 0,   'notify has nothing to do' );
+    is( serial_of($dbh), 100, 'and the zone is as it was' );
+    is_deeply( rows( $dbh, 'SELECT name, catalog FROM domains' ),                        [ [ $NAME, undef ] ], 'and the catalog goes, and the zone leaves it' );
+    is_deeply( rows( $dbh, 'SELECT COUNT(*) FROM records WHERE domain_id <> 1' ),        [ [0] ],              'with its records' );
+    is_deeply( rows( $dbh, 'SELECT COUNT(*) FROM domainmetadata WHERE domain_id <> 1' ), [ [0] ],              'and its settings' );
+    is( ( against( \&answers, 'notify' ) )[1], 0, 'notify has nothing to do' );
 };
 
 subtest 'serve takes away the transfer by address that an older serve gave' => sub {
@@ -525,9 +554,10 @@ subtest 'a change that fails changes nothing' => sub {
 
     like( $err, qr/\ACould[ ]not[ ]give[ ]the[ ]zones/,    'an SOA that it cannot raise stops it' );
     like( $err, qr/not[ ]one[ ]that[ ]this[ ]can[ ]raise/, 'and it says why' );
-    is_deeply( rows( $dbh, 'SELECT type FROM domains WHERE id = 1' ), [ ['NATIVE'] ], 'and the zone is not a primary zone' );
-    is_deeply( metadata_of($dbh),                                     {},             'and has no settings' );
-    is_deeply( ns_of($dbh),                                           [$NS],          'and no NS record of the secondary' );
+    is_deeply( rows( $dbh, 'SELECT type FROM domains WHERE id = 1' ), [ ['NATIVE'] ],       'and the zone is not a primary zone' );
+    is_deeply( metadata_of($dbh),                                     {},                   'and has no settings' );
+    is_deeply( ns_of($dbh),                                           [$NS],                'and no NS record of the secondary' );
+    is_deeply( rows( $dbh, 'SELECT name, catalog FROM domains' ),     [ [ $NAME, undef ] ], 'and there is no catalog' );
 };
 
 subtest 'unsecondary takes the secondary out of the NS set, and its key' => sub {
@@ -546,27 +576,118 @@ subtest 'unsecondary takes the secondary out of the NS set, and its key' => sub 
     is_deeply( metadata_of($dbh)->{'TSIG-ALLOW-AXFR'}, ['other.test.test'], 'and only the other may transfer the zone' );
 };
 
-subtest 'follow makes the primary an autoprimary, with the key that it issued' => sub {
-    write_file( "$spool/tsig/$SECONDARY.key", "$SECRET,$NAME,not a zone;" );
+# A fake API of a secondary that holds %{$zones}, by name with the final dot,
+# each as the API gives it.  PUT and POST change %{$zones}, as pdns would, and a
+# transfer gives a zone a serial, unless the zone is stuck.
+sub fake_api {
+    my ($zones) = @_;
+
+    my $json = Cpanel::JSON::XS->new->canonical;
+    return sub {
+        my ($command) = @_;
+        return answers($command) unless $command->[0] eq 'curl';
+
+        my $method     = $command->[7];
+        my ($body)     = map { $command->[ $_ + 1 ] } grep { $command->[$_] eq '--data' } 0 .. $#{$command};
+        my ($resource) = split m/[?]/, request_path($command);
+        my ( undef, $name, $action ) = split m{/}, $resource;
+
+        return ( $json->encode( [ map { { name => $_, catalog => $zones->{$_}{catalog} // q{} } } sort keys %{$zones} ] ), 1 ) if $method eq 'GET' && !defined $name;
+        if ( $method eq 'POST' ) {
+            my $zone = $json->decode($body);
+            $zones->{ $zone->{name} } = $zone;
+            return ( q{}, 1 );
+        }
+
+        my $zone = $zones->{$name};
+        return ( 'Not Found',          0 ) unless $zone;
+        return ( $json->encode($zone), 1 ) if $method eq 'GET';
+        if ( defined $action ) {
+            $zone->{serial} = 1 unless $zone->{stuck};
+            return ( q{}, 1 );
+        }
+        $zones->{$name} = { %{$zone}, %{ $json->decode($body) } };
+        return ( q{}, 1 );
+    };
+}
+
+# The path of a request to the API, below the server.
+sub request_path {
+    my ($command) = @_;
+    my $url       = $command->[-1];
+    my $at        = index( $url, '/servers/localhost/' );
+    return $at < 0 ? $url : substr( $url, $at + length '/servers/localhost/' );
+}
+
+# The requests that a run made of the API, as "METHOD path".
+sub requests {
+    my ($ran) = @_;
+    return map { "$_->{command}[7] " . request_path( $_->{command} ) } grep { is_api($_) } @{$ran};
+}
+
+# The transfers that a run asked pdns for, as "PUT path".
+sub transfers {
+    my ($ran) = @_;
+    return grep { index( $_, '/axfr-retrieve' ) >= 0 } requests($ran);
+}
+
+subtest 'follow loads the key, and consumes the catalog of the primary through the API' => sub {
+    write_file( "$spool/tsig/$SECONDARY.key", $SECRET );
     my $dbh = database( zone => 0 );
-    my ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
+    my %zones;
+    my ( $ran, $rc, $err ) = against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY );
     is( $err, undef, 'it succeeds' ) or diag $err;
-    ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
-    is( $err, undef, 'and again' ) or diag $err;
+    is( $rc,  0,     'and exits 0' );
 
-    is_deeply( rows( $dbh, 'SELECT ip, nameserver, account FROM supermasters' ), [ [ $ADDRESS,   $SECONDARY, q{} ] ], 'the primary is an autoprimary of this name, once' );
-    is_deeply( rows( $dbh, 'SELECT name, algorithm, secret FROM tsigkeys' ),     [ [ $SECONDARY, 'hmac-sha256', $SECRET ] ], 'and the key is the one that it issued' );
-    is_deeply( rows( $dbh, 'SELECT name, master, type FROM domains' ),           [ [ $NAME,      $ADDRESS, 'SLAVE' ] ], 'each zone of the primary is a secondary zone here, and a line that is not a zone is left out' );
-    is_deeply( metadata_of($dbh), { 'AXFR-MASTER-TSIG' => [$SECONDARY] }, 'transferred with the key, once' );
+    is_deeply( rows( $dbh, 'SELECT name, algorithm, secret FROM tsigkeys' ), [ [ $SECONDARY, 'hmac-sha256', $SECRET ] ], 'the key is the one that the primary issued' );
+    unlike( join( q{ }, map { @{ $_->{command} } } @{$ran} ), qr/\Q$SECRET\E/, 'and the secret is on no command line' );
+    is_deeply(
+        \%zones,
+        { 'catalog.invalid.' => { name => 'catalog.invalid.', kind => 'Consumer', masters => [$ADDRESS], slave_tsig_key_ids => ["$SECONDARY."], serial => 1 } },
+        'the catalog of the primary is a consumer zone here, which pdns transfers from the primary with the key'
+    );
+    is_deeply( [ transfers($ran) ],                          ['PUT zones/catalog.invalid./axfr-retrieve'], 'at once, so that the members are here before the build asks for names in them' );
+    is_deeply( rows( $dbh, 'SELECT COUNT(*) FROM domains' ), [ [0] ],                                      'and the database gets no zone from follow itself' );
 
-    $dbh = database();
-    ( undef, undef, $err ) = against( \&answers, 'follow', $ADDRESS, $SECONDARY );
-    is( $err, undef, 'it succeeds where this guest holds the zone already' ) or diag $err;
-    is_deeply( rows( $dbh, 'SELECT type FROM domains' ), [ ['NATIVE'] ], 'and leaves that zone as it is' );
-    is_deeply( metadata_of($dbh),                        {},             'with no key to transfer it with' );
+    ( $ran, undef, $err ) = against( fake_api( \%zones ), 'follow', '192.0.2.54', $SECONDARY );
+    is( $err, undef, 'it succeeds again' ) or diag $err;
+    is_deeply( [ grep { m/\APOST/ } requests($ran) ], [],             'and changes the consumer that it made, rather than making another' );
+    is_deeply( $zones{'catalog.invalid.'}{masters},   ['192.0.2.54'], 'to the address of the primary that it is given' );
+
+    $zones{'catalog.invalid.'} = { %{ $zones{'catalog.invalid.'} }, serial => 0, stuck => 1 };
+    like( ( against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY ) )[2], qr/did[ ]not[ ]transfer[ ]catalog[.]invalid/, 'a catalog that never arrives stops it' );
 
     unlink "$spool/tsig/$SECONDARY.key";
-    like( ( against( \&answers, 'follow', $ADDRESS, $SECONDARY ) )[2], qr/holds[ ]no[ ]TSIG[ ]key/, 'and without the key it stops' );
+    like( ( against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY ) )[2], qr/holds[ ]no[ ]TSIG[ ]key/, 'and without the key it stops' );
+};
+
+subtest 'follow gives the key to each member that has none, and has pdns transfer it again' => sub {
+    write_file( "$spool/tsig/$SECONDARY.key", $SECRET );
+    database( zone => 0 );
+    my %zones = (
+        'catalog.invalid.'     => { name => 'catalog.invalid.', kind => 'Consumer', masters => [$ADDRESS], slave_tsig_key_ids => ["$SECONDARY."], serial => 1 },
+        "$NAME."               => { name => "$NAME.",               kind => 'Slave', catalog => 'catalog.invalid.', slave_tsig_key_ids => [] },
+        'keyed.test.test.'     => { name => 'keyed.test.test.',     kind => 'Slave', catalog => 'catalog.invalid.', slave_tsig_key_ids => ["$SECONDARY."], serial => 1 },
+        'elsewhere.test.test.' => { name => 'elsewhere.test.test.', kind => 'Slave', slave_tsig_key_ids => [] },
+    );
+
+    my ( $ran, $rc, $err ) = against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY );
+    is( $err, undef, 'it succeeds' ) or diag $err;
+    is( $rc,  0,     'and exits 0' );
+    is_deeply( $zones{"$NAME."}{slave_tsig_key_ids},               ["$SECONDARY."],                    'the member gets the key' );
+    is_deeply( $zones{'elsewhere.test.test.'}{slave_tsig_key_ids}, [],                                 'and a zone in no catalog does not' );
+    is_deeply( [ transfers($ran) ],                                ["PUT zones/$NAME./axfr-retrieve"], 'one transfer is asked for, of the member that had no key' );
+
+    ($ran) = against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY );
+    is_deeply( [ transfers($ran) ], [], 'and none when it runs again, as the timer runs it' );
+
+    $zones{'late.test.test.'} = { name => 'late.test.test.', kind => 'Slave', catalog => 'catalog.invalid.', slave_tsig_key_ids => [], stuck => 1 };
+    ( undef, $rc, $err ) = against( fake_api( \%zones ), 'follow', $ADDRESS, $SECONDARY );
+    is( $err, undef, 'a member that does not arrive in time leaves it to pdns, which tries again by itself' ) or diag $err;
+    is( $rc,  0,     'and exits 0' );
+
+    ( undef, $rc, $err ) = against( sub { my ($command) = @_; return $command->[0] eq 'curl' ? ( 'refused', 0 ) : answers($command) }, 'follow', $ADDRESS, $SECONDARY );
+    like( $err, qr/consumer[ ]zone/, 'and an API that refuses stops it, and says what it could not do' );
 };
 
 subtest 'issue makes a primary zone that names each secondary' => sub {
