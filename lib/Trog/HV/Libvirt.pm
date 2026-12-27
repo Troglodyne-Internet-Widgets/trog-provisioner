@@ -1810,7 +1810,7 @@ image, and returns the names that it removed.  Call it when a disk goes away.
 Every guest disk is an overlay on a base volume, and a base volume that an
 overlay has as its backing file cannot go.  So this asks C<qemu-img info> for the
 backing file of every other volume in the pool, and keeps each base volume that
-one names.  It compares file names, so a pool that is reached by two paths still
+one names.  A directory in the pool is not a disk, so it is not asked.  It compares file names, so a pool that is reached by two paths still
 counts.  It also never removes the newest volume of an image, which the next
 guest is built on.  There is no number of spare volumes.
 
@@ -1849,14 +1849,19 @@ sub prune_base_images {
         # has no backing file to read yet.
         next if $base{$name} || $name =~ m/[.]partial \z/;
 
-        my $json = $self->disk_owner_says( qw{qemu-img info -U --output=json}, $volume->get_path() );
-        my $info = eval { Cpanel::JSON::XS::decode_json( $json // q{} ) };
-        if ( ref $info ne 'HASH' ) {
+        # A pool of type dir lists each directory in it as a volume, such as
+        # the pool of a session that lives inside this one, and no disk is one.
+        my $info = eval { $volume->get_info() } // {};
+        next if ( $info->{type} // -1 ) == Sys::Virt::StorageVol::TYPE_DIR();
+
+        my $json  = $self->disk_owner_says( qw{qemu-img info -U --output=json}, $volume->get_path() );
+        my $image = eval { Cpanel::JSON::XS::decode_json( $json // q{} ) };
+        if ( ref $image ne 'HASH' ) {
             warn "Could not read the backing file of $name, so no base image in the pool is removed\n";
             return ();
         }
 
-        my $backing = $info->{'full-backing-filename'} // $info->{'backing-filename'};
+        my $backing = $image->{'full-backing-filename'} // $image->{'backing-filename'};
         $used{ File::Basename::basename($backing) } = 1 if defined $backing;
     }
 
