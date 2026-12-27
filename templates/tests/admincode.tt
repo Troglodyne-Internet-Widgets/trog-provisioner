@@ -155,31 +155,6 @@ if (-f $repos_cache) {
 }
 
 [% END -%]
-# A clone can run podman as the admin, as App-Clod builds its replica.  Rootless
-# podman in Provisioner::Recipe::admincode.
-{
-    my $admin = '[% admin_user %]';
-    foreach my $file ('/etc/subuid', '/etc/subgid') {
-        my @ranges = map { [ split /:/ ] } split /\n/, (do { local (@ARGV, $/) = $file; <> } // '');
-        my @mine   = grep { $_->[0] eq $admin } @ranges;
-        is(scalar @mine, 1, "$admin has one range of ids in $file") or diag explain \@mine;
-        my (undef, $start, $count) = @{ $mine[0] // [] };
-        my @shared = grep { $_->[0] ne $admin && $_->[1] < ($start // 0) + ($count // 0) && ($start // 0) < $_->[1] + $_->[2] } @ranges;
-        ok(!@shared, 'which no other account shares') or diag explain \@shared;
-    }
-    ok(-e "/var/lib/systemd/linger/$admin", "$admin lingers, so podman has its /run/user");
-
-  SKIP: {
-        # A clone that declares podman in its metamerge.yml brings it, through the smoke.
-        skip 'no clone brought podman', 1 unless grep { -x "$_/podman" } split /:/, $ENV{PATH};
-        open(my $fh, '-|', qw{sudo -n -H -u}, $admin, '--', qw{podman info --format}, '{{.Host.Security.Rootless}}')
-            or die "sudo: $!";
-        my $said = do { local $/; <$fh> } // '';
-        close $fh;
-        is($said, "true\n", "$admin runs podman rootless") or diag $said;
-    }
-}
-
 [% FOR pkg IN extra_pkgs %]
 {
     my $installed = `dpkg -s [% pkg %] 2>/dev/null`;

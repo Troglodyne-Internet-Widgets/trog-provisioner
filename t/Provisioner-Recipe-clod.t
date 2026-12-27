@@ -330,7 +330,10 @@ subtest 'the local lib that the bot upgrades its modules in' => sub {
 subtest 'claude runs as the agent account' => sub {
     my %required = recipe()->required_recipes();
     is_deeply( { $required{claude}->( %GLOBALS, agent_user => 'test-agent' ) }, { restricted_user => 'test-agent' }, 'the claude recipe makes the account' );
-    is_deeply( { $required{claude}->(%GLOBALS) },                               {},                                  'and makes none for a domain that names none' );
+    my %podman = recipe()->required_recipes( %GLOBALS, agent_user => 'test-agent' );
+    is_deeply( { $podman{podman}->( %GLOBALS, agent_user => 'test-agent' ) }, { accounts => ['test-agent'] }, 'and the podman recipe lets it run podman rootless, for the replica' );
+    ok( !exists $required{podman}, 'which a domain with no agent does not require' );
+    is_deeply( { $required{claude}->(%GLOBALS) }, {}, 'and makes none for a domain that names none' );
 
     my $dir    = tempdir( CLEANUP => 1 );
     my $r      = recipe($dir);
@@ -393,38 +396,30 @@ subtest 'claude runs as the agent account' => sub {
     my ( $status, $out ) = $run->();
     is_deeply( [ $status, $out ], [ 0, "sk-agent|-p --verbose\n" ], 'with it, claude gets the token of the agent, and every argument' );
 
-    # clod-podman.sh, with fakes that say what they were asked, and the
-    # rootless_podman of script_dir among them.  t/rootless_podman.t tests that
-    # script.  THE REPLICA in Provisioner::Recipe::clod.
+    # clod-podman.sh, with a fake runuser that says what it was asked.  THE
+    # REPLICA in Provisioner::Recipe::clod.
     my $etc    = tempdir( CLEANUP => 1 );
     my $fakes  = tempdir( CLEANUP => 1 );
     my $asked  = "$fakes/asked";
-    my $podman = File::Slurper::read_text("$dir/clod-podman.sh") =~ s{/bogus/bin/}{$fakes/}gr =~ s/\Q$got{agent_home}\E/$etc/gr;
+    my $podman = File::Slurper::read_text("$dir/clod-podman.sh") =~ s/\Q$got{agent_home}\E/$etc/gr;
     File::Slurper::Temp::write_text( "$etc/podman.sh", $podman );
-    for my $fake (qw{rootless_podman runuser}) {
-        File::Slurper::Temp::write_text( "$fakes/$fake", qq{#!/bin/sh\necho $fake "\$*" >> '$asked'\n} );
-        chmod 0755, "$fakes/$fake" or die "chmod: $!";
-    }
-    my $podman_run = sub {
-        unlink $asked;
+    File::Slurper::Temp::write_text( "$fakes/runuser", qq{#!/bin/sh\necho runuser "\$*" >> '$asked'\n} );
+    chmod 0755, "$fakes/runuser" or die "chmod: $!";
+    my ( $podman_exit, $podman_asked );
+    {
         local $ENV{PATH} = "$fakes:/usr/bin:/bin";
         IPC::Run3::run3( [ 'sh', "$etc/podman.sh" ], \undef, \my $out, \my $err );
-        return ( $? >> 8, ( -e $asked ? File::Slurper::read_text($asked) : q{} ) . $out . $err );
-    };
-    my ( $podman_exit, $podman_asked ) = $podman_run->();
+        $podman_exit  = $? >> 8;
+        $podman_asked = ( -e $asked ? File::Slurper::read_text($asked) : q{} ) . $out . $err;
+    }
     is( $podman_exit, 0, 'clod-podman.sh runs' ) or diag $podman_asked;
     is_deeply(
         [ split m/\n/, $podman_asked ],
         [
-            'rootless_podman test-agent',
             "runuser -u test-agent -- env HOME=$etc PATH=/opt/perl5/current/bin:/usr/bin:/bin /opt/perl5/current/bin/perl -I/bogus/bot.test.test/App-Clod/lib /bogus/bot.test.test/App-Clod/script/clod-replica build",
         ],
-        'it lets the agent run rootless podman, and then builds the replica as the agent'
+        'it builds the replica as the agent'
     );
-    File::Slurper::Temp::write_text( "$fakes/rootless_podman", "#!/bin/sh\nexit 3\n" );
-    ( $podman_exit, $podman_asked ) = $podman_run->();
-    isnt( $podman_exit, 0, 'and fails without a build when the agent cannot run podman' );
-    unlike( $podman_asked, qr/^runuser/m, 'which it then does not try' );
     my $podman_queued = index( $said, "/bogus/bin/queue_postrun_task '/bogus/bot.test.test/clod-podman.sh'" );
     ok( $podman_queued > index( $said, 'packages_restore' ), 'the postrun runs it last, because the bot runs without the image' );
 

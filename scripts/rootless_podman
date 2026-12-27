@@ -15,9 +15,9 @@
 # its /run/user while nobody is logged in as it.  Without it, podman fails at
 # once.  The start waits for the instance that makes the directory.
 #
-# It does not install podman, which a recipe names in deps, or a repository in
-# its metamerge.yml.  ROOTLESS_PODMAN_SUBUID and ROOTLESS_PODMAN_SUBGID name
-# other files for a test.
+# It does not install podman, which Provisioner::Recipe::podman does, with this
+# script for each account that it names.  ROOTLESS_PODMAN_SUBUID and
+# ROOTLESS_PODMAN_SUBGID name other files for a test.
 
 set -euo pipefail
 

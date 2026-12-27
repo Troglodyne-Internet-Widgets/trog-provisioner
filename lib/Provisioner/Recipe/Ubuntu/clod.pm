@@ -24,8 +24,7 @@ L<Provisioner::Recipe::clod/THE SYSTEM PACKAGES>, which runs on the system
 perl: C<gnupg>, which reads the fingerprint of the key of a source, and the TLS of
 HTTP::Tiny, which fetches it.  C<strace> and C<gdb>, because the default tools
 of App::Clod let a run that changes a spoke trace or debug a program that the
-spoke integrates with.  C<podman> and C<uidmap>, for the rootless podman of
-L<Provisioner::Recipe::clod/THE REPLICA>.
+spoke integrates with.
 
 Returns a list of Str, the names of the packages.
 
@@ -34,7 +33,7 @@ Returns a list of Str, the names of the packages.
 =cut
 
 sub deps {
-    return qw{git sqlite3 gnupg libio-socket-ssl-perl libnet-ssleay-perl strace gdb podman uidmap};
+    return qw{git sqlite3 gnupg libio-socket-ssl-perl libnet-ssleay-perl strace gdb};
 }
 
 =head2 $recipe->distro_packager()

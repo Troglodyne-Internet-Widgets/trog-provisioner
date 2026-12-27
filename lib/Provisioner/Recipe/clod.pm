@@ -242,28 +242,14 @@ C<clod-replica build> of App::Clod builds a podman image of this guest: its
 accounts, workspace, sudoers file and worker unit, with no secret.  So the
 agent can run a job of a checkout that it changed under the conditions of the
 guest, and rebuild the image after it changes the image.  It builds with
-rootless podman, as C<agent_user>, and that needs three things that only root
-can give:
+rootless podman, as C<agent_user>.  So the recipe requires
+L<Provisioner::Recipe::podman> with the agent in its C<accounts>, which installs
+podman and gives the agent subordinate ids and lingering, before every other
+task of the postrun.
 
-=over 4
-
-=item * Subordinate ids in F</etc/subuid> and F</etc/subgid>, which podman
-maps the accounts of the image to.  F<useradd> gives none to a system account,
-and the claude recipe makes the agent one.  So F<scripts/rootless_podman>
-gives it the 65536 ids after every range that the two files give out already.
-
-=item * Lingering, so that systemd keeps an instance of the account and its
-F</run/user>.  Without it, podman fails at once.
-
-=item * C<podman> and C<uidmap>, which C<deps> names.
-
-=back
-
-F<clod-podman.sh> does the first two in the postrun, with
-F<scripts/rootless_podman>, after the units start,
-because the claude recipe makes the account after this fragment runs, and the
-bot runs without the image.  Then it builds the image, as C<agent_user>, from
-the checkout of the bot.  The build fetches the base image and packages from
+F<clod-podman.sh> builds the image in the postrun, as C<agent_user>, from the
+checkout of the bot.  It runs last, after the units start, because the bot runs
+without the image.  The build fetches the base image and packages from
 the network, and fails the postrun task when it cannot.  Without
 C<agent_user>, the recipe does none of this.
 
@@ -572,6 +558,8 @@ recipe names them.
 C<nginxproxy>, which serves the socket.  C<loccount>, which App::Clod runs on
 each spoke for the Code tab of its health page.  C<claude>, which installs the program
 that does the work, and makes the C<agent_user> as its C<restricted_user>.
+C<podman>, when the domain names an C<agent_user>, which lets the agent run
+podman rootless, for L</THE REPLICA>.
 C<servicesudo>, which lets the service user restart both units, and ask for
 their status, with sudo, as
 C<unit_commands()> of L<Provisioner::Recipe::servicesudo> says.  It also lets the
@@ -590,7 +578,10 @@ Returns a list of pairs, from the name of each recipe to its sub.
 =cut
 
 sub required_recipes {
+    my ( $self, %domain ) = @_;
     return (
+        ( defined $domain{agent_user} ? ( podman => sub { my (%given) = @_; return ( accounts => [ $given{agent_user} ] ) } ) : () ),
+
         # The perl target runs after this fragment makes the checkout, and
         # before the postrun starts the services.  See cpan_deps in
         # Provisioner::Recipe::perl.  Before validation, so no default yet.

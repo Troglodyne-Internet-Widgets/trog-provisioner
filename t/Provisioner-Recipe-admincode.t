@@ -75,14 +75,9 @@ subtest 'the checkouts are smoked only on a guest that builds a perl' => sub {
 };
 
 # A clone can run podman as the admin, as App-Clod builds its replica.
-subtest 'the admin may run rootless podman, before the smoke runs the tests of a clone' => sub {
-    my $queued = '/root/bin/queue_postrun_task /root/bin/rootless_podman someadmin';
-    my $alone  = fresh()->render( %COMMON, modules => [qw{admincode}] );
-    ok( index( $alone, $queued ) >= 0, 'every guest lets the admin run it, after the targets' ) or diag $alone;
-
-    my $built = fresh()->render( %COMMON, modules => [qw{admincode perl}] );
-    my $at    = index( $built, $queued );
-    ok( $at >= 0 && $at < index( $built, 'smoke_perl_modules' ), 'and the postrun does it before the smoke' ) or diag $built;
+subtest 'the admin may run rootless podman' => sub {
+    my %required = fresh()->required_recipes();
+    is_deeply( { $required{podman}->(%COMMON) }, { accounts => ['someadmin'] }, 'the podman recipe gets the admin as one of its accounts' );
 };
 
 # The git recipe scans these for their ssh host keys, and a host that serves

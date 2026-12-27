@@ -124,15 +124,10 @@ F<scripts/smoke_perl_modules.pl>.
 
 The admin may run rootless podman, so that the tests of a clone can run it as
 the admin.  App-Clod does this: C<clod-replica build> makes a podman image of
-the bot host, and its author tests run jobs in that image.  So in the postrun,
-before the smoke, F<scripts/rootless_podman> gives the admin a range of
-subordinate ids, if the admin has none yet, and lingering.  The clod recipe
-does the same for its agent.  See THE REPLICA in L<Provisioner::Recipe::clod>.
-
-The recipe does not install podman.  A repository that needs it declares
-C<podman> and C<uidmap> in its F<metamerge.yml>, as App-Clod does, and the
-smoke installs them.  Without the C<perl> recipe there is no smoke, so the
-admin then has the ids and the lingering, and no podman.
+the bot host, and its author tests run jobs in that image.  So the recipe
+requires L<Provisioner::Recipe::podman> with the admin in its C<accounts>.  That
+recipe sets the admin up before every other task of the postrun, so before the
+smoke too.
 
 =head2 Cloning while the fetch cache is in front of it
 
@@ -160,7 +155,8 @@ does.
 =head2 $recipe->required_recipes(%opts)
 
 C<github> for the CLI, which somebody working at a shell on the guest expects
-and which used to be installed here, and C<git> for the host keys of the host
+and which used to be installed here, C<podman> for the admin, as
+L</Rootless podman> says, and C<git> for the host keys of the host
 that serves ssh for each C<api_url> it clones from.  That is the host of the
 C<api_url>, except for C<api.github.com>: GitHub serves ssh from
 C<github.com>, and C<api.github.com> answers no ssh at all.
@@ -182,7 +178,11 @@ that one.
 sub required_recipes {
     return (
         github => sub { () },
-        git    => sub {
+        podman => sub {
+            my (%given) = @_;
+            return ( accounts => [ $given{admin_user} ] );
+        },
+        git => sub {
             my (%given) = @_;
 
             return (
