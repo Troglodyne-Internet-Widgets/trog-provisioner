@@ -473,8 +473,8 @@ subtest 'secondary makes every zone a primary zone of the secondary, and leaves 
     is_deeply( rows( $dbh, 'SELECT type FROM domains WHERE id = 1' ), [ ['MASTER'] ], 'the zone becomes a primary zone, which pdns notifies' );
     is_deeply(
         metadata_of($dbh),
-        { 'ALSO-NOTIFY' => [$ADDRESS], 'ALLOW-AXFR-FROM' => [$ADDRESS], 'TSIG-ALLOW-AXFR' => [$SECONDARY], 'SOA-EDIT-API' => ['INCREASE'] },
-        'it is notified to the address of the secondary, which may transfer it with the key, and a change through the API moves its serial'
+        { 'ALSO-NOTIFY' => [$ADDRESS], 'TSIG-ALLOW-AXFR' => [$SECONDARY], 'SOA-EDIT-API' => ['INCREASE'] },
+        'it is notified to the address of the secondary, which may transfer it only with the key, and a change through the API moves its serial'
     );
     is_deeply( ns_of($dbh), [ sort $NS, $SECONDARY ], 'the secondary joins the NS set, which an autosecondary asks for' );
     is( serial_of($dbh), 101, 'and the serial goes up by one with it' );
@@ -506,6 +506,16 @@ subtest 'serve with no secondaries only takes their settings away' => sub {
     is_deeply( metadata_of($dbh), { 'SOA-EDIT-API' => ['INCREASE'] }, 'the settings of a secondary go, and the rule of the serial stays' );
     is( serial_of($dbh),                       100, 'and the zone is as it was' );
     is( ( against( \&answers, 'notify' ) )[1], 0,   'notify has nothing to do' );
+};
+
+subtest 'serve takes away the transfer by address that an older serve gave' => sub {
+    write_file( "$spool/secondaries", "$SECONDARY $ADDRESS" );
+    my $dbh = database( ns => [$SECONDARY] );
+    $dbh->do( q{INSERT INTO domainmetadata (domain_id, kind, content) VALUES (1, 'ALLOW-AXFR-FROM', ?)}, undef, $ADDRESS );
+    my ( undef, undef, $err ) = against( \&answers, 'serve' );
+
+    is( $err,                                   undef, 'it succeeds' ) or diag $err;
+    is( metadata_of($dbh)->{'ALLOW-AXFR-FROM'}, undef, 'and no address may transfer the zone without the key' );
 };
 
 subtest 'a change that fails changes nothing' => sub {
