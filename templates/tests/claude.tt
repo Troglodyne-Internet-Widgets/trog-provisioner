@@ -228,6 +228,14 @@ SKIP: {
 }
 [% END %]
 
+# The MCP server of perldoc, in each home, from the server that perldoc_host
+# names.  A home of a domain that names none has no server of that name.
+foreach my $mcp_home (grep { length } '[% install_dir %]/[% domain %]', '[% restricted_home %]') {
+    my $state = do { local (@ARGV, $/) = "$mcp_home/.claude.json"; <> } // '';
+    my $known = eval { decode_json($state) } // {};
+    is($known->{mcpServers}{perldoc}{url}, [% IF perldoc_url %]'[% perldoc_url %]'[% ELSE %]undef[% END %], "the MCP server perldoc of $mcp_home");
+}
+
 [% INCLUDE "files/reboot_check.test.tt" WITH name = "claude-" _ domain, reason = "^claude sessions running: [0-9]+$", may_pass = 1 %]
 
 done_testing();
