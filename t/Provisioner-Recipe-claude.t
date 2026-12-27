@@ -22,6 +22,9 @@ use File::Path();
 use File::Which();
 use IPC::Run3();
 use Cpanel::JSON::XS();
+use Test::MockModule;
+use File::Slurper();
+use File::Slurper::Temp();
 
 use FindBin::libs;
 
@@ -746,6 +749,79 @@ subtest 'a running session holds the reboot' => sub {
     };
     is_deeply( $ask->(0), [ 0, q{} ],                          'with no session, it says yes' );
     is_deeply( $ask->(2), [ 1, 'claude sessions running: 2' ], 'with two, it holds the reboot and says how many' );
+};
+
+# Three guests: one that serves the index at a path of its own, one at the
+# default path, and one that runs only the mirror.
+my %MIRRORS = (
+    'cpan.test.test'  => { perldocmcp => { path => '/perldoc' } },
+    'plain.test.test' => { perldocmcp => undef },
+    'other.test.test' => { cpanmirror => {} },
+);
+
+subtest 'the URL of the MCP server comes from the guest that perldoc_host names' => sub {
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( configuration => sub { return \%MIRRORS } );
+
+    my %opts = recipe()->enrich( %G, perldoc_host => 'cpan.test.test' );
+    is( $opts{perldoc_url}, 'https://cpan.test.test/perldoc', 'it serves at the path of perldocmcp on that guest' );
+    %opts = recipe()->enrich( %G, perldoc_host => 'plain.test.test' );
+    is( $opts{perldoc_url}, 'https://plain.test.test/mcp', 'or at the default path, where that guest names none' );
+    ok( !exists { recipe()->enrich(%G) }->{perldoc_url}, 'a domain that names no host gets no URL' );
+
+    like( exception { recipe()->enrich( %G, perldoc_host => 'other.test.test' ) },   qr/that[ ]runs[ ]perldocmcp/,               'a guest that runs no perldocmcp is refused' );
+    like( exception { recipe()->enrich( %G, perldoc_host => 'nowhere.test.test' ) }, qr/no[ ]domain[ ]of[ ]this[ ]installation/, 'and so is a host outside the installation' );
+};
+
+# The lines of the fragment that set the MCP server, run with a claude that
+# keeps one server per home in a file and, as the real one does, exits 1 on an
+# add of a name that is there and on a remove of one that is not.  Returns the
+# arguments of the last add in each home that has a server.
+sub mcp_servers {
+    my ( $bin, %opts ) = @_;
+    my @lines = grep { m/[ ]claude[ ]mcp[ ]/ } split m/\n/, recipe()->render( %G, %opts );
+
+    if ( !-e "$bin/claude" ) {
+        File::Slurper::Temp::write_text( "$bin/claude", <<"EOF" );
+#!/bin/sh
+state='$bin/'\$(printf '%s' "\$HOME" | tr / _)
+case "\$1 \$2" in
+    'mcp remove') test -e "\$state" || exit 1; rm "\$state" ;;
+    'mcp add')    test -e "\$state" && exit 1; echo "\$*" > "\$state" ;;
+    *)            exit 2 ;;
+esac
+EOF
+        chmod( 0755, "$bin/claude" ) or die "Cannot chmod the fake claude: $!";
+    }
+
+    my ( $status, $err ) = run_sh( join "\n", "PATH='$bin':\$PATH", map { "$_ || exit 1" } @lines );
+    is( $status, 0, 'the lines of the MCP server succeed' ) or diag $err;
+
+    my %servers;
+    foreach my $state ( glob "$bin/_*" ) {
+        my $home = File::Basename::basename($state) =~ tr{_}{/}r;
+        chomp( $servers{$home} = File::Slurper::read_text($state) );
+    }
+    return \%servers;
+}
+
+subtest 'each home gets the MCP server, also on a second build, and loses it when the domain names none' => sub {
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( configuration => sub { return \%MIRRORS } );
+
+    my $home       = '/opt/domains/agent.test.test';
+    my $restricted = "$home/agents/test-agent";
+    my %wanted     = map { $_ => 'mcp add --scope user --transport http perldoc https://cpan.test.test/perldoc' } $home, $restricted;
+
+    my $bin  = tempdir( CLEANUP => 1 );
+    my %opts = ( perldoc_host => 'cpan.test.test', restricted_user => 'test-agent' );
+    is_deeply( mcp_servers( $bin, %opts ),                           \%wanted, 'the first build adds it to the home of the agent and of the restricted agent' );
+    is_deeply( mcp_servers( $bin, %opts ),                           \%wanted, 'a second build adds it again, where a bare add would fail' );
+    is_deeply( mcp_servers( $bin, restricted_user => 'test-agent' ), {},       'a build that names no host removes it' );
+
+    my $said = recipe()->render( %G, %opts );
+    ok( index( $said, "HOME='$home' claude mcp add" ) < index( $said, 'for p in .claude ' ),                      'before the home goes to the service user' );
+    ok( index( $said, "HOME='$restricted' claude mcp add" ) < index( $said, "chown -R 'test-agent:test-agent'" ), 'and to the restricted agent' );
 };
 
 done_testing();

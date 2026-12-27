@@ -36,6 +36,12 @@ HOME='[% install_dir %]/[% domain %]' rtk init -g --auto-patch
 [% FOREACH plugin IN plugins -%]
 HOME='[% install_dir %]/[% domain %]' claude plugin install '[% plugin.name %]' --marketplace '[% plugin.repo %]'
 [% END -%]
+[%# The MCP server of perldoc.  See PERLDOC in Provisioner::Recipe::claude for
+    why the remove comes first, and may fail. -%]
+HOME='[% install_dir %]/[% domain %]' claude mcp remove --scope user perldoc > /dev/null 2>&1 || true
+[% IF perldoc_url -%]
+HOME='[% install_dir %]/[% domain %]' claude mcp add --scope user --transport http perldoc '[% perldoc_url %]'
+[% END -%]
 [%# The rule about worktrees, which every guest gets, and then the
     instructions of the operator, from the data directory of the domain, if it
     has one.  After rtk init, which writes the CLAUDE.md that imports them. -%]
@@ -61,6 +67,10 @@ mv claude.restricted.settings.json '[% restricted_home %]/.claude/settings.json'
 HOME='[% restricted_home %]' rtk init -g --auto-patch
 [% FOREACH plugin IN plugins -%]
 HOME='[% restricted_home %]' claude plugin install '[% plugin.name %]' --marketplace '[% plugin.repo %]'
+[% END -%]
+HOME='[% restricted_home %]' claude mcp remove --scope user perldoc > /dev/null 2>&1 || true
+[% IF perldoc_url -%]
+HOME='[% restricted_home %]' claude mcp add --scope user --transport http perldoc '[% perldoc_url %]'
 [% END -%]
 [% script_dir %]/claude_settings instructions claude.WORKTREES.md '[% restricted_home %]/.claude/CLAUDE.md' WORKTREES.md
 [% script_dir %]/claude_settings instructions '[% install_dir %]/[% domain %]/claude.CLAUDE.md' '[% restricted_home %]/.claude/CLAUDE.md'

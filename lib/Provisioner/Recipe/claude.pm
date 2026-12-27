@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Provisioner::Cookbook();
 use Trog::Patterns();
 
 =head1 Provisioner::Recipe::claude
@@ -29,6 +30,11 @@ use Trog::Patterns();
             statusline_clocks:
                 - { zone: "America/Chicago", label: "Chicago" }
                 - { zone: "UTC",             label: "UTC" }
+
+    # Or with the perldoc index that the CPAN mirror serves:
+    somedomain:
+        claude:
+            perldoc_host: "cpan.test.test"
 
     # Or with a GitHub bot that the agent acts as, and the reviewer of its
     # pull requests:
@@ -190,6 +196,25 @@ assigned to the operator reaches the inbox of the operator.
 A domain that runs L<Provisioner::Recipe::koan> logs its own bot in through
 C<github>, so it names none here.
 
+=head2 PERLDOC
+
+With C<perldoc_host>, each home of an agent gets the MCP server of
+L<Provisioner::Recipe::perldocmcp> on that guest, as the server C<perldoc> of
+the scope C<user>.  So every session on the guest can search the POD of every
+distribution on the CPAN mirror, from one index that every guest shares.  The
+URL is C<https://>, the name of that guest, and the C<path> of its
+C<perldocmcp>.  That guest needs a certificate that Claude Code trusts.
+
+C<perldoc_host> must name a domain of this installation that runs
+C<perldocmcp>, or C<enrich> dies.  A guest that builds before that guest is up
+still builds: the agent asks the server only when a session starts.
+
+The fragment removes the server C<perldoc> from each home before it adds it,
+because C<claude mcp add> fails on a name that is already there.  So a change
+of the host reaches the guest on the next build, and a domain that no longer
+names one loses the server.  The recipe does not install the C<perldoc> plugin,
+which would give each session a second server of that name.
+
 =head2 A RESTRICTED AGENT
 
 A program that runs claude unattended, such as L<Provisioner::Recipe::clod>,
@@ -277,7 +302,7 @@ The schema of the options, none of which is required: C<rtk_version>; the bot
 in C<github_user>, C<github_token>, which is secret, C<git_email> and
 C<pr_assignee>; C<tui>, C<default> or C<fullscreen>; the status line in
 C<statusline_clocks>, a list of objects of C<zone> and C<label>, and
-C<compact_warn_at>; and C<restricted_user>.
+C<compact_warn_at>; C<restricted_user>; and C<perldoc_host>.
 
 Returns the schema as a list of pairs, for C<args()> of L<Provisioner::Recipe>.
 
@@ -334,6 +359,13 @@ sub args {
                 minimum     => 0,
                 default     => 700_000,
                 description => 'The status line warns to compact when the context reaches this many tokens.  0 never warns.',
+            },
+
+            perldoc_host => {
+                type        => 'string',
+                format      => 'hostname',
+                'x-weak'    => 1,
+                description => 'A guest that runs perldocmcp, whose MCP server each home of an agent gets as perldoc.  See PERLDOC.',
             },
 
             restricted_user => {
@@ -447,8 +479,14 @@ Adds C<restricted_home> when the domain names a C<restricted_user>.  Dies when
 that is the service C<user> or the admin, because the point of the account is
 that it is neither.
 
+Adds C<perldoc_url>, the URL of the MCP server, when the domain names a
+C<perldoc_host>.  Dies when that is not a domain of this installation that runs
+C<perldocmcp>, because nothing else says that it serves an index, or at which
+path.
+
 Returns C<%opts>, with C<plugins> added as an array reference, and
-C<gh_config_dir> and C<restricted_home> added as strings where they apply.
+C<gh_config_dir>, C<restricted_home> and C<perldoc_url> added as strings where
+they apply.
 
     my %opts = $recipe->enrich( install_dir => '/opt', domain => 'test.test', modules => ['claude'] );
 
@@ -469,6 +507,16 @@ sub enrich {
         die "claude: restricted_user $opts{restricted_user} is an account that already runs things here.  It must be an account of its own.\n"
           if $taken{ $opts{restricted_user} };
         $opts{restricted_home} = $self->restricted_home(%opts);
+    }
+
+    if ( defined $opts{perldoc_host} ) {
+        my $host = $opts{perldoc_host};
+        my $mcp  = Provisioner::Cookbook->configures($host) ? Provisioner::Cookbook->domain_config($host) : {};
+        die "claude: perldoc_host $host is no domain of this installation that runs perldocmcp, so nothing says that it serves an index.\n"
+          unless exists $mcp->{perldocmcp};
+
+        my %default = Provisioner::Cookbook->defaults('perldocmcp');
+        $opts{perldoc_url} = "https://$host" . ( ( $mcp->{perldocmcp} // {} )->{path} // $default{path} );
     }
     return %opts;
 }
