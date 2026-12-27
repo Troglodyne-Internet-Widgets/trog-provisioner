@@ -9,6 +9,10 @@ install -o root -g root -m 0644 hardening_sysctl.conf /etc/sysctl.d/99-zz-harden
     unit is not masked yet. -%]
 ! systemctl cat apport.service >/dev/null 2>&1 || { systemctl stop apport.service && systemctl mask apport.service; }
 sysctl -p /etc/sysctl.d/99-zz-hardening.conf
+[%# ufw sets log_martians back to 0 when it starts.  The hook applies the
+    values again after that. -%]
+install -d -o root -g root -m 0750 /etc/ufw/after.init.d
+install -o root -g root -m 0750 hardening_after_init /etc/ufw/after.init.d/hardening-sysctl
 install -o root -g root -m 0644 hardening_modprobe.conf /etc/modprobe.d/hardening.conf
 install -D -o root -g root -m 0644 hardening_timesyncd.conf /etc/systemd/timesyncd.conf.d/50-poll-interval.conf
 systemctl daemon-reload

@@ -1,0 +1,12 @@
+#!/bin/sh
+# /etc/ufw/after.init runs this after ufw loads its rules.  Just before, ufw-init
+# applies /etc/ufw/sysctl.conf, which sets log_martians back to 0, so this
+# applies the values of the hardening recipe again.  Provisioner::Recipe::hardening
+# has the whole account.
+case "$1" in
+start)
+    sysctl -q -p /etc/sysctl.d/99-zz-hardening.conf \
+        || echo "after.init: sysctl -p /etc/sysctl.d/99-zz-hardening.conf failed" >&2
+    ;;
+esac
+exit 0

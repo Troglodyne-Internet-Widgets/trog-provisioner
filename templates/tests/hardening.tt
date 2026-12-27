@@ -14,6 +14,23 @@ use Test::More;
 [% END -%]
 
 {
+    # ufw applies /etc/ufw/sysctl.conf on each start, also on a reload, and its
+    # after.init applies the values of the recipe again after that.
+    my $reload = `ufw reload 2>&1`;
+    is( $?, 0, 'ufw reloads' ) or diag $reload;
+    my %want = (
+[% FOR key IN sysctl.keys().sort() -%]
+        '[% key %]' => '[% sysctl.$key %]',
+[% END -%]
+    );
+    foreach my $key ( sort keys %want ) {
+        my $running = `sysctl -n $key 2>&1`;
+        chomp $running;
+        is( $running, $want{$key}, "and the kernel still runs with $key = $want{$key}" );
+    }
+}
+
+{
     # The value that the next boot gets is the last one that systemd-sysctl
     # reads, in the order of the names of the files of every sysctl.d.
     my $config = `/usr/lib/systemd/systemd-sysctl --cat-config 2>&1`;

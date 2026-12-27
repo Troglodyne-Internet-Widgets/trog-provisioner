@@ -92,6 +92,14 @@ on C<all>.
 
 =back
 
+ufw applies F</etc/ufw/sysctl.conf> each time it starts, also on C<ufw enable>
+and C<ufw reload>, which do not go through systemd.  That file of the package
+sets both C<log_martians> values to 0.  So the global fragment installs
+F</etc/ufw/after.init.d/hardening-sysctl>, which the F<after.init> of
+L<Provisioner::Recipe::ufw> runs right after that, and which applies
+F<99-zz-hardening.conf> again.  The file of ufw stays as the package ships it,
+so an upgrade of ufw asks nothing about it.
+
 The profile of Lynis asks for more.  These stay as they are on purpose:
 
 =over 4
@@ -254,7 +262,7 @@ sub args {
 =head2 template_files()
 
 The drop-ins of sysctl, of modprobe, of pam_limits and of C<systemd-timesyncd>,
-which are the same on every guest, so it takes no list of recipes.  Accounting
+and the hook of ufw that applies the sysctl values again, which are the same on every guest, so it takes no list of recipes.  Accounting
 needs no file: see L</Accounting>.
 
 Returns a list of pairs, from each template to the name of the file that it
@@ -270,6 +278,7 @@ sub template_files {
         'hardening.modprobe.conf.tt'  => 'hardening_modprobe.conf',
         'hardening.timesyncd.conf.tt' => 'hardening_timesyncd.conf',
         'hardening.limits.conf.tt'    => 'hardening_limits.conf',
+        'hardening.after.init.tt'     => 'hardening_after_init',
     );
 }
 
