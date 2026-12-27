@@ -1,0 +1,6 @@
+[%# Slot 0, before every other task of the postrun, because the recipes that
+    require this one run before it, and their tasks need podman.  The postrun,
+    because a later target can make the account.  Provisioner::Recipe::podman. -%]
+[% FOR account IN accounts %]
+POSTRUN_SLOT=0 [% script_dir %]/queue_postrun_task [% script_dir %]/rootless_podman '[% account %]'
+[% END %]

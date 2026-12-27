@@ -131,19 +131,8 @@ ok(-d "$home/clod-state" && (stat _)[4] == (getpwnam('[% user %]'))[2], 'the dat
     my @version = $as->('agent', '/usr/bin/env', "PATH=$ENV{PATH}", "$home/clod-claude.sh", '--version');
     like($version[1], qr/Claude[ ]Code/, 'the agent runs claude through clod-claude.sh') or diag $version[1];
 
-    # The agent builds and runs the replica with rootless podman.  THE REPLICA
-    # in Provisioner::Recipe::clod.
-    foreach my $file ('/etc/subuid', '/etc/subgid') {
-        my @ranges = map { [ split /:/ ] } split /\n/, (do { local (@ARGV, $/) = $file; <> } // '');
-        my @mine   = grep { $_->[0] eq $agent } @ranges;
-        is(scalar @mine, 1, "$agent has one range of ids in $file") or diag explain \@mine;
-        my (undef, $start, $count) = @{ $mine[0] // [] };
-        my @shared = grep { $_->[0] ne $agent && $_->[1] < ($start // 0) + ($count // 0) && ($start // 0) < $_->[1] + $_->[2] } @ranges;
-        ok(!@shared, 'which no other account shares') or diag explain \@shared;
-    }
-    ok(-e "/var/lib/systemd/linger/$agent", "$agent lingers, so podman has its /run/user");
-    my @rootless = $as->('agent', 'podman', 'info', '--format', '{{.Host.Security.Rootless}}');
-    is($rootless[1], "true\n", 'the agent runs podman rootless, through sudo, as App::Clod runs it') or diag $rootless[1];
+    # The agent builds and runs the replica with rootless podman, which the
+    # test of the podman recipe checks.  THE REPLICA in Provisioner::Recipe::clod.
     my @image = $as->('agent', 'podman', 'image', 'exists', 'localhost/clod-replica');
     is($image[0], 0, 'and its store has the image of the replica, which the postrun built') or diag $image[1];
 }

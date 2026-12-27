@@ -120,6 +120,15 @@ The install runs as root, and the tests run as the admin, who owns the clones.
 Every file that the install leaves in a clone goes to the admin afterwards.  See
 F<scripts/smoke_perl_modules.pl>.
 
+=head2 Rootless podman
+
+The admin may run rootless podman, so that the tests of a clone can run it as
+the admin.  App-Clod does this: C<clod-replica build> makes a podman image of
+the bot host, and its author tests run jobs in that image.  So the recipe
+requires L<Provisioner::Recipe::podman> with the admin in its C<accounts>.  That
+recipe sets the admin up before every other task of the postrun, so before the
+smoke too.
+
 =head2 Cloning while the fetch cache is in front of it
 
 F<scripts/repos_for> asks each C<api_url> for the repositories of an entity.
@@ -146,7 +155,8 @@ does.
 =head2 $recipe->required_recipes(%opts)
 
 C<github> for the CLI, which somebody working at a shell on the guest expects
-and which used to be installed here, and C<git> for the host keys of the host
+and which used to be installed here, C<podman> for the admin, as
+L</Rootless podman> says, and C<git> for the host keys of the host
 that serves ssh for each C<api_url> it clones from.  That is the host of the
 C<api_url>, except for C<api.github.com>: GitHub serves ssh from
 C<github.com>, and C<api.github.com> answers no ssh at all.
@@ -168,7 +178,11 @@ that one.
 sub required_recipes {
     return (
         github => sub { () },
-        git    => sub {
+        podman => sub {
+            my (%given) = @_;
+            return ( accounts => [ $given{admin_user} ] );
+        },
+        git => sub {
             my (%given) = @_;
 
             return (

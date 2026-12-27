@@ -74,6 +74,12 @@ subtest 'the checkouts are smoked only on a guest that builds a perl' => sub {
     is_deeply( $queued[-2], [qw{/root/bin/cpan_install --notest install Dist::Conformance}], 'which goes into the perl just before the smoke' );
 };
 
+# A clone can run podman as the admin, as App-Clod builds its replica.
+subtest 'the admin may run rootless podman' => sub {
+    my %required = fresh()->required_recipes();
+    is_deeply( { $required{podman}->(%COMMON) }, { accounts => ['someadmin'] }, 'the podman recipe gets the admin as one of its accounts' );
+};
+
 # The git recipe scans these for their ssh host keys, and a host that serves
 # no ssh gives it nothing, so its guest test fails.
 subtest 'the host keys it asks git for are those of the host that serves ssh' => sub {
