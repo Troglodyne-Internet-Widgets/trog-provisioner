@@ -236,6 +236,36 @@ does not.  See L<Provisioner::Recipe::trogrunner/THE PROVISIONING ACCOUNT>.
 
 C<deps> is in L<Provisioner::Recipe::Ubuntu::clod>.
 
+=head2 THE REPLICA
+
+C<clod-replica build> of App::Clod builds a podman image of this guest: its
+accounts, workspace, sudoers file and worker unit, with no secret.  So the
+agent can run a job of a checkout that it changed under the conditions of the
+guest, and rebuild the image after it changes the image.  It builds with
+rootless podman, as C<agent_user>, and that needs three things that only root
+can give:
+
+=over 4
+
+=item * Subordinate ids in F</etc/subuid> and F</etc/subgid>, which podman
+maps the accounts of the image to.  F<useradd> gives none to a system account,
+and the claude recipe makes the agent one.  So F<clod-podman.sh> gives it the
+65536 ids after every range that the two files give out already.
+
+=item * Lingering, so that systemd keeps an instance of the account and its
+F</run/user>.  Without it, podman fails at once.
+
+=item * C<podman> and C<uidmap>, which C<deps> names.
+
+=back
+
+F<clod-podman.sh> does the first two in the postrun, after the units start,
+because the claude recipe makes the account after this fragment runs, and the
+bot runs without the image.  Then it builds the image, as C<agent_user>, from
+the checkout of the bot.  The build fetches the base image and packages from
+the network, and fails the postrun task when it cannot.  Without
+C<agent_user>, the recipe does none of this.
+
 =cut
 
 # A word that goes into clod.conf between single quotes, and into a quoted
@@ -780,6 +810,7 @@ sub template_files {
         'clod.salvage.sh.tt'       => 'clod-salvage.sh',
         'clod.sudoers.tt'          => 'clod.sudoers',
         'clod.share.sh.tt'         => 'clod-share.sh',
+        'clod.podman.sh.tt'        => 'clod-podman.sh',
         'clod.claude.sh.tt'        => 'clod-claude.sh',
         'clod.run.sh.tt'           => 'clod-run.sh',
         'clod.reboot-check.tt'     => 'clod-reboot-check',
