@@ -808,11 +808,11 @@ subtest 'a secondary takes the zones of its primary, with a key that the primary
     like( Test::Fatal::exception { $fresh->()->validate( %opts, ipmap => {} ) }, qr/no[ ]address/, 'and a primary with no address is refused' );
 
     my $fragment = $fresh->()->render(%opts);
-    ok( ( grep { $_ eq "/root/bin/pdns_client follow 192.0.2.53 $secondary" } split m/\n/, $fragment ), 'the build makes the primary its autoprimary' );
+    ok( ( grep { $_ eq "/root/bin/queue_postrun_task /root/bin/pdns_client follow 192.0.2.53 $secondary" } split m/\n/, $fragment ), 'the build consumes the catalog of the primary once pdns is up' );
     unlike( $fragment, qr/zone2sql/,             'and builds no zone' );
     unlike( $fragment, qr/pdns_client[ ]own/,    'and makes no token for a zone that it does not write' );
     unlike( $fragment, qr/pdns_client[ ]notify/, 'and notifies nobody' );
-    like( $fresh->()->render_file( 'files/pdns.global.tt', %opts ), qr/^secondary=yes\nautosecondary=yes$/m, 'pdns takes zones from an autoprimary' );
+    like( $fresh->()->render_file( 'files/pdns.global.tt', %opts ), qr/^secondary=yes$/m, 'pdns is a secondary' );
 
     # t/recipes.t compiles the guest test of a primary.  This is the other half.
     my $test = $fresh->()->render_file( 'tests/pdns.tt', %opts );

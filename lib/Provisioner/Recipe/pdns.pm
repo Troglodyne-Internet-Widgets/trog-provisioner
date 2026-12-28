@@ -190,15 +190,18 @@ the secondary in its C<NS> set, notifies it, and lets it transfer the zone with
 that key.  Only the key admits the transfer, and the address of the secondary
 does not.  pdns allows a transfer that either one admits, so an address would
 let any request from it transfer every zone unsigned.  A zone that the primary
-makes later gets the same settings.  The
-secondary makes the primary its autoprimary, with F<scripts/pdns_client>
-C<follow>, so a C<NOTIFY> of a zone that it does not hold yet makes the zone.
+makes later gets the same settings.
 C<bin/destroy> of the secondary takes all of that back from the primary.
 
-The primary issues the key before the secondary is up, so the first C<NOTIFY>
-of each zone reaches nobody.  So the file of the key also names each zone of
-the primary, and C<follow> makes each one a secondary zone.  pdns transfers
-them when it starts, before the postrun of the build asks for any of them.
+The primary also serves a catalog zone, C<catalog.invalid> (RFC 9432), that
+lists each of its zones.  The secondary consumes it, with
+F<scripts/pdns_client> C<follow> in the postrun of its build.  So the
+secondary makes each zone that the primary makes, and deletes each zone that
+the primary deletes.  It takes a zone only from the catalog, and not from a
+C<NOTIFY> of a zone that it does not hold, because pdns never deletes a zone
+that the C<NOTIFY> made first.  pdns gives no TSIG key to a zone that it makes
+from the catalog, so the timer below gives it the key within a minute, and has
+pdns transfer it again.
 
 The secondary builds no zone of its own and holds none for an account.  It
 writes its records through its registrar, as any other guest does, for example
@@ -208,7 +211,8 @@ cannot write a zone.
 
 The recursor of the secondary forwards each zone that it holds to it, as the
 recursor of the primary does.  A timer, F<pdns-forwards.timer>, forwards a zone
-that arrives after the build within a minute.
+that arrives after the build within a minute, and drops the forward of a zone
+that the catalog deleted.
 
 =head2 What survives a rebuild
 
