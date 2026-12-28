@@ -17,8 +17,14 @@ is($recursor, 'active', 'pdns-recursor is running');
 
 # What the running recursor uses, not what the file says.  See "An old answer
 # rather than none" in Provisioner::Recipe::pdns.
-my $stale = `rec_control get-parameter serve-stale-extensions 2>&1`;
-like($stale, qr/serve-stale-extensions="8640"/, 'the recursor gives an expired answer when upstream fails, for up to three days') or diag $stale;
+my $stale = `rec_control get-parameter recordcache.serve_stale_extensions 2>&1`;
+like($stale, qr/^\s*serve_stale_extensions:\s*8640$/m, 'the recursor gives an expired answer when upstream fails, for up to three days') or diag $stale;
+
+# The recursor of the release train of the recipe, not the older one of
+# Ubuntu, which reads no YAML.
+my ($rec_train) = '[% rec_branch %]' =~ m/\Arec-([[:digit:]])([[:digit:]]+)\z/a;
+my $rec_version = `pdns_recursor --version 2>&1`;
+like($rec_version, qr/\b\Q$rec_train\E[.][[:digit:]]+[.][[:digit:]]+/, 'the recursor is of the release train [% rec_branch %]') or diag $rec_version;
 
 # A release train, not a development build from auth-master.
 my $version = `pdns_server --version 2>&1`;
@@ -238,14 +244,15 @@ SKIP: {
     ok( ( token_exported_by($hook) // '' ) eq $token, 'and so does the hook dehydrated executes' );
 }
 
-my $recursor_conf = do { local (@ARGV, $/) = '/etc/powerdns/recursor.conf'; <> } // '';
 my $zones_file    = '/etc/powerdns/forward-zones';
 my $zones         = do { local (@ARGV, $/) = $zones_file; <> } // '';
 
 # Zones go in forward-zones-file, one per line, not in a fragment in
-# recursor.d.  templates/ubuntu/pdns.tt says why.
-like($recursor_conf, qr{^forward-zones-file=\Q$zones_file\E}m,
-    'the recursor is pointed at a forward zones file') or diag $recursor_conf;
+# recursor.d.  templates/ubuntu/pdns.tt says why.  What the running recursor
+# uses, not what a file says.
+my $zones_setting = `rec_control get-parameter recursor.forward_zones_file 2>&1`;
+like($zones_setting, qr{^\s*forward_zones_file:\s*\Q$zones_file\E$}m,
+    'the recursor is pointed at a forward zones file') or diag $zones_setting;
 ok(-f $zones_file, 'and that file exists');
 
 [% IF !secondary_of -%]

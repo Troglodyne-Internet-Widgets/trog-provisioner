@@ -37,15 +37,19 @@ sub deps {
 
 =head2 $recipe->package_sources(%opts)
 
-The release train of the authoritative server that C<repo_branch> names, from
-C<repo.powerdns.com>, for C<distro_release>, the release of the domain.  It pins C<pdns-*> above Ubuntu, as PowerDNS says to, so
-the server and its backend come from one release.  The recursor is not in this
-archive, and comes from Ubuntu.
+The release trains of the authoritative server and of the recursor that
+C<repo_branch> and C<rec_branch> name, from C<repo.powerdns.com>, for
+C<distro_release>, the release of the domain.  The two trains are two suites
+of the one archive.  It pins C<pdns-*> above Ubuntu, as PowerDNS says to, so
+the server, its backend and the recursor come from those trains.
 
 =over 4
 
-=item repo_branch - Str|Undef - the release train, such as C<auth-51>; the
-default of C<args> when undef
+=item repo_branch - Str|Undef - the release train of the server, such as
+C<auth-51>; the default of C<args> when undef
+
+=item rec_branch - Str|Undef - the release train of the recursor, such as
+C<rec-54>; the default of C<args> when undef
 
 =item distro_release - Str|Undef - the release of the domain, such as
 C<noble>; the pinned release when undef
@@ -56,19 +60,20 @@ Returns a HashRef, the archive, as L<Provisioner::Packager::Deb/A source>
 describes it.  Dies when L<Provisioner::Recipe::ubuntu> does not know
 C<distro_release>.
 
-    my $source = $recipe->package_sources( repo_branch => 'auth-51', distro_release => 'noble' );
+    my $source = $recipe->package_sources( repo_branch => 'auth-51', rec_branch => 'rec-54', distro_release => 'noble' );
 
 =cut
 
 sub package_sources {
     my ( $self, %opts ) = @_;
 
-    my %args   = $self->args;
-    my $branch = $opts{repo_branch} // $args{properties}{repo_branch}{default};
+    my %args    = $self->args;
+    my $release = 'Provisioner::Recipe::ubuntu'->release_of( release => $opts{distro_release} );
+    my @trains  = map { $opts{$_} // $args{properties}{$_}{default} } qw{repo_branch rec_branch};
     return {
         name       => 'powerdns',
         uri        => 'https://repo.powerdns.com/ubuntu',
-        suites     => [ 'Provisioner::Recipe::ubuntu'->release_of( release => $opts{distro_release} ) . "-$branch" ],
+        suites     => [ map { "$release-$_" } @trains ],
         components => ['main'],
         key        => 'https://repo.powerdns.com/FD380FBB-pub.asc',
         pin        => { packages => 'pdns-*', priority => 600 },

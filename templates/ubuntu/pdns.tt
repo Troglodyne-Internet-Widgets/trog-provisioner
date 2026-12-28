@@ -3,9 +3,8 @@
     keys of the zones, so it does not stay in the directory of the service
     user.  See remote_files in Provisioner::Recipe::pdns. -%]
 rm -rf '[% install_dir %]/[% domain %]/pdns'
-[%# One line in forward-zones-file, not a fragment in recursor.d.  The
-    recursor refuses a file in recursor.d that uses `forward-zones+=`, and says
-    it "could not be parsed". -%]
+[%# One line in forward-zones-file, not a fragment in recursor.d, because
+    pdns_client rewrites that file as zones come and go. -%]
 [% IF !secondary_of -%]
 # Forward this domain to the authoritative server, through the forward zones file
 grep -qxF '[% domain %]=127.0.0.1:2500' /etc/powerdns/forward-zones 2>/dev/null     || cat pdns-recursor-domain.conf >> /etc/powerdns/forward-zones
