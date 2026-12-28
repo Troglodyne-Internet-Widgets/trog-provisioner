@@ -114,8 +114,9 @@ that are left.  Any of them can be gone already.
 C<serve> gives each zone the settings of a primary of the secondaries that
 F</var/spool/powerdns/secondaries> lists.  The type of the zone is C<MASTER>,
 because pdns sends no C<NOTIFY> for a C<NATIVE> zone.  C<ALSO-NOTIFY> names the
-address of each secondary, and C<TSIG-ALLOW-AXFR> names its key, so pdns signs
-the C<NOTIFY> with it, and transfers the zone to a request that the key signs.
+address of each secondary, and C<TSIG-ALLOW-AXFR> names its key, so pdns
+transfers the zone to a request that the key signs.  The C<NOTIFY> goes out
+unsigned: see "Secondaries" in L<Provisioner::Recipe::pdns>.
 No C<ALLOW-AXFR-FROM> names the address.  pdns allows a transfer that either
 one admits, so the address alone would admit an unsigned one, and the key would
 add nothing.  C<serve> removes such a setting that an older C<serve> gave.  C<SOA-EDIT-API> is

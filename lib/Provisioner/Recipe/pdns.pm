@@ -193,6 +193,13 @@ let any request from it transfer every zone unsigned.  A zone that the primary
 makes later gets the same settings.
 C<bin/destroy> of the secondary takes all of that back from the primary.
 
+The C<NOTIFY> goes out unsigned.  pdns signs a C<NOTIFY> with the first key that
+the zone admits, and a secondary refuses a key that it does not hold.  So a
+signed C<NOTIFY> reaches only one secondary, and each other one takes a change
+only at the refresh of the C<SOA>.  A secondary accepts an unsigned C<NOTIFY>
+only from a primary of the zone, and only as a reason to ask that primary for
+the C<SOA>.  Then it transfers the zone with its own key.
+
 The primary also serves a catalog zone, C<catalog.invalid> (RFC 9432), that
 lists each of its zones.  The secondary consumes it, with
 F<scripts/pdns_client> C<follow> in the postrun of its build.  So the
