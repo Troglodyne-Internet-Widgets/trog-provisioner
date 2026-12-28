@@ -1,0 +1,15 @@
+[%# Settings of the recursor, merged into the recursor.conf of the package,
+    which is YAML.  The recursor reads every .yml file in recursor.d.  The
+    zones and the negative trust anchors stay in files of their own, because
+    pdns_client rewrites them while the recursor runs. -%]
+dnssec:
+  # The recursor refuses a setting of the Lua configuration file in YAML
+  # beside lua_config_file, and the package sets this one.  recursor.lua reads
+  # the same file instead.
+  trustanchorfile: ''
+recursor:
+  forward_zones_file: /etc/powerdns/forward-zones
+  lua_config_file: /etc/powerdns/recursor.lua
+recordcache:
+  # An expired answer rather than none.  See Provisioner::Recipe::pdns.
+  serve_stale_extensions: 8640

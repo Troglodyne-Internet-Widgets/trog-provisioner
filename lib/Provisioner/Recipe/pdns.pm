@@ -438,8 +438,10 @@ sub required_recipes {
     );
 }
 
-# The name of an authentication key of a zone.
+# The names of the release trains of the authoritative server and of the
+# recursor at repo.powerdns.com.
 my $AUTH_KEY = qr/\A auth- [[:digit:]]+ \z/;
+my $REC_KEY  = qr/\A rec- [[:digit:]]+ \z/;
 
 sub args {
     return (
@@ -471,6 +473,14 @@ sub args {
             repo_branch => {
                 type    => 'string', default => 'auth-51',
                 pattern => "$AUTH_KEY"
+            },
+
+            # The release train of the recursor, from the same archive.  A
+            # release, not a beta or an alpha, which the archive also has.
+            rec_branch => {
+                type        => 'string', default => 'rec-54',
+                pattern     => "$REC_KEY",
+                description => 'The release train of the recursor at repo.powerdns.com, such as rec-54.  Ubuntu has an older recursor, which reads no YAML.',
             },
 
             # Zones to forward to another resolver, as zone => address.
@@ -1113,6 +1123,7 @@ sub template_files {
         'pdns.global.tt'           => 'pdns-global.conf',
         'pdns.recursor.tt'         => 'pdns-recursor-domain.conf',
         'pdns.recursor.lua.tt'     => 'pdns-recursor-domain.lua',
+        'pdns.recursor.yml.tt'     => 'pdns-recursor.yml',
         'pdns.rsyslog.tt'          => '10-powerdns.conf',
         'pdns.logrotate.tt'        => 'pdns.logrotate',
         'pdns.api.tt'              => 'pdns-api.conf',

@@ -856,6 +856,23 @@ subtest 'a guest delegated in a zone of an account asks the authority of the acc
     like( Test::Fatal::exception { $recipe->()->validate( %opts, ipmap => { $name => '192.0.2.50' } ) }, qr/no[ ]address[ ]to[ ]ask[ ]it[ ]at/, 'and an authority with no address is refused' );
 };
 
+subtest 'the server and the recursor come from their release trains, in the one archive of PowerDNS' => sub {
+    my $recipe = Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => tempdir( CLEANUP => 1 ),
+        distro        => 'ubuntu',
+    );
+
+    my @sources = $recipe->package_sources( distro_release => 'noble' );
+    is( scalar @sources, 1, 'one archive' );
+    is_deeply( $sources[0]{suites}, [qw{noble-auth-51 noble-rec-54}], 'with a suite for the default train of each' );
+    my $pinned = join( '.*', map { quotemeta } split m/[*]/, $sources[0]{pin}{packages}, -1 );
+    like( 'pdns-recursor', qr/\A$pinned\z/, 'and the pin covers the recursor, so that the older one of Ubuntu stays out' );
+    is_deeply( [ $recipe->package_sources( distro_release => 'noble', repo_branch => 'auth-49', rec_branch => 'rec-53' ) ]->[0]{suites}, [qw{noble-auth-49 noble-rec-53}], 'and the train that each names' );
+
+    like( Test::Fatal::exception { $recipe->validate( %VARS, api_key => 'a-key', rec_branch => 'rec-master' ) }, qr/rec_branch/, 'a recursor train that is not a release is refused' );
+};
+
 Test::NoWarnings::had_no_warnings();
 
 done_testing();
