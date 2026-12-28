@@ -9,7 +9,7 @@ install -o root -g root -m 0644 mailrelay_ufw.conf /etc/ufw/applications.d/mailr
     the ufw target runs after this one.  Provisioner::Recipe::mailrelay has
     the whole account, under DESCRIPTION. -%]
 install -d -o root -g root -m 0755 /etc/ufw/ingress.d
-[% IF relay_from.size -%]
+[% IF relay_from.size() -%]
 printf '%s\n'[% FOR net IN relay_from %] '[% net %]'[% END %] > /etc/ufw/ingress.d/mailrelay
 [% ELSE -%]
 rm -f /etc/ufw/ingress.d/mailrelay

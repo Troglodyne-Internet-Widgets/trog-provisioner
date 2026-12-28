@@ -17,6 +17,9 @@ use Test::More;
 use Test::NoWarnings;
 use Test::MockModule qw{strict};
 use Net::CIDR();
+use File::Temp();
+use File::Slurper();
+use IPC::Run3();
 
 use FindBin::libs;
 
@@ -41,6 +44,20 @@ package FakeFleet {
 }
 
 package main;
+
+# What the commands of the fragment that name the ingress file of the relay
+# leave there, run by the shell with the file moved into a directory of the test.
+sub ingress_written ( $recipe, %build ) {
+    my $dir      = File::Temp->newdir;
+    my $ingress  = "$dir/mailrelay";
+    my @commands = grep { index( $_, '/etc/ufw/ingress.d/mailrelay' ) >= 0 } Provisioner::Recipe->fragment_commands( $recipe->render_file( 'ubuntu/mailrelay.tt', %build ) );
+    foreach my $command (@commands) {
+        $command =~ s{/etc/ufw/ingress[.]d/mailrelay}{$ingress}g;
+        IPC::Run3::run3( [ 'sh', '-c', $command ], \undef, \my $out, \my $err );
+        die "The fragment failed: $command$out$err" if $?;
+    }
+    return -e $ingress ? File::Slurper::read_lines($ingress) : ();
+}
 
 subtest 'a mail guest gets a login on the relay, and loses it' => sub {
     my %grant = ( recipe => 'mailrelay', guest => 'relay.test.test', client => 'web.test.test' );
@@ -135,11 +152,14 @@ subtest 'the guests behind the VPN server, and only they, may reach the port of 
     my $hypervisors = Test::MockModule->new('Trog::Hypervisors');
     $hypervisors->redefine( load => sub { return $fleet } );
 
-    my $recipe = Provisioner::Cookbook->load('mailrelay')->new( hvconf => '/bogus/hypervisors.conf' );
+    my $recipe = Provisioner::Cookbook->load('mailrelay')->new( hvconf => '/bogus/hypervisors.conf', template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'), output_dir => File::Temp->newdir, distro => 'ubuntu' );
     my %opts   = $recipe->enrich( domain => 'relay.test.test', ip_pool => Provisioner::IPPool::pool_of( FakeHV->new( cloud => 1 ), \%global ) );
     is( $opts{relay_address}, '172.31.0.130', 'the relay listens at its address in the tunnel' );
     is_deeply( $opts{relay_from}, [qw{172.31.0.0/24 198.51.100.0/27 198.51.100.32/27}], 'and takes connections from the VPN subnet and the networks that the server routes' );
     ok( Net::CIDR::cidrlookup( '198.51.100.8', @{ $opts{relay_from} } ), 'so a guest behind the server reaches the relay from its own address' );
+
+    my %build = ( domain => 'relay.test.test', ip_pool => Provisioner::IPPool::pool_of( FakeHV->new( cloud => 1 ), \%global ), install_dir => '/bogus', script_dir => '/bogus/bin', user => 'bogus', admin_user => 'bogusadmin' );
+    is_deeply( [ ingress_written( $recipe, %build ) ], $opts{relay_from}, 'the fragment writes those networks into the ingress file that ufw reads' );
 
     $held{'relay.test.test'} = { guests => '198.51.100.5' };
     %opts = Provisioner::Cookbook->load('mailrelay')->new( hvconf => '/bogus/hypervisors.conf' )->enrich( domain => 'relay.test.test', ip_pool => \%global );

@@ -1216,6 +1216,28 @@ subtest 'matrix homeserver.yaml includes redis password when redis_password is s
 # Everything between is swallowed, and what comes out is a shorter file, or an
 # empty one, with no error anywhere -- a comment reading "every domain's
 # aliases" emptied the whole nginx vhost.
+# Xslate calls a method of a list or a hash only with parentheses.  Without
+# them, `list.size` looks up the key "size", which a list has not, so it is
+# undef: an IF on it is always false, with no error anywhere.
+subtest 'no template names a method of a list or a hash without calling it' => sub {
+    my @templates;
+    File::Find::find(
+        { no_chdir => 1, wanted => sub { push @templates, $File::Find::name if m/[.]tt\z/ } },
+        $template_dir,
+    );
+    my $methods = join( '|', qw{size keys values kv join reverse sort merge} );
+    foreach my $tt ( sort @templates ) {
+        my $body = File::Slurper::read_text($tt);
+        ( my $name = $tt ) =~ s/^\Q$template_dir\E\///;
+        my @bare;
+        while ( $body =~ m/\[%(?![#])(.*?)%\]/gs ) {
+            my $directive = $1;
+            push( @bare, $1 ) while $directive =~ m/(?<!\bloop)([.](?:$methods))\b(?!\s*[(])/g;
+        }
+        is_deeply( \@bare, [], "$name: each method is called, with parentheses, and a key of that name is written as ['key']" );
+    }
+};
+
 subtest 'no template comment leaves a quote open' => sub {
     my @templates;
     File::Find::find(
