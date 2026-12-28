@@ -723,6 +723,15 @@ subtest 'the compiled templates are kept in the checkout, and not in the home of
     rmdir $cache or die "Could not remove $cache: $!" unless $existed;
 };
 
+subtest 'a recipe renders a field of a list as an error' => sub {
+    my $tdir = tempdir( CLEANUP => 1 );
+    open my $fh, '>', "$tdir/bare.tt" or die $!;
+    print {$fh} "[% IF list.size %]full[% ELSE %]empty[% END %]\n";
+    close($fh) or die "Could not close $tdir/bare.tt: $!";
+    my $recipe = Provisioner::Cookbook->load( 'ntp', distro => 'ubuntu' )->new( template_dirs => [$tdir] );
+    like( exception { $recipe->{tt}->render( 'bare.tt', { list => [1] } ) }, qr/Use[ ]of[ ]'size'[ ]as[ ]an[ ]array[ ]index/, 'list.size, without parentheses, stops the render rather than reading as an empty list' );
+};
+
 subtest 'relies_on: by default, each setting of the recipe that names a guest' => sub {
     my %conf    = ( 'web.test' => {}, 'logs.test' => {}, 'b.test' => {} );
     my $shipper = Provisioner::Cookbook->load('logshipper');

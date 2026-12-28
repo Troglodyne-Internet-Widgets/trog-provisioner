@@ -26,6 +26,7 @@ use Hash::Merge();
 
 use Text::Xslate;
 use Text::Xslate::Bridge::TT2;
+use Provisioner::Xslate();
 use List::Util qw{uniq any};
 use Net::SFTP::Foreign;
 use Archive::Tar();
@@ -1234,7 +1235,7 @@ sub handle_domain {
         ),
     );
 
-    my $tt = Text::Xslate->new(
+    my $tt = Provisioner::Xslate->new(
         {
             path     => \@paths,
             syntax   => 'TTerse',
