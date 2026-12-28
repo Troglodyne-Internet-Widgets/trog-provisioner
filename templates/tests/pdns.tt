@@ -3,6 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use JSON::PP ();
+use File::Temp ();
 
 my $pdns = `systemctl is-active pdns 2>/dev/null`;
 chomp $pdns;
@@ -76,6 +77,40 @@ my $copies = `sqlite3 -batch '$zonedb' "SELECT COUNT(*) FROM domains WHERE type 
 chomp $copies;
 ok($copies =~ m/^[0-9]+$/ && $copies > 0, "it holds the zones of its primary ($copies)") or diag $copies;
 ok(@copies && !@behind, 'and serves each at the serial that its primary serves') or diag "behind its primary: @behind";
+
+# Only the key of this guest admits a transfer, also from its own address.
+# "serve" in scripts/pdns_client says why no address may.
+my ($secret) = split m/,/, ( do { local (@ARGV, $/) = '/etc/powerdns/tsig/[% secondary_name %].key'; <> } // '' );
+my $keyconf = File::Temp->new;
+print {$keyconf} qq{key "[% secondary_name %]" { algorithm hmac-sha256; secret "$secret"; };\n};
+close $keyconf;
+
+# What dig says when it asks the primary for an AXFR of $zone, with @key.
+sub axfr_from_primary {
+    my ( $zone, @key ) = @_;
+    return `dig +time=5 +tries=1 [% IF public_address %]-b [% public_address %] [% END %]@key \@[% primary_address %] '$zone' AXFR 2>&1`;
+}
+foreach my $zone (@copies) {
+    my $signed = axfr_from_primary( $zone, '-k', $keyconf->filename );
+    like( $signed, qr/^\Q$zone\E[.]\s+\d+\s+IN\s+SOA\s/m, "the primary transfers $zone to the key of this guest" ) or diag $signed;
+    my $unsigned = axfr_from_primary($zone);
+    like( $unsigned, qr/Transfer failed/, 'and refuses it to the address of this guest without the key' ) or diag $unsigned;
+}
+
+# pdns on this guest signs its own transfers with the key: one that it starts
+# now arrives from the primary, which refuses an unsigned one.
+my $pdns_log = '/var/log/pdns.log';
+my $logged   = -s $pdns_log // 0;
+my @retrieve = qw{pdns_control --socket-dir=/var/spool/powerdns/run/pdns retrieve};
+system( @retrieve, $_ ) foreach @copies;
+my @untaken = @copies;
+for my $try ( 1 .. 30 ) {
+    my $since = do { open( my $fh, '<', $pdns_log ) or last; seek( $fh, $logged, 0 ); local $/; <$fh> } // '';
+    @untaken = grep { $since !~ m/\Q'$_'\E.*zone committed/ } @copies;
+    last unless @untaken;
+    sleep 2;
+}
+ok( @copies && !@untaken, 'and pdns here takes each zone again, signed with its key' ) or diag "not taken again: @untaken";
 
 # A zone that arrives after the build is forwarded too.
 my $timer = `systemctl is-active pdns-forwards.timer 2>&1`;

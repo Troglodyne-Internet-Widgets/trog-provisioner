@@ -186,7 +186,10 @@ C<bin/provision> builds the primary first.  When it builds the secondary, it
 asks the primary for a TSIG key, with F<scripts/pdns_client> C<secondary>.  See
 C<issue_grant>.  That makes each zone of the primary a primary zone that names
 the secondary in its C<NS> set, notifies it, and lets it transfer the zone with
-that key.  A zone that the primary makes later gets the same settings.  The
+that key.  Only the key admits the transfer, and the address of the secondary
+does not.  pdns allows a transfer that either one admits, so an address would
+let any request from it transfer every zone unsigned.  A zone that the primary
+makes later gets the same settings.  The
 secondary makes the primary its autoprimary, with F<scripts/pdns_client>
 C<follow>, so a C<NOTIFY> of a zone that it does not hold yet makes the zone.
 C<bin/destroy> of the secondary takes all of that back from the primary.

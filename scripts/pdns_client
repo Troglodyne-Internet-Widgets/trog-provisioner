@@ -112,15 +112,18 @@ that are left.  Any of them can be gone already.
 
 C<serve> gives each zone the settings of a primary of the secondaries that
 F</var/spool/powerdns/secondaries> lists.  The type of the zone is C<MASTER>,
-because pdns sends no C<NOTIFY> for a C<NATIVE> zone.  C<ALSO-NOTIFY> and
-C<ALLOW-AXFR-FROM> name the address of each secondary, and C<TSIG-ALLOW-AXFR>
-names its key, so pdns signs the C<NOTIFY> with it.  C<SOA-EDIT-API> is
+because pdns sends no C<NOTIFY> for a C<NATIVE> zone.  C<ALSO-NOTIFY> names the
+address of each secondary, and C<TSIG-ALLOW-AXFR> names its key, so pdns signs
+the C<NOTIFY> with it, and transfers the zone to a request that the key signs.
+No C<ALLOW-AXFR-FROM> names the address.  pdns allows a transfer that either
+one admits, so the address alone would admit an unsigned one, and the key would
+add nothing.  C<serve> removes such a setting that an older C<serve> gave.  C<SOA-EDIT-API> is
 C<INCREASE> where the zone has no rule yet, so a change through the API moves
 the serial.  Each secondary is in the C<NS> set of the zone, because an
 autosecondary takes only a zone that names it.  Where that adds a record, the
 serial of the zone goes up by one.  It writes the database and not the API,
 because the build runs it before pdns starts.  With no secondaries, it removes
-those three settings, and changes nothing else.
+those settings, and changes nothing else.
 
 C<notify> asks pdns, through the API, to send a C<NOTIFY> for each C<MASTER>
 zone, where this guest has secondaries.  It fails when one of them fails.
@@ -184,7 +187,12 @@ our $TSIG_ALGORITHM = 'hmac-sha256';
 
 # The settings that serve gives a zone for each secondary, as the kind of the
 # metadata and which half of the secondary it names.
-our @SERVED = ( [ 'ALSO-NOTIFY' => 'address' ], [ 'ALLOW-AXFR-FROM' => 'address' ], [ 'TSIG-ALLOW-AXFR' => 'name' ] );
+our @SERVED = ( [ 'ALSO-NOTIFY' => 'address' ], [ 'TSIG-ALLOW-AXFR' => 'name' ] );
+
+# The settings that an older serve gave a zone, which serve now only removes.
+# A rebuild keeps the database, and the rows in it.
+our @RETIRED = qw{ALLOW-AXFR-FROM};
+
 # The addresses that the vhost of the API allows, a file for each client.  The
 # vhost includes each file.  See api_clients_dir in Provisioner::Recipe::pdns.
 our $CLIENTS = '/etc/nginx/pdns-api-clients';
@@ -565,8 +573,8 @@ sub serve {
 
             my %zones = zones_in($dbh);
             foreach my $id ( sort { $a <=> $b } keys %zones ) {
-                foreach my $served (@SERVED) {
-                    $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ? AND kind = ?', undef, $id, $served->[0] );
+                foreach my $kind ( ( map { $_->[0] } @SERVED ), @RETIRED ) {
+                    $dbh->do( 'DELETE FROM domainmetadata WHERE domain_id = ? AND kind = ?', undef, $id, $kind );
                 }
                 next unless @secondaries;
 
