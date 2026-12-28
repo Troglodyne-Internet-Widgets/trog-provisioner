@@ -1,6 +1,5 @@
 [%# Inbound, the relay for the guests, which postfix binds only to the
-    address where they reach this guest, and which ufw opens only to the
-    networks in the file of the profile in /etc/ufw/ingress.d.  Outbound, port 25, where the relay
+    address where they reach this guest.  Outbound, port 25, where the relay
     delivers to the internet.  setup-ufw-rules opens each port of a profile
     both ways.  The ports of the mail clients are not here, because the hook of
     the bans opens them as the guests register them.

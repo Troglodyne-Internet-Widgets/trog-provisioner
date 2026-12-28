@@ -443,33 +443,6 @@ sub relay_networks ($ip_pool) {
     return map { Provisioner::IPPool::blocks( $bins{$_} ) } grep { defined $bins{$_}{via} } sort keys %bins;
 }
 
-=head2 proxied_networks($domain, $ip_pool)
-
-The networks of C<proxy_from> for C<$domain>: the C<proxy_from> that the
-configuration of its nginx names, or C<relay_networks($ip_pool)> without one.
-A function, for a recipe beside nginx that lets only these networks reach a
-port of its own, as L<Provisioner::Recipe::matrix> and
-L<Provisioner::Recipe::mailrelay> do.
-
-=over 4
-
-=item domain - Str - the domain
-
-=item ip_pool - HashRef - the ip_pool of the guest, or undef for none
-
-=back
-
-Returns the networks as CIDR blocks, as a list of Str.
-
-    my @nets = Provisioner::Recipe::nginx::proxied_networks( $opts{domain}, $opts{ip_pool} );
-
-=cut
-
-sub proxied_networks ( $domain, $ip_pool ) {
-    my $named = ( Provisioner::Cookbook->domain_config($domain)->{nginx} // {} )->{proxy_from};
-    return defined $named ? @$named : relay_networks($ip_pool);
-}
-
 # Where the relay on this guest reaches the vhosts, and where it connects from.
 # See "The names of a relay guest".
 our $OWN_RELAY_ADDRESS = '127.0.0.1';

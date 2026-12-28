@@ -95,13 +95,6 @@ subtest 'the relay listens at the address where the guests reach it, on its port
     is( $opts{port_rate_limit}, 64,               'at the limit of a port of mail' );
     is( $opts{ban_set},         'mailrelay-bans', 'in a set of its own' );
 
-    my %pool = ( bins => { vpnclients => { cidr => '10.8.0.128/25', via => 'vpn.test.test' }, other => { cidr => '10.9.0.0/24' } } );
-    %opts = $relay->enrich( domain => 'relay.test.test', ip_pool => \%pool );
-    is_deeply( $opts{relay_from}, ['10.8.0.128/25'], 'only the bins that the VPN routes may reach the port of the relay, as nginx believes a PROXY header from them' );
-    $config{'relay.test.test'} = { nginx => { proxy_from => ['192.0.2.0/28'] } };
-    %opts = $relay->enrich( domain => 'relay.test.test', ip_pool => \%pool );
-    is_deeply( $opts{relay_from}, ['192.0.2.0/28'], 'or the proxy_from that the nginx of the domain names' );
-
     $config{'relay.test.test'} = { mailrelay => { relay_port => 3587 } };
     is( $relay->relay_port_of('relay.test.test'), 3587, 'the port that the relay sets' );
     is( $relay->relay_port_of('other.test.test'), 2587, 'or the default' );
