@@ -138,7 +138,11 @@ allow = Text::Xslate::Bridge::TT2
 # Perl::Critic::Distribution, as ProhibitUnusedDefinitions does, so the two
 # share one parse.  A library whose subclasses live in other distributions
 # names in allow_subs each hook that only one of its own subclasses uses.
+# The policy reads parents, and not roles.  Provisioner::RecipeRole::SQLiteSalvage
+# requires sqlite_dbs, and sqlite_dbs_restored_by_fragment is one of its
+# defaults, so a recipe that assumes the role defines them.
 [ProhibitMisplacedMethods]
+allow_subs = sqlite_dbs sqlite_dbs_restored_by_fragment
 [ProhibitPrintSTDERR]
 [InputOutput::ProhibitRepeatedPrints]
 # Perl::Critic's own policies.  only = 1 loads nothing that is not named, so

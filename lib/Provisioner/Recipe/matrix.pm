@@ -9,6 +9,7 @@ use warnings FATAL => 'all';
 use re '/aasx';
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 use Crypt::PRNG();
 use List::Util();
@@ -539,10 +540,38 @@ sub remote_skip {
     return ('homeserver.signing.key');
 }
 
+=head2 $recipe->sqlite_dbs(%opts)
+
+F<homeserver.db> in C<$install_dir/matrix.$domain>, which holds every room,
+message and account.  Synapse holds it open and writes it in WAL mode, so the
+salvage takes the C<.backup> of C<sqlite3>.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.  It holds the hashes of the
+passwords and the access tokens, so the copy is private.
+
+It has no owner and no mode, because the C<chown -R> and C<chmod -R> of this
+recipe cover it with the rest of the tree.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>
+
+=back
+
+Returns one pair, from C<homeserver.db> to the path of the database.
+
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/srv/domains', domain => 'test.test' );
+
+=cut
+
+sub sqlite_dbs {
+    my ( $self, %opts ) = @_;
+    return ( 'homeserver.db' => { path => "$opts{install_dir}/matrix.$opts{domain}/homeserver.db", private => 1 } );
+}
+
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged homeserver back at C<$install_dir/matrix.$domain>.  That is
-the database and the media store.
+the media store.  The role puts the database back from the copy in the stage.
 
 =over 4
 
@@ -567,10 +596,10 @@ sub restores {
 
 =head2 $recipe->remote_files($install_dir, $domain)
 
-The homeserver directory, which is everything this server is.  C<homeserver.db>
-holds every room, message and account, and the media store is next to it.  A
-guest rebuilt without them starts empty.  C<restores> puts them back before
-synapse starts.
+The homeserver directory, which is everything this server is, and the stage of
+C<sqlite_dbs>.  The database comes down only as the copy in the stage.  A guest
+rebuilt without them starts empty.  C<restores> puts them back before synapse
+starts.
 
 The admin interface is not salvaged.  The fragment downloads it from its GitHub
 release on every provision.
@@ -672,5 +701,7 @@ sub cache_classes {
     my ($class) = @_;
     return ( $class->apt_repo_classes('packages.matrix.org'), $class->github_release_classes );
 }
+
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

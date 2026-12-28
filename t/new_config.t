@@ -27,6 +27,7 @@ use Test::Fatal      qw{exception};
 
 # Because Config::Simple is incompatible with Test::MockFile
 use File::Temp;
+use File::Path qw{make_path};
 
 # None of the modules below are called from this file, and all of them have to be
 # here: anything that opens a file has to be compiled before Test::MockFile
@@ -317,17 +318,24 @@ subtest 'hv_lines passes a setting of 0 through, and leaves out an empty one' =>
 # A stand-in for the guest, which is the only part of a salvage that has to be
 # one.  The fetch lands nothing, so what is in the destination is what the test
 # put there, and the fetch keeps its options for a test to read.  The other
-# thing salvage_path asks the guest is whether the path still holds anything.
-#
-# run_sudo's convention, which is the opposite of the usual one: zero means the
-# command succeeded.  Here that is `test -n`, so zero means files are there.
+# thing salvage_path asks the guest is whether the path still holds anything:
+# rc is what `test -e` exits, and listed is what the dry run of the fetch lists.
 {
 
     package MockGuest;
 
-    sub new      { my ( $class, %args ) = @_; return bless {%args}, $class }
-    sub run_sudo { my ($self) = @_; return $self->{rc} }
-    sub get_dir  { my ( $self, $remote, $local, %opts ) = @_; $self->{fetched} = { remote => $remote, local => $local, %opts }; return 1 }
+    sub new { my ( $class, %args ) = @_; return bless { listed => ['state.db'], %args }, $class }
+    sub run_sudo { my ( $self, @argv ) = @_; $self->{asked} = \@argv; return $self->{rc} }
+
+    sub get_dir {
+        my ( $self, $remote, $local, %opts ) = @_;
+        if ( delete $opts{dryrun} ) {
+            $self->{dry} = { remote => $remote, %opts };
+            return $self->{listed};
+        }
+        $self->{fetched} = { remote => $remote, local => $local, %opts };
+        return 1;
+    }
 }
 
 # Real directories under here, not mocks.  What the check asks is whether
@@ -398,12 +406,19 @@ subtest 'a salvage that came back with nothing says so, by name' => sub {
     like( $absent->{message}, qr/nothing[ ]to[ ]salvage/, 'and it says why there was nothing' );
 
     # The one that matters: the guest has files there and we came away with none.
-    my $lost = Trog::Provisioner::Config::Generator::salvage_path(
+    my $guest_of_lost = MockGuest->new( rc => 0 );
+    my $lost          = Trog::Provisioner::Config::Generator::salvage_path(
         %args,
-        guest       => MockGuest->new( rc => 0 ),
+        guest       => $guest_of_lost,
         destination => $empty,
+        exclude     => ['*.sock'],
+        hide        => ['/dump.rdb'],
     );
     ok( $lost->{alarming}, 'a path that still holds files but yielded nothing is a problem' );
+    is_deeply( $guest_of_lost->{asked}, [qw{test -e /var/lib/redis}], 'whether the path is there is asked first' );
+    my %fetch_opts = %{ $guest_of_lost->{fetched} };
+    delete @fetch_opts{qw(local deleted_to update)};
+    is_deeply( $guest_of_lost->{dry}, \%fetch_opts, 'and the dry run asks with the options of the fetch, so the two cannot disagree' );
     like( $lost->{message}, qr/redis/,          'the message names the recipe' );
     like( $lost->{message}, qr{/var/lib/redis}, 'and the path on the guest' );
     like( $lost->{message}, qr/\Q$empty\E/,     'and where the nothing landed' );
@@ -420,6 +435,48 @@ subtest 'a salvage that came back with nothing says so, by name' => sub {
     );
     ok( $dropped->{alarming}, 'a check that could not be run at all stays a problem' );
     like( $dropped->{message}, qr/could[ ]not[ ]ask/, 'and says that is what happened, rather than guessing' );
+
+    # A new homeserver holds only what the fetch skips and hides.
+    my $skipped = Trog::Provisioner::Config::Generator::salvage_path(
+        %args,
+        guest       => MockGuest->new( rc => 0, listed => [] ),
+        destination => $empty,
+    );
+    ok( !$skipped->{alarming}, 'a path that holds only what the fetch does not take is no gap' );
+    like( $skipped->{message}, qr/nothing[ ]to[ ]salvage/, 'and it says that there was nothing' );
+
+    # Undef is a dry run that failed, as for a path that rsync cannot read.
+    my $unlisted = Trog::Provisioner::Config::Generator::salvage_path(
+        %args,
+        guest       => MockGuest->new( rc => 0, listed => undef ),
+        destination => $empty,
+    );
+    ok( $unlisted->{alarming}, 'a dry run that failed is a problem' );
+    like( $unlisted->{message}, qr/dry[ ]run[ ]of[ ]the[ ]fetch[ ]failed/, 'and it says which question failed' );
+};
+
+# A live database that a tree holds comes down as a copy of its own, so the
+# fetch of the tree must not take it.  See remote_hide in
+# Provisioner::Recipe.
+subtest 'a salvage hides what the recipe keeps on its own' => sub {
+    my $landed = "$salvage_root/hidden";
+    mkdir $landed                           or die "Could not create $landed: $!";
+    open( my $fh, '>', "$landed/repo.txt" ) or die "Could not write into $landed: $!";
+    print {$fh} "state\n";
+    close($fh) or die "Could not close $landed/repo.txt: $!";
+
+    my $guest = MockGuest->new( rc => 0 );
+    Trog::Provisioner::Config::Generator::salvage_path(
+        recipe      => 'gogs',
+        host        => 'd.test.local',
+        user        => 'tester',
+        remote      => '/bogus/git',
+        deleted_to  => "$salvage_root/aside",
+        guest       => $guest,
+        destination => $landed,
+        hide        => ['/data/gogs.db'],
+    );
+    is_deeply( $guest->{fetched}{hide}, ['/data/gogs.db'], 'the fetch hides the database' );
 };
 
 subtest 'an empty tree of directories is not a salvage' => sub {

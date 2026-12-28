@@ -10,6 +10,7 @@ use re '/aasx';
 no autovivification;
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::pdns
 
@@ -245,12 +246,14 @@ client notices.
 The rest of the spool is not kept, because each build makes it again: the
 zonefile and the SQL of each domain, F<run/>, and the sockets of pdns.
 
-C<%KEPT> in this module names each path that is kept, with its owner and its
-mode.  To keep another, add one line there.  C<remote_prepare> copies each of
-them into F</var/spool/salvage/pdns>, which the salvage fetches.  C<restores>
-puts each back from there, in the C<data> target, before this recipe starts
-pdns or the proxy.  A restore does nothing on a guest that already has the
-database.  See C<restores> in L<Provisioner::Recipe>.
+C<%SQLITE_DBS> in this module names each database, with its owner and its
+mode.  To keep another database, add one line there.  C<remote_prepare> copies
+each of them, and the secondaries, into F</var/spool/salvage/pdns>, which the
+salvage fetches.  The files of the clients of the API need no copy, because
+C<pdns_client allow> writes each whole, and C<remote_files> fetches the
+directory.  C<restores> puts each back, in the C<data> target, before this
+recipe starts pdns or the proxy.  A restore does nothing on a guest that
+already has the database.  See C<restores> in L<Provisioner::Recipe>.
 
 Both databases hold secrets: the tokens, and the keys of zones that pdns signs
 or that a transfer uses.  So each copy is private wherever it is:
@@ -262,7 +265,8 @@ modes C<0700> and C<0600>.
 
 =item * The fetch keeps those modes in the data directory of the domain on this
 machine, and in any backup of the guest.  The backup recipe serves the stage as
-the target C<pdns1>, and it is as fresh as the last salvage.
+the target C<pdns-var-spool-salvage-pdns>, and it is as fresh as the last
+salvage.
 
 =item * On the new guest, each copy passes through the domain directory, as
 every salvage does.  The C<data> target gives that directory to the service
@@ -308,26 +312,22 @@ our $PROXY_SOCKET = '/run/pdns-acl/proxy.sock';
 # file for each, which the vhost of the API includes.  See "The API proxy".
 our $API_CLIENTS_DIR = '/etc/nginx/pdns-api-clients';
 
-# The state of the guest that survives a rebuild.  See "What survives a
-# rebuild".  Each entry is the name of its copy in the salvage, and
-# the path, owner and mode of the state.  sqlite says that the path is an SQLite
-# database, which .backup copies.  private says that the copy must not stay
-# behind in the domain directory.  To keep another path, add one line here.
-our %KEPT = (
-    'acl.db'   => { path => '/var/lib/pdns-acl/acl.db',     owner => 'pdns:pdns', mode => '0600', sqlite => 1, private => 1 },
-    'zones.db' => { path => '/var/spool/powerdns/zones.db', owner => 'pdns:pdns', mode => '0660', sqlite => 1, private => 1 },
-
-    # A plain file, written whole through a rename.  So a copy is never half of
-    # it, and no .backup is needed.
-    'secondaries' => { path => '/var/spool/powerdns/secondaries', owner => 'root:root', mode => '0644' },
-
-    # A file for each client, each written whole through a rename.  X keeps
-    # the directory searchable and leaves each file unexecutable.
-    'pdns-api-clients' => { path => $API_CLIENTS_DIR, owner => 'root:root', mode => 'u=rwX,go=rX' },
+# The databases of the guest that survive a rebuild.  See "What survives a
+# rebuild".  Each entry is the name of its copy in the salvage, and the path,
+# owner and mode of the database.  private says that the copy must not stay
+# behind in the domain directory.
+our %SQLITE_DBS = (
+    'acl.db'   => { path => '/var/lib/pdns-acl/acl.db',     owner => 'pdns:pdns', mode => '0600', private => 1 },
+    'zones.db' => { path => '/var/spool/powerdns/zones.db', owner => 'pdns:pdns', mode => '0660', private => 1 },
 );
 
-# Where remote_prepare copies what %KEPT names, and where it lands in the
-# salvage.  Only root can open it.
+# The secondaries of a primary, which pdns_client secondary writes whole
+# through a rename.  It is in the live spool, which the salvage cannot fetch
+# whole, so remote_prepare copies it into the stage.
+our $SECONDARIES = '/var/spool/powerdns/secondaries';
+
+# Where remote_prepare copies the databases and the secondaries, and where
+# they land in the salvage.  Only root can open it.
 our $STAGE_DIR = '/var/spool/salvage/pdns';
 our $SALVAGED  = 'pdns-salvage';
 
@@ -1023,9 +1023,9 @@ sub enrich {
     $opts{token_file}   = $self->token_path( $opts{domain} );
 
     # For the guest test, which salvages the tokens as bin/new_config does.
-    $opts{salvage_command} = join( ' && ', $self->remote_prepare() );
-    $opts{stage_dir}       = $STAGE_DIR;
-    $opts{salvaged}        = $SALVAGED;
+    $opts{salvage_command} = join( ' && ', $self->remote_prepare( @opts{qw{install_dir domain}} ) );
+    $opts{stage_dir}       = $self->salvage_staging_dir;
+    $opts{salvaged}        = $self->salvage_destination_dir;
 
     # Nobody can ask a server on loopback, and the zone above names this one.
     # The address of the guest, because a domain layered onto it has an
@@ -1127,120 +1127,120 @@ sub template_files {
     );
 }
 
+=head2 $recipe->sqlite_dbs()
+
+C<%SQLITE_DBS>: the tokens and the zones.  See L</What survives a rebuild>,
+and C<sqlite_dbs> in L<Provisioner::RecipeRole::SQLiteSalvage>, which makes
+the salvage, the fetch and the restore of each.
+
+Returns a list of pairs, from the name of each copy to a HashRef, as
+C<sqlite_dbs> in L<Provisioner::RecipeRole::SQLiteSalvage> says.
+
+    my %dbs = $recipe->sqlite_dbs();
+
+=cut
+
+sub sqlite_dbs {
+    return %SQLITE_DBS;
+}
+
+=head2 $recipe->remote_prepare($install_dir, $domain, %opts)
+
+A command that copies C<$SECONDARIES> into the stage, which the salvage
+fetches with the databases.  The role adds the copies of the databases.  A
+guest without the file keeps the copy that the stage has.  See
+C<remote_prepare> in L<Provisioner::Recipe>.
+
+Returns one Str, the command.
+
+Dies when the path or the stage holds a single quote.
+
+    my @commands = $recipe->remote_prepare( '/opt/domains', 'test.test' );
+
+=cut
+
+sub remote_prepare {
+    my ($self) = @_;
+    my $stage = $self->salvage_staging_dir;
+    die "pdns: $SECONDARIES or $stage holds a single quote\n" if index( "$SECONDARIES$stage", q{'} ) >= 0;
+
+    # The file is written whole through a rename, so a copy is never half of
+    # it.  A new name first, so a copy that fails keeps the last good one.
+    return ("if [ -e '$SECONDARIES' ]; then umask 077 && mkdir -p '$stage' && chmod 0700 '$stage' && cp -P '$SECONDARIES' '$stage/secondaries.new' && mv '$stage/secondaries.new' '$stage/secondaries'; fi");
+}
+
+=head2 $recipe->remote_files($install_dir, $domain, %opts)
+
+C<$API_CLIENTS_DIR>, the file of each client of the API, to
+F<pdns-api-clients>.  The role adds the stage.
+
+Returns one pair of Str.
+
+    my %path_map = $recipe->remote_files( '/opt/domains', 'test.test' );
+
+=cut
+
+sub remote_files {
+    return ( "$API_CLIENTS_DIR/" => 'pdns-api-clients/' );
+}
+
 =head2 $recipe->restores(%opts)
 
-Each path of C<%KEPT>, from its copy in the salvage.  See L</What survives a
-rebuild>.
+The secondaries, from the stage, and the files of the clients of the API, both
+owned by root.  The role adds the databases.  See C<restores> in
+L<Provisioner::Recipe>.
 
 =over 4
 
-=item opts - HASH - the configuration of the recipe, with C<install_dir> and C<domain>
+=item opts - HASH - C<install_dir> and C<domain>
 
 =back
 
-Returns a list of pairs, from each destination on the guest to a HashRef, as
-C<restores> in L<Provisioner::Recipe> says.
+Returns two pairs, from each destination to a HashRef.
 
     my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test' );
 
 =cut
 
 sub restores {
-    my ( $self,        %opts )   = @_;
-    my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
+    my ( $self, %opts ) = @_;
+    my $domain_dir = "$opts{install_dir}/$opts{domain}";
+    return (
+        $SECONDARIES => { from => "$domain_dir/" . $self->salvage_destination_dir . '/secondaries', owner => 'root:root', mode => '0644' },
 
-    my %kept;
-    foreach my $name ( sort keys %KEPT ) {
-        my $kept = $KEPT{$name};
-        $kept{ $kept->{path} } = {
-            from => "$install_dir/$domain/$SALVAGED/$name",
-            map { local ($_) = $_; defined $kept->{$_} ? ( $_ => $kept->{$_} ) : () } qw{owner mode private},
-        };
-    }
-
-    return %kept;
+        # X keeps the directory searchable and leaves each file unexecutable.
+        $API_CLIENTS_DIR => { from => "$domain_dir/pdns-api-clients", owner => 'root:root', mode => 'u=rwX,go=rX' },
+    );
 }
 
-=head2 $recipe->remote_prepare()
+=head2 $recipe->salvage_staging_dir()
 
-A command for each path of C<%KEPT>, which copies it into C<$STAGE_DIR>, where
-the salvage fetches it.  An SQLite database gets the C<.backup> of C<sqlite3>, as
-the owner of the database.  The proxy writes its database at any time, in WAL
-mode, so a plain copy can take half of a transaction, or miss what is still in
-the log.  The backup goes to a file beside the database, because only the
-owner can write there, and root copies it into the stage.  Root takes it only
-when it is a regular file, and never through a link.  The command runs as
-root with the umask C<077>, so each copy is C<0600> and the stage is C<0700>,
-both of root.
+C<$STAGE_DIR>, which C<salvage_staging_dir> in
+L<Provisioner::RecipeRole::SQLiteSalvage> describes.
 
-A path that the guest does not have yet keeps the copy that the stage has.
-Each copy is made under a new name first, so a copy that fails keeps the
-last good one, and the command fails.
+Returns Str, the path.
 
-The commands are written out here and not installed on the guest, so a guest
-built before this recipe kept the database salvages it too.
-
-Returns the commands, as a list of Str.
-
-Dies when a path or a name of C<%KEPT> holds a single quote, because the
-command quotes each with single quotes.
-
-    my @commands = $recipe->remote_prepare();
+    my $stage = $recipe->salvage_staging_dir();
 
 =cut
 
-sub remote_prepare {
-    my ($self) = @_;
-
-    my $stage = $STAGE_DIR;
-    my @commands;
-    foreach my $name ( sort keys %KEPT ) {
-        my $path = $KEPT{$name}{path};
-        die "pdns: the kept path $path, or its name $name, holds a single quote\n" if index( "$stage$path$name", q{'} ) >= 0;
-
-        my $new = "$stage/$name.new";
-        my $copy;
-        if ( $KEPT{$name}{sqlite} ) {
-            my ($user) = split m/:/, $KEPT{$name}{owner};
-            my $beside = ( $path =~ s{/[^/]+\z}{}r ) . "/.$name.salvage";
-
-            # As the owner, so that root makes no -wal or -shm file that the
-            # owner then cannot open.  The owner can put anything at $beside, so
-            # root takes only a regular file, and follows no link: cp -P copies
-            # a link as a link, and the test after it refuses one.
-            $copy = "rm -f '$beside' && runuser -u '$user' -- sqlite3 '$path' \".backup '$beside'\" && [ -f '$beside' ] && [ ! -L '$beside' ] && cp -P '$beside' '$new' && rm -f '$beside' && [ -f '$new' ] && [ ! -L '$new' ]";
-        }
-        else {
-            $copy = "cp -a '$path' '$new'";
-        }
-
-        # An if first, so the command is a test of the shell and not a
-        # program, which t/recipes.t would look for on the guest.
-        push( @commands, "if [ -e '$path' ]; then umask 077 && mkdir -p '$stage' && chmod 0700 '$stage' && rm -rf '$new' && $copy && rm -rf '$stage/$name' && mv '$new' '$stage/$name'; fi" );
-    }
-
-    return @commands;
+sub salvage_staging_dir {
+    return $STAGE_DIR;
 }
 
-=head2 $recipe->remote_files()
+=head2 $recipe->salvage_destination_dir()
 
-C<$STAGE_DIR>, which C<remote_prepare> fills.  See L</What survives a
-rebuild>.
+C<$SALVAGED>, which C<salvage_destination_dir> in
+L<Provisioner::RecipeRole::SQLiteSalvage> describes.
 
-Returns a list of pairs, from each directory on the guest to where it lands
-in the salvage.
+Returns Str, the path in the data directory.
 
-    my %path_map = $recipe->remote_files();
+    my $salvaged = $recipe->salvage_destination_dir();
 
 =cut
 
-sub remote_files {
-    my ( $self, undef, undef ) = @_;
-
-    # Not the spool, which pdns writes while rsync reads it, so zones.db and its
-    # log come down from different moments.  remote_prepare copies zones.db
-    # into the stage, and each build makes the rest of the spool again.
-    return ( "$STAGE_DIR/" => "$SALVAGED/" );
+sub salvage_destination_dir {
+    return $SALVAGED;
 }
 
 sub formatters {
@@ -1294,5 +1294,7 @@ sub cache_classes {
     my ($self) = @_;
     return $self->apt_repo_classes('repo.powerdns.com');
 }
+
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

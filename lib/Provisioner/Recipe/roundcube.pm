@@ -13,6 +13,7 @@ use UUID ();
 use Provisioner::Recipe::nginx();
 
 use parent qw{Provisioner::Recipe};
+use Role::Tiny::With;
 
 =head1 Provisioner::Recipe::roundcube
 
@@ -36,10 +37,10 @@ Each domain gets its own php-fpm pool, which listens on its own unix socket.  So
 several roundcube installs can run on one host.
 
 User data (contacts, identities, preferences) lives in a SQLite database in
-$install_dir/webmail.$domain_data.  Roundcube does not create its own schema, so
-the fragment loads it from sqlite.initial.sql.  C<remote_files> names that
-directory, so it comes down off a guest that is rebuilt, and the 'backup' recipe
-picks it up.
+$install_dir/webmail.$domain_data.  Roundcube does not create its own schema,
+so the fragment loads it from sqlite.initial.sql.  C<sqlite_dbs> names the
+database, so the salvage takes a consistent copy of it off a guest that is
+rebuilt, and the 'backup' recipe picks up the copy.
 
 C<restores> puts it back where the DSN in config.inc.php points.  The C<data>
 target does this before the fragment runs, and the fragment loads the schema
@@ -165,23 +166,61 @@ sub enrich {
     return %opts;
 }
 
-sub restores {
-    my ( $self,        %opts )   = @_;
-    my ( $install_dir, $domain ) = @opts{qw{install_dir domain}};
+=head2 $recipe->sqlite_dbs(%opts)
+
+F<roundcube.db> in C<$install_dir/webmail.${domain}_data>, the database of user
+data.  See L</DESCRIPTION>.  php-fpm writes it in WAL mode, so the salvage
+takes the C<.backup> of C<sqlite3>.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.
+
+It goes back owned by the service user and the C<www-data> group, with the mode
+C<0640> that the DSN in F<config.inc.php> names.  The salvage gets only
+C<install_dir> and C<domain>, so the owner is there only when C<%opts> has the
+configuration.
+
+=over 4
+
+=item opts - HASH - C<install_dir> and C<domain>, and C<user> or C<admin_user>
+
+=back
+
+Returns one pair, from C<roundcube.db> to the database.
+
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/opt/domains', domain => 'test.test', user => 'svc' );
+
+=cut
+
+sub sqlite_dbs {
+    my ( $self, %opts ) = @_;
 
     # user falls back to admin_user as validate does, because required_recipes
     # runs before validation.
-    my $user = $opts{user} // $opts{admin_user} // 'root';
+    my $user = $opts{user} // $opts{admin_user};
 
-    return ( "$install_dir/webmail.${domain}_data" => { from => "$install_dir/$domain/roundcube", owner => "$user:www-data" } );
+    return (
+        'roundcube.db' => {
+            path   => "$opts{install_dir}/webmail.$opts{domain}_data/roundcube.db",
+            sqlite => 1,
+            mode   => '0640',
+            ( defined $user ? ( owner => "$user:www-data" ) : () ),
+        },
+    );
 }
 
-sub remote_files {
-    my ( $self, $install_dir, $domain ) = @_;
-    return (
-        # The sqlite database of user data.  See DESCRIPTION.
-        "$install_dir/webmail.${domain}_data/" => 'roundcube/',
-    );
+=head2 $recipe->salvage_destination_dir()
+
+F<roundcube>, where this recipe salvaged the directory of the database before
+it kept the database alone.  So a salvage that a data directory already holds
+still counts.
+
+Returns Str, the path in the data directory.
+
+    my $salvaged = $recipe->salvage_destination_dir();
+
+=cut
+
+sub salvage_destination_dir {
+    return 'roundcube';
 }
 
 sub tests {
@@ -235,5 +274,7 @@ sub cache_classes {
     my ($class) = @_;
     return $class->github_release_classes;
 }
+
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

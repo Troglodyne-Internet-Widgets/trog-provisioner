@@ -1528,6 +1528,7 @@ sub handle_domain {
             my @salvage_opts = ( %$global_config, %$pconf, admin_home => scalar salvage_home($global_config) );
             my %tg           = $builder->remote_files( $salvage_dir, $fqdn, @salvage_opts );
             my @skip         = $builder->remote_skip();
+            my %hide         = $builder->remote_hide( $salvage_dir, $fqdn, @salvage_opts );
 
             # What lives on a remote mount is backed up where it lives.
             foreach my $remote ( sort keys %tg ) {
@@ -1559,6 +1560,7 @@ sub handle_domain {
                     destination => "$data_dir/$tg{$to_fetch}",
                     deleted_to  => "$deleted_to/$tg{$to_fetch}",
                     exclude     => [ @skip, @inner ],
+                    hide        => $hide{$to_fetch} // [],
                 );
                 next unless $gap;
 
@@ -2167,7 +2169,9 @@ sub pack_scripts {
 
 Fetches C<remote> from C<guest>, a L<Trog::Guest>, into C<destination>, as
 root, and says whether the salvage lost state.  C<exclude> lists what stays on
-the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<recipe>, C<host>
+the guest: see C<remote_skip> in L<Provisioner::Recipe>.  C<hide> lists what
+does not come down, and what our copy then no longer has: see C<remote_hide> in
+L<Provisioner::Recipe>.  C<recipe>, C<host>
 and C<user> name the recipe, the guest and the user for the message.
 
 C<destination> mirrors the path on the guest.  A file that the guest no longer
@@ -2190,10 +2194,14 @@ nothing from a guest that did not change.  It counts files, not directories,
 because a fetch that cannot read makes the directories anyway.  A symlink
 counts, and is not followed, because it can point anywhere.
 
-An empty destination has three causes.  The path is not on the guest, or it is
-empty, or it holds files that did not come down.  Only the last one is
-alarming.  The guest is asked as root, because only the service can open the
-path.
+An empty destination has three causes.  The path is not on the guest, or it
+holds nothing that the fetch takes, or it holds files that did not come down.
+Only the last one is alarming.  The guest is asked as root, because only the
+service can open the path.  It is asked with the C<exclude> and C<hide> of the
+fetch, in a dry run of C<get_dir> of L<Trog::Machine>, so a tree that holds
+only a skipped key and a kept database, as a new homeserver does, is not a
+fetch that failed.  A path that is not there is asked about first, with
+C<test -e>, because the dry run fails for it as for a path it cannot read.
 
     my $gap = salvage_path(%args);
 
@@ -2206,22 +2214,29 @@ sub salvage_path (%args) {
     # creates is known, first in what make_path returns.
     my ($made) = make_path( $args{destination} );
 
-    # The result is ignored, because the destination tells more, and part of
-    # the state is better than none.
-    $args{guest}->get_dir(
-        @args{qw(remote destination)},
+    # What the fetch takes, and so what the dry run below asks about.
+    my %fetch = (
 
         # Left on the live guest, not fetched and then deleted.
         exclude => $args{exclude} // [],
 
-        deleted_to => $args{deleted_to},
-
-        # A copy on the guest that is older than ours is not fetched.
-        update => 1,
+        # Not fetched, and our copy moves out as if the guest had dropped it.
+        ( @{ $args{hide} // [] } ? ( hide => $args{hide} ) : () ),
 
         # As root, because every other practical option is more complex and
         # has no benefit to security.
         sudo => 1,
+    );
+
+    # The result is ignored, because the destination tells more, and part of
+    # the state is better than none.
+    $args{guest}->get_dir(
+        @args{qw(remote destination)},
+        %fetch,
+        deleted_to => $args{deleted_to},
+
+        # A copy on the guest that is older than ours is not fetched.
+        update => 1,
     );
 
     if ( -d $args{destination} ) {
@@ -2253,28 +2268,24 @@ sub salvage_path (%args) {
     # data target would give the new guest a path that the old one did not have.
     remove_tree($made) if defined $made;
 
-    # The path as an argument, because run_sudo escapes each one.  find prints
-    # nothing for an absent path, so one question covers both quiet causes.
-    my $rc = $args{guest}->run_sudo(
-        'sh',          '-c', 'test -n "$(find "$1" -type f -print -quit 2>/dev/null)"',
-        'salvage-gap', $args{remote},
-    );
+    # test exits 0 or 1, and anything else is a question that did not run.
+    my $rc     = $args{guest}->run_sudo( 'test', '-e', $args{remote} );
+    my $listed = $rc ? undef : $args{guest}->get_dir( @args{qw(remote destination)}, %fetch, dryrun => 1 );
 
     my %gap = ( recipe => $args{recipe}, remote => $args{remote} );
 
-    # Any code other than 0 or 1 means that the question did not run, so it
-    # is alarming, not a service that never ran.
+    # A question that did not run is alarming, not a service that never ran.
     return {
         %gap,
         alarming => 1,
-        message  => "$args{recipe}: could not ask $args{host} whether $args{remote} still holds anything" . " -- the check exited $rc as $args{user}.  Treating that as state that did not come off," . " because the alternative is calling a guest we cannot reach a guest with nothing on it.",
-    } if $rc > 1;
+        message  => "$args{recipe}: could not ask $args{host} whether $args{remote} still holds anything" . ( $rc ? " -- test -e exited $rc" : ' -- the dry run of the fetch failed' ) . " as $args{user}.  Treating that as state that did not come off," . " because the alternative is calling a guest we cannot reach a guest with nothing on it.",
+    } if $rc > 1 || ( !$rc && !defined $listed );
 
     return {
         %gap,
         alarming => 0,
         message  => "$args{recipe}: nothing under $args{remote} on $args{host} yet, so there is nothing to salvage.",
-    } if $rc;
+    } if $rc || !@{$listed};
 
     return {
         %gap,

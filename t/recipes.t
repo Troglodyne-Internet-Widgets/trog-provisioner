@@ -1377,6 +1377,16 @@ subtest 'every guest test renders to a Perl script that says something' => sub {
 # back up, and sat in the domain directory while the rebuilt guest started empty.
 # What the fragment does with it -- restore_state, or an importer for a database
 # dump -- is its business; that it says the path at all is what this asks.
+# The restores of the staged databases that a fragment runs itself, after the
+# data target, as
+# staged_restores in its options.  See restores in
+# Provisioner::Recipe::plexmediaserver.
+sub late_restores {
+    my ( $class, %config ) = @_;
+    my %opts = eval { $class->new(%PROV)->enrich(%config) };
+    return %{ $opts{staged_restores} // {} };
+}
+
 subtest 'a recipe that salvages state puts it back' => sub {
     my $install = '[% install_dir %]';
     my $domain  = '[% domain %]';
@@ -1394,6 +1404,7 @@ subtest 'a recipe that salvages state puts it back' => sub {
         # that is already running and the restore has to sit between a stop and
         # a start.
         my %restores = eval { $class->restores( install_dir => $install, domain => $domain, admin_user => 'admin', user => 'svc' ) };
+        %restores = ( %restores, late_restores( $class, install_dir => $install, domain => $domain, admin_user => 'admin', user => 'svc' ) );
         my $declared = join "\n", map { $_->{from} // q{} } values %restores;
 
         foreach my $source ( sort keys %salvaged ) {
@@ -1444,18 +1455,20 @@ subtest 'what a recipe refuses to salvage is refused to the backup as well' => s
 subtest 'an operator exclude is added to those rather than replacing them' => sub {
     my $backup = Provisioner::Cookbook->load('backup')->new(%PROV);
 
-    # A target named for matrix's first salvage, which is what enrich calls it.
+    # The target of the homeserver tree, by the name that enrich gives it.
+    my ($tree) = map { $_->{name} } grep { $_->{path} eq "$G{install_dir}/matrix.$G{domain}/" } $backup->default_targets( modules => ['matrix'], install_dir => $G{install_dir}, domain => $G{domain} );
+    ok( defined $tree, 'matrix has a target for its homeserver tree' );
     my %opts = $backup->validated(
         %G, %{ $required_config{backup} },
         modules  => ['matrix'],
-        excludes => { matrix1 => 'some/other/dir' },
+        excludes => { $tree => 'some/other/dir' },
     );
 
     # Somebody excluding one more directory must not silently start backing up a
     # signing key, so these concatenate.  The recipe's own patterns are not a
     # default for an operator to override.
-    like( $opts{excludes}{matrix1}, qr/homeserver\.signing\.key/, 'what the recipe refuses is still refused' );
-    like( $opts{excludes}{matrix1}, qr{some/other/dir},           'and what the operator asked for is there too' );
+    like( $opts{excludes}{$tree}, qr/homeserver\.signing\.key/, 'what the recipe refuses is still refused' );
+    like( $opts{excludes}{$tree}, qr{some/other/dir},           'and what the operator asked for is there too' );
 };
 
 subtest 'a secret only some domains want is only placed for those' => sub {
@@ -1565,6 +1578,91 @@ subtest 'what a recipe asks the guest to run before a salvage is something it in
         my @salvaged;
         is( exception { @salvaged = $class->remote_files( $install, $domain ) }, undef, "$recipe: remote_files answers" );
         ok( scalar @salvaged, "$recipe: and it has something to salvage afterwards" );
+    }
+};
+
+# Provisioner::RecipeRole::SQLiteSalvage wraps remote_prepare, remote_files
+# and restores in the class that assumes it.  A subclass that overrides one of
+# them again is not wrapped, and keeps a database that never comes down, or
+# never goes back.  sqlite_dbs without the role does nothing at all.  And
+# sqlite3, which takes the copy, must be on the guest.
+subtest 'a recipe that names a database salvages, fetches and restores it' => sub {
+    my $install = '/opt/domains';
+    my $domain  = 'vm.test';
+
+    foreach my $recipe ( sort @available ) {
+        my $class = eval { Provisioner::Cookbook->load( $recipe, distro => $DISTRO ) } or next;
+        unless ( $class->DOES('Provisioner::RecipeRole::SQLiteSalvage') ) {
+            ok( !$class->can('sqlite_dbs'), "$recipe: names databases only with the role that acts on them" );
+            next;
+        }
+        my %dbs = $class->sqlite_dbs( install_dir => $install, domain => $domain );
+        ok( scalar %dbs, "$recipe: assumes the role and names a database" );
+        next unless %dbs;
+
+        my %prepare = map { $_ => 1 } $class->remote_prepare( $install, $domain );
+        foreach my $command ( $class->prepare_staged_files( $install, $domain ) ) {
+            ok( $prepare{$command}, "$recipe: remote_prepare copies each database into the stage" ) or diag $command;
+        }
+
+        my %files = $class->remote_files( $install, $domain );
+        my $stage = $class->salvage_staging_dir . '/';
+        is( $files{$stage}, $class->salvage_destination_dir . '/', "$recipe: remote_files fetches the stage $stage" );
+
+        my %config   = ( %{ $required_config{$recipe} // {} }, install_dir => $install, domain => $domain, user => 'svc', admin_user => 'admin' );
+        my %restores = ( $class->restores(%config), late_restores( $class, %config ) );
+        my %wanted   = $class->staged_restores(%config);
+        foreach my $dest ( sort keys %wanted ) {
+            is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores, or the fragment after it, puts back $dest" );
+        }
+
+        # The data target runs before the fragment, so a path that both
+        # restore is put back early, and the restore of the fragment declines.
+        my %early = $class->restores(%config);
+        my @twice = grep { exists $early{$_} } sort keys %{ { late_restores( $class, %config ) } };
+        is_deeply( \@twice, [], "$recipe: the data target leaves to the fragment what the fragment restores" );
+
+        is( exception { $class->remote_hide( $install, $domain ) }, undef, "$recipe: remote_hide answers" );
+
+        my @deps = $class->new(%PROV)->deps( %{ $required_config{$recipe} // {} } );
+        ok( ( any { $_ eq 'sqlite3' } @deps ), "$recipe: installs sqlite3, which copies its databases" ) or diag "deps: @deps";
+    }
+};
+
+# The SQLite databases that a service holds open or writes at any time, as the
+# guests of each recipe showed them.  A copy of the live file can be torn, or
+# miss what is still in the log.  So each recipe keeps each of them, and no tree
+# that it fetches takes the live file.
+subtest 'each live SQLite database is staged, and no tree fetches it' => sub {
+    my $install = '/opt/domains';
+    my $domain  = 'vm.test';
+    my $home    = "$install/$domain";
+    my $plex    = '/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Plug-in Support/Databases';
+    my %live    = (
+        clod            => ["$home/clod-state/minion.db"],
+        gogs            => ["$install/git.$domain/data/gogs.db"],
+        matrix          => ["$install/matrix.$domain/homeserver.db"],
+        pdns            => [qw{/var/lib/pdns-acl/acl.db /var/spool/powerdns/zones.db}],
+        plexmediaserver => [ map { "$plex/$_" } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db} ],
+        roundcube       => ["$install/webmail.${domain}_data/roundcube.db"],
+        tcms            => [ "$home/log/log.db", map { "$home/tCMS/$_" } qw{data/jobs.db data/posts.sqlite data/posts.db config/auth.db} ],
+    );
+
+    foreach my $recipe ( sort keys %live ) {
+        my $class = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
+        ok( $class->DOES('Provisioner::RecipeRole::SQLiteSalvage'), "$recipe: assumes the role that stages its databases" );
+        my %dbs   = $class->sqlite_dbs( install_dir => $install, domain => $domain );
+        my %path  = map { local ($_) = $_; $dbs{$_}{path} => 1 } keys %dbs;
+        my %files = $class->remote_files( $install, $domain );
+        my %hide  = $class->remote_hide( $install, $domain );
+
+        foreach my $db ( @{ $live{$recipe} } ) {
+            ok( $path{$db}, "$recipe: sqlite_dbs names $db, which the stage copies with .backup" );
+            foreach my $tree ( grep { index( $db, s{/*\z}{/}r ) == 0 } sort keys %files ) {
+                my $relative = '/' . substr( $db, length( $tree =~ s{/*\z}{/}r ) );
+                ok( ( any { $_ eq $relative } @{ $hide{$tree} // [] } ), "$recipe: and the fetch of $tree leaves the live file on the guest" );
+            }
+        }
     }
 };
 

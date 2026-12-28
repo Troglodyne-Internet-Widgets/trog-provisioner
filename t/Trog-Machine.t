@@ -225,6 +225,41 @@ subtest 'with deleted_to, our copy mirrors the guest, and what the guest dropped
     like( $said, qr{Set[ ]aside[ ]3[ ]files}, 'and the fetch says how many it set aside' );
 };
 
+# A new homeserver holds only its signing key, which a fetch skips, and its
+# database, which a fetch hides.  So a fetch takes nothing, and the dry run must
+# say so, with the same rules, rather than count every file.
+subtest 'a dry run lists what a fetch with the same options would take' => sub {
+    my $dir = tempdir( CLEANUP => 1 );
+    File::Path::make_path("$dir/src/media");
+    foreach my $name (qw{homeserver.db homeserver.db-wal homeserver.signing.key}) {
+        File::Slurper::Temp::write_text( "$dir/src/$name", "x\n" );
+    }
+
+    my ( $machine, $mock ) = here();
+    my %skip_and_hide = ( exclude => ['homeserver.signing.key'], hide => [qw{/homeserver.db /homeserver.db-wal}] );
+
+    is_deeply( $machine->get_dir( "$dir/src", "$dir/dst", %skip_and_hide, dryrun => 1 ), [], 'a tree of what the fetch skips and hides has nothing to take' );
+    ok( !-e "$dir/dst", 'and the dry run makes no destination' );
+    is_deeply( $machine->get_dir( "$dir/src", "$dir/dst", exclude => ['homeserver.signing.key'], hide => ['/homeserver.db'], dryrun => 1 ), ['homeserver.db-wal'],                                        'a file that the fetch would take is listed' );
+    is_deeply( [ sort @{ $machine->get_dir( "$dir/src", "$dir/dst", dryrun => 1 ) } ],                                                      [qw{homeserver.db homeserver.db-wal homeserver.signing.key}], 'and with no rules, every file, but no directory' );
+
+    # As a user that is not root, as an unprivileged fetch of the state of a
+    # service is.
+  SKIP: {
+        skip "root reads a directory of mode 000", 2 unless $>;
+        File::Path::make_path("$dir/src/locked");
+        chmod( 0, "$dir/src/locked" ) or die "could not lock $dir/src/locked: $!";
+        my @warnings;
+        my $listed = do {
+            local $SIG{__WARN__} = sub { push( @warnings, $_[0] ) };
+            $machine->get_dir( "$dir/src", "$dir/dst", dryrun => 1 );
+        };
+        chmod( oct 700, "$dir/src/locked" ) or die "could not unlock $dir/src/locked: $!";
+        is( $listed, undef, 'a tree that rsync cannot read is no answer, not an empty one' );
+        like( $warnings[0] // q{}, qr/could[ ]not[ ]list[ ]what[ ]a[ ]fetch[ ]would[ ]take/, 'and it says so' );
+    }
+};
+
 subtest 'a fetch that cannot list what the guest dropped sets nothing aside' => sub {
     my $dir = tempdir( CLEANUP => 1 );
     File::Path::make_path("$dir/dst");

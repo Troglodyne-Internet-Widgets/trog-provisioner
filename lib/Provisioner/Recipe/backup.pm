@@ -34,7 +34,9 @@ Serves files on this guest to a backup destination, so that another machine can 
 Pair it with a guest that runs L<Provisioner::Recipe::backupdestination> to automate the backups.
 
 Each target is an rsync module that the destination can copy.
-The recipe makes a target for each path in the C<remote_files> of each recipe on the guest, named for the recipe and a number, for example C<mariadb1>.
+The recipe makes a target for each path in the C<remote_files> of each recipe on the guest.
+Its name is the name of the recipe, a C<->, and the path with each C</> made a C<->, for example C<mariadb-var-backups-mysql>.
+So a target keeps its name when another path is added, and its history on the destination goes on.
 Use C<targets> to add paths that come from systems this framework does not provision.
 
 C<excludes> maps a target to rsync exclude patterns, separated by spaces.
@@ -97,7 +99,11 @@ order of those recipes.  Each one is a hashref:
 
 =over 4
 
-=item * C<name> -- the recipe name and a number, as in C<mysql1>.
+=item * C<name> -- the recipe name, a C<->, and the path without the slash at
+either end, with each C</> made a C<->, as in C<mysql-var-lib-mysql>.  It is an
+rsync module, a directory on the destination, and a word in the line that cron
+runs and in the loop of F<backup.sh>, so it holds only letters, digits and
+C<._+@=,->.
 
 =item * C<path> -- a path on the guest, out of the recipe's C<remote_files>.
 
@@ -111,7 +117,9 @@ L<Provisioner::Recipe::backupdestination> name their targets from this list, so
 the rsync modules one side serves are the ones the other side asks for.
 
 Returns the targets, as a list of hash references.  Dies when a recipe in
-C<modules> cannot be loaded.
+C<modules> cannot be loaded, when a path holds another character, and when
+two paths get one name, as C</a-b> and C</a/b> do.  The names of one guest share
+its configuration of rsync, so the names must differ across all the recipes.
 
     my @targets = Provisioner::Recipe::backup->default_targets(
         modules     => [qw{mariadb}],
@@ -124,14 +132,24 @@ C<modules> cannot be loaded.
 sub default_targets {
     my ( $class, %opts ) = @_;
 
-    my @targets;
+    my ( @targets, %named );
     foreach my $module ( @{ $opts{modules} } ) {
         require "Provisioner/Recipe/$module.pm";    ## no critic (Modules::RequireBarewordIncludes) -- the recipe is named by configuration
         my $recipe = "Provisioner::Recipe::$module";
         my %files  = $recipe->remote_files( @opts{qw(install_dir domain)} );
         my $skip   = join( ' ', $recipe->remote_skip() );
-        my @paths  = sort keys %files;
-        push( @targets, map { { name => $module . ( $_ + 1 ), path => $paths[$_], skip => $skip } } 0 .. $#paths );
+        foreach my $path ( sort keys %files ) {
+            my $trimmed = $path =~ s{\A/+|/+\z}{}gr;
+
+            # rsync refuses a slash and cuts a name at a ], backup.sh splits and
+            # globs the names, and cron reads a % as a new line.
+            die "backup: $module salvages $path, whose characters cannot all be in the name of a target\n" unless $trimmed =~ m{\A[[:alnum:]._+@=,/-]+\z};
+
+            my $name = "$module-" . ( $trimmed =~ tr{/}{-}r );
+            die "backup: $named{$name} and $module $path would both be the target $name\n" if exists $named{$name};
+            $named{$name} = "$module $path";
+            push( @targets, { name => $name, path => $path, skip => $skip } );
+        }
     }
 
     return @targets;
