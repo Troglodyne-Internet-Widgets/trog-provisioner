@@ -1355,13 +1355,14 @@ subtest 'every guest test renders to a Perl script that says something' => sub {
 # back up, and sat in the domain directory while the rebuilt guest started empty.
 # What the fragment does with it -- restore_state, or an importer for a database
 # dump -- is its business; that it says the path at all is what this asks.
-# The restores of kept that a fragment runs itself, after the data target, as
-# kept_restores in its options.  See restores in
+# The restores of the staged databases that a fragment runs itself, after the
+# data target, as
+# staged_restores in its options.  See restores in
 # Provisioner::Recipe::plexmediaserver.
 sub late_restores {
     my ( $class, %config ) = @_;
     my %opts = eval { $class->new(%PROV)->enrich(%config) };
-    return %{ $opts{kept_restores} // {} };
+    return %{ $opts{staged_restores} // {} };
 }
 
 subtest 'a recipe that salvages state puts it back' => sub {
@@ -1558,38 +1559,37 @@ subtest 'what a recipe asks the guest to run before a salvage is something it in
     }
 };
 
-# Provisioner::RecipeRole::StagedSalvage wraps remote_prepare, remote_files
-# and restores in the class that composes it.  A subclass that overrides one of
+# Provisioner::RecipeRole::SQLiteSalvage wraps remote_prepare, remote_files
+# and restores in the class that assumes it.  A subclass that overrides one of
 # them again is not wrapped, and keeps a database that never comes down, or
-# never goes back.  A kept without the role does nothing at all.  And sqlite3,
-# which takes the copy, must be on the guest.
-subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
+# never goes back.  sqlite_dbs without the role does nothing at all.  And
+# sqlite3, which takes the copy, must be on the guest.
+subtest 'a recipe that names a database salvages, fetches and restores it' => sub {
     my $install = '/opt/domains';
     my $domain  = 'vm.test';
 
     foreach my $recipe ( sort @available ) {
         my $class = eval { Provisioner::Cookbook->load( $recipe, distro => $DISTRO ) } or next;
-        unless ( $class->DOES('Provisioner::RecipeRole::StagedSalvage') ) {
-            ok( !$class->can('kept'), "$recipe: declares kept only with the role that acts on it" );
+        unless ( $class->DOES('Provisioner::RecipeRole::SQLiteSalvage') ) {
+            ok( !$class->can('sqlite_dbs'), "$recipe: names databases only with the role that acts on them" );
             next;
         }
-        my %kept = $class->kept( install_dir => $install, domain => $domain );
-        next unless %kept;
+        my %dbs = $class->sqlite_dbs( install_dir => $install, domain => $domain );
+        ok( scalar %dbs, "$recipe: assumes the role and names a database" );
+        next unless %dbs;
 
         my %prepare = map { $_ => 1 } $class->remote_prepare( $install, $domain );
-        foreach my $command ( $class->kept_prepare( $install, $domain ) ) {
-            ok( $prepare{$command}, "$recipe: remote_prepare copies what kept names" ) or diag $command;
+        foreach my $command ( $class->prepare_staged_files( $install, $domain ) ) {
+            ok( $prepare{$command}, "$recipe: remote_prepare copies each database into the stage" ) or diag $command;
         }
 
         my %files = $class->remote_files( $install, $domain );
-        my %stage = $class->kept_files( $install, $domain );
-        foreach my $from ( sort keys %stage ) {
-            is( $files{$from}, $stage{$from}, "$recipe: remote_files fetches the stage $from" );
-        }
+        my $stage = $class->salvage_staging_dir . '/';
+        is( $files{$stage}, $class->salvage_destination_dir . '/', "$recipe: remote_files fetches the stage $stage" );
 
         my %config   = ( %{ $required_config{$recipe} // {} }, install_dir => $install, domain => $domain, user => 'svc', admin_user => 'admin' );
         my %restores = ( $class->restores(%config), late_restores( $class, %config ) );
-        my %wanted   = $class->kept_restores(%config);
+        my %wanted   = $class->staged_restores(%config);
         foreach my $dest ( sort keys %wanted ) {
             is_deeply( $restores{$dest}, $wanted{$dest}, "$recipe: restores, or the fragment after it, puts back $dest" );
         }
@@ -1600,9 +1600,8 @@ subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
         my @twice = grep { exists $early{$_} } sort keys %{ { late_restores( $class, %config ) } };
         is_deeply( \@twice, [], "$recipe: the data target leaves to the fragment what the fragment restores" );
 
-        is( exception { $class->kept_hide( $install, $domain ) }, undef, "$recipe: kept_hide answers" );
+        is( exception { $class->remote_hide( $install, $domain ) }, undef, "$recipe: remote_hide answers" );
 
-        next unless any { $_->{sqlite} } values %kept;
         my @deps = $class->new(%PROV)->deps( %{ $required_config{$recipe} // {} } );
         ok( ( any { $_ eq 'sqlite3' } @deps ), "$recipe: installs sqlite3, which copies its databases" ) or diag "deps: @deps";
     }
@@ -1612,7 +1611,7 @@ subtest 'a recipe that keeps a path salvages, fetches and restores it' => sub {
 # guests of each recipe showed them.  A copy of the live file can be torn, or
 # miss what is still in the log.  So each recipe keeps each of them, and no tree
 # that it fetches takes the live file.
-subtest 'each live SQLite database is kept, and no tree fetches it' => sub {
+subtest 'each live SQLite database is staged, and no tree fetches it' => sub {
     my $install = '/opt/domains';
     my $domain  = 'vm.test';
     my $home    = "$install/$domain";
@@ -1629,14 +1628,14 @@ subtest 'each live SQLite database is kept, and no tree fetches it' => sub {
 
     foreach my $recipe ( sort keys %live ) {
         my $class = Provisioner::Cookbook->load( $recipe, distro => $DISTRO );
-        ok( $class->DOES('Provisioner::RecipeRole::StagedSalvage'), "$recipe: composes the role that stages what it keeps" );
-        my %kept  = $class->kept( install_dir => $install, domain => $domain );
-        my %path  = map { local ($_) = $_; $kept{$_}{path} => $kept{$_} } keys %kept;
+        ok( $class->DOES('Provisioner::RecipeRole::SQLiteSalvage'), "$recipe: assumes the role that stages its databases" );
+        my %dbs   = $class->sqlite_dbs( install_dir => $install, domain => $domain );
+        my %path  = map { local ($_) = $_; $dbs{$_}{path} => 1 } keys %dbs;
         my %files = $class->remote_files( $install, $domain );
-        my %hide  = $class->kept_hide( $install, $domain );
+        my %hide  = $class->remote_hide( $install, $domain );
 
         foreach my $db ( @{ $live{$recipe} } ) {
-            ok( $path{$db} && $path{$db}{sqlite}, "$recipe: kept copies $db with .backup" );
+            ok( $path{$db}, "$recipe: sqlite_dbs names $db, which the stage copies with .backup" );
             foreach my $tree ( grep { index( $db, s{/*\z}{/}r ) == 0 } sort keys %files ) {
                 my $relative = '/' . substr( $db, length( $tree =~ s{/*\z}{/}r ) );
                 ok( ( any { $_ eq $relative } @{ $hide{$tree} // [] } ), "$recipe: and the fetch of $tree leaves the live file on the guest" );

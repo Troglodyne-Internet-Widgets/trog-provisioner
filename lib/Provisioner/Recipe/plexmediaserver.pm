@@ -87,7 +87,7 @@ The fragment leaves the library owned by C<plex:plex>, and C<Preferences.xml>
 too.
 
 The databases of the library do not come down with the tree, but as the copies
-that C<kept> takes.  The fragment puts them back after the tree.
+in the stage.  The fragment puts them back after the tree.
 
 Returns a map from the path on the guest to its place in the salvage, as a
 list of pairs.
@@ -158,13 +158,13 @@ sub remote_files {
 # Where Plex keeps the databases of the library.
 my $DATABASES = '/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Plug-in Support/Databases';
 
-=head2 $recipe->kept(%opts)
+=head2 $recipe->sqlite_dbs(%opts)
 
 The two databases of the library in F<Plug-in Support/Databases>:
-F<com.plexapp.plugins.library.db>, the metadata and the watch history, and
-F<com.plexapp.plugins.library.blobs.db>.  Plex holds them open and writes them
-in WAL mode, so the salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::RecipeRole::StagedSalvage>.
+F<com.plexapp.plugins.library.db>, the metadata and the watch history,
+and F<com.plexapp.plugins.library.blobs.db>.  Plex holds them open and
+writes them in WAL mode, so the salvage takes the C<.backup> of C<sqlite3>.
+See C<sqlite_dbs> in L<Provisioner::RecipeRole::SQLiteSalvage>.
 
 They have no owner and no mode, because the C<chown -R> and C<chmod -R> of the
 fragment cover them with the rest of the library.
@@ -177,15 +177,15 @@ fragment cover them with the rest of the library.
 
 Returns two pairs, from the name of each database to its path.
 
-    my %kept = $recipe->kept();
+    my %dbs = $recipe->sqlite_dbs();
 
 =cut
 
-sub kept {
-    return map { local ($_) = $_; $_ => { path => "$DATABASES/$_", sqlite => 1 } } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db};
+sub sqlite_dbs {
+    return map { local ($_) = $_; $_ => { path => "$DATABASES/$_" } } qw{com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db};
 }
 
-=head2 $recipe->kept_restored_by_fragment()
+=head2 $recipe->sqlite_dbs_restored_by_fragment()
 
 True.  The C<data> target restores before every recipe target, and the
 package started Plex before that, at the first boot, so Plex has made new
@@ -195,20 +195,20 @@ restores the databases itself, after the tree.  See C<enrich>.
 
 Returns 1.
 
-    my $late = $recipe->kept_restored_by_fragment;
+    my $late = $recipe->sqlite_dbs_restored_by_fragment;
 
 =cut
 
-sub kept_restored_by_fragment {
+sub sqlite_dbs_restored_by_fragment {
     return 1;
 }
 
 =head2 $recipe->enrich(%opts)
 
-Adds C<kept_restores>, the restores of C<kept>, which the fragment runs after it
-restores the library.  See C<kept_restored_by_fragment>.
+Adds C<staged_restores>, the restores of the databases, which the fragment
+runs after it restores the library.  See C<sqlite_dbs_restored_by_fragment>.
 
-Returns C<%opts> with C<kept_restores>, a HashRef from each destination to a
+Returns C<%opts> with C<staged_restores>, a HashRef from each destination to a
 HashRef with C<from>, as C<restores> in L<Provisioner::Recipe> says.
 
     my %opts = $recipe->enrich( install_dir => '/opt/hosts', domain => 'test.test' );
@@ -217,7 +217,7 @@ HashRef with C<from>, as C<restores> in L<Provisioner::Recipe> says.
 
 sub enrich {
     my ( $self, %opts ) = @_;
-    $opts{kept_restores} = { $self->kept_restores(%opts) };
+    $opts{staged_restores} = { $self->staged_restores(%opts) };
     return %opts;
 }
 
@@ -257,6 +257,6 @@ sub cache_classes {
     return $self->apt_repo_classes('repo.plex.tv');
 }
 
-with 'Provisioner::RecipeRole::StagedSalvage';
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

@@ -456,8 +456,8 @@ subtest 'a salvage that came back with nothing says so, by name' => sub {
 };
 
 # A live database that a tree holds comes down as a copy of its own, so the
-# fetch of the tree must not take it.  See kept_hide in
-# Provisioner::RecipeRole::StagedSalvage.
+# fetch of the tree must not take it.  See remote_hide in
+# Provisioner::Recipe.
 subtest 'a salvage hides what the recipe keeps on its own' => sub {
     my $landed = "$salvage_root/hidden";
     mkdir $landed                           or die "Could not create $landed: $!";

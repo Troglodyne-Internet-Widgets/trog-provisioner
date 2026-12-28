@@ -7,8 +7,8 @@ use re '/aasx';
 
 =head1 NAME
 
-t/Provisioner-RecipeRole-StagedSalvage.t - a recipe that composes
-Provisioner::RecipeRole::StagedSalvage declares its databases once in kept,
+t/Provisioner-RecipeRole-SQLiteSalvage.t - a recipe that assumes
+Provisioner::RecipeRole::SQLiteSalvage names its databases once in sqlite_dbs,
 and gets the salvage, the fetch, the hide and the restore of each
 
 =head1 DESCRIPTION
@@ -43,46 +43,45 @@ my $DOMAIN = 'keep.test.test';
 # root, because only root can give a file away.
 my $ME = join( q{:}, scalar getpwuid $<, scalar getgrgid( ( split q{ }, $( )[0] ) );
 
-# A recipe that keeps an app database inside a tree that it fetches whole, and
-# a directory of its own.  %KEPT is ours, so that a subtest can move the paths
-# into its temporary directory.
+# A recipe with an app database inside a tree that it fetches whole.  %DBS is
+# ours, so that a subtest can move the paths into its temporary directory.
 {
 
-    package Provisioner::Recipe::Test::keptdemo;
+    package Provisioner::Recipe::Test::sqlitedemo;
     use parent -norequire, 'Provisioner::Recipe';
     use Role::Tiny::With;
 
-    our %KEPT;
+    our %DBS;
     our $STAGE = '/bogus/stage';
     our $TREE  = '/bogus/tree';
 
-    sub kept           { return %KEPT }
-    sub kept_stage     { return $STAGE }
-    sub remote_prepare { return ('true') }
-    sub remote_files   { return ( "$TREE/" => 'tree/' ) }
-    sub restores       { my ( $self, %opts ) = @_; return ( '/bogus/own' => { from => "$opts{install_dir}/$opts{domain}/own" } ) }
+    sub sqlite_dbs          { return %DBS }
+    sub salvage_staging_dir { return $STAGE }
+    sub remote_prepare      { return ('true') }
+    sub remote_files        { return ( "$TREE/" => 'tree/' ) }
+    sub restores            { my ( $self, %opts ) = @_; return ( '/bogus/own' => { from => "$opts{install_dir}/$opts{domain}/own" } ) }
 
-    with 'Provisioner::RecipeRole::StagedSalvage';
+    with 'Provisioner::RecipeRole::SQLiteSalvage';
 }
 
-# A recipe whose fragment restores what it keeps, after the data target.
+# A recipe whose fragment restores its databases, after the data target.
 {
 
-    package Provisioner::Recipe::Test::keptlate;
-    use parent -norequire, 'Provisioner::Recipe::Test::keptdemo';
+    package Provisioner::Recipe::Test::sqlitelate;
+    use parent -norequire, 'Provisioner::Recipe::Test::sqlitedemo';
 
-    sub kept_restored_by_fragment { return 1 }
+    sub sqlite_dbs_restored_by_fragment { return 1 }
 }
 
 {
 
-    package Provisioner::Recipe::Test::keepsnothing;
+    package Provisioner::Recipe::Test::nodbs;
     use parent -norequire, 'Provisioner::Recipe';
     use Role::Tiny::With;
 
-    sub kept { return () }
+    sub sqlite_dbs { return () }
 
-    with 'Provisioner::RecipeRole::StagedSalvage';
+    with 'Provisioner::RecipeRole::SQLiteSalvage';
 }
 
 {
@@ -91,9 +90,9 @@ my $ME = join( q{:}, scalar getpwuid $<, scalar getgrgid( ( split q{ }, $( )[0] 
     use parent -norequire, 'Provisioner::Recipe';
 }
 
-my $CLASS   = 'Provisioner::Recipe::Test::keptdemo';
-my $NOTHING = 'Provisioner::Recipe::Test::keepsnothing';
-my $LATE    = 'Provisioner::Recipe::Test::keptlate';
+my $CLASS   = 'Provisioner::Recipe::Test::sqlitedemo';
+my $NOTHING = 'Provisioner::Recipe::Test::nodbs';
+my $LATE    = 'Provisioner::Recipe::Test::sqlitelate';
 my $PLAIN   = 'Provisioner::Recipe::Test::withoutrole';
 
 # $run is what the fake does in place of runuser, such as writing down how it
@@ -163,7 +162,7 @@ sub fetch_and_send {
     $mock->redefine( is_local => sub { 1 } );
 
     my %remote = $CLASS->remote_files( '/bogus', $DOMAIN );
-    my %hide   = $CLASS->kept_hide( '/bogus', $DOMAIN );
+    my %hide   = $CLASS->remote_hide( '/bogus', $DOMAIN );
     foreach my $from ( sort keys %remote ) {
         my ( undef, undef, $ok ) = capture {
             $machine->get_dir( $from =~ s{/\z}{}r, "$data/$remote{$from}", deleted_to => "$data.aside/$remote{$from}", ( $hide{$from} ? ( hide => $hide{$from} ) : () ) );
@@ -203,87 +202,87 @@ sub restore {
     return { rc => $? >> 8, said => ( $out // q{} ) . ( $err // q{} ) };
 }
 
-# The database in the tree, and a directory of settings, under $root.
-sub kept_under {
+# The database in the tree under $root.
+sub dbs_under {
     my ($root) = @_;
-    return (
-        'app.db'   => { path => "$root/tree/data/app.db", sqlite => 1, owner => $ME, mode => '0600', private => 1 },
-        'settings' => { path => "$root/settings", owner => $ME },
-    );
+    return ( 'app.db' => { path => "$root/tree/data/app.db", owner => $ME, mode => '0600', private => 1 } );
 }
 
 subtest 'a recipe without the role' => sub {
-    ok( !$PLAIN->DOES('Provisioner::RecipeRole::StagedSalvage'), 'does not do the role, which is what bin/new_config asks before it hides' );
-    is_deeply( [ $PLAIN->remote_prepare( '/bogus', $DOMAIN ) ],                    [], 'prepares nothing' );
-    is_deeply( { $PLAIN->remote_files( '/bogus', $DOMAIN ) },                      {}, 'fetches nothing' );
-    is_deeply( { $PLAIN->restores( install_dir => '/bogus', domain => $DOMAIN ) }, {}, 'and restores nothing' );
+    ok( !$PLAIN->DOES('Provisioner::RecipeRole::SQLiteSalvage'), 'does not do the role' );
+    is( $PLAIN->salvage_staging_dir,     undef, 'has no stage' );
+    is( $PLAIN->salvage_destination_dir, undef, 'and no salvage of a stage' );
+    is_deeply( [ $PLAIN->prepare_staged_files( '/bogus', $DOMAIN ) ],                     [], 'stages nothing' );
+    is_deeply( { $PLAIN->staged_restores( install_dir => '/bogus', domain => $DOMAIN ) }, {}, 'restores no staged copy' );
+    is_deeply( { $PLAIN->remote_hide( '/bogus', $DOMAIN ) },                              {}, 'hides nothing, so bin/new_config can ask any recipe' );
+    is_deeply( [ $PLAIN->remote_prepare( '/bogus', $DOMAIN ) ],                           [], 'prepares nothing' );
+    is_deeply( { $PLAIN->remote_files( '/bogus', $DOMAIN ) },                             {}, 'fetches nothing' );
+    is_deeply( { $PLAIN->restores( install_dir => '/bogus', domain => $DOMAIN ) },        {}, 'and restores nothing' );
 };
 
-subtest 'kept' => sub {
-    ok( $NOTHING->DOES('Provisioner::RecipeRole::StagedSalvage'), 'a recipe that composes the role does it' );
-    is_deeply( { $NOTHING->kept( install_dir => '/bogus', domain => $DOMAIN ) },     {}, 'a recipe keeps nothing unless it says so' );
-    is_deeply( [ $NOTHING->remote_prepare( '/bogus', $DOMAIN ) ],                    [], 'and then it prepares nothing' );
-    is_deeply( { $NOTHING->remote_files( '/bogus', $DOMAIN ) },                      {}, 'fetches nothing' );
-    is_deeply( { $NOTHING->restores( install_dir => '/bogus', domain => $DOMAIN ) }, {}, 'restores nothing' );
-    is_deeply( { $NOTHING->kept_hide( '/bogus', $DOMAIN ) },                         {}, 'and hides nothing' );
+subtest 'sqlite_dbs' => sub {
+    ok( $NOTHING->DOES('Provisioner::RecipeRole::SQLiteSalvage'), 'a recipe that assumes the role does it' );
+    is_deeply( { $NOTHING->sqlite_dbs( install_dir => '/bogus', domain => $DOMAIN ) }, {}, 'a recipe stages nothing unless it names a database' );
+    is_deeply( [ $NOTHING->remote_prepare( '/bogus', $DOMAIN ) ],                      [], 'and then it prepares nothing' );
+    is_deeply( { $NOTHING->remote_files( '/bogus', $DOMAIN ) },                        {}, 'fetches nothing' );
+    is_deeply( { $NOTHING->restores( install_dir => '/bogus', domain => $DOMAIN ) },   {}, 'restores nothing' );
+    is_deeply( { $NOTHING->remote_hide( '/bogus', $DOMAIN ) },                         {}, 'and hides nothing' );
 };
 
-subtest 'kept_stage and kept_salvage' => sub {
-    is( $NOTHING->kept_stage,   '/var/spool/salvage/keepsnothing', 'the stage is named for the recipe, where only root writes' );
-    is( $NOTHING->kept_salvage, 'keepsnothing-salvage',            'and so is the salvage in the data directory' );
+subtest 'salvage_staging_dir and salvage_destination_dir' => sub {
+    is( $NOTHING->salvage_staging_dir,     '/var/spool/salvage/nodbs', 'the stage is named for the recipe, where only root writes' );
+    is( $NOTHING->salvage_destination_dir, 'nodbs-salvage',            'and so is the salvage in the data directory' );
 };
 
-subtest 'kept_files and kept_restores' => sub {
-    local %Provisioner::Recipe::Test::keptdemo::KEPT = kept_under('/bogus');
-    is_deeply( { $CLASS->kept_files( '/bogus', $DOMAIN ) }, { '/bogus/stage/' => 'keptdemo-salvage/' }, 'the stage comes down into the salvage of the recipe' );
+subtest 'remote_files, remote_prepare and staged_restores' => sub {
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS = dbs_under('/bogus');
     is_deeply(
         { $CLASS->remote_files( '/bogus', $DOMAIN ) },
-        { '/bogus/tree/' => 'tree/', '/bogus/stage/' => 'keptdemo-salvage/' },
+        { '/bogus/tree/' => 'tree/', '/bogus/stage/' => 'sqlitedemo-salvage/' },
         'remote_files fetches what the recipe names, and the stage, which the role adds'
     );
     my @prepare = $CLASS->remote_prepare( '/bogus', $DOMAIN );
-    cmp_bag( \@prepare, [ 'true', $CLASS->kept_prepare( '/bogus', $DOMAIN ) ], 'remote_prepare runs what the recipe names, and the copies into the stage' );
+    cmp_bag( \@prepare, [ 'true', $CLASS->prepare_staged_files( '/bogus', $DOMAIN ) ], 'remote_prepare runs what the recipe names, and the copies into the stage' );
     is_deeply(
         { $CLASS->restores( install_dir => '/opt', domain => $DOMAIN ) },
         {
             '/bogus/own'              => { from => "/opt/$DOMAIN/own" },
-            '/bogus/tree/data/app.db' => { from => "/opt/$DOMAIN/keptdemo-salvage/app.db",   owner => $ME, mode => '0600', private => 1 },
-            '/bogus/settings'         => { from => "/opt/$DOMAIN/keptdemo-salvage/settings", owner => $ME },
+            '/bogus/tree/data/app.db' => { from => "/opt/$DOMAIN/sqlitedemo-salvage/app.db", owner => $ME, mode => '0600', private => 1 },
         },
-        'each path goes back from its copy, with what the recipe says of it, beside what the recipe restores'
+        'each database goes back from its copy, with what the recipe says of it, beside what the recipe restores'
     );
     is_deeply(
         { $LATE->restores( install_dir => '/opt', domain => $DOMAIN ) },
         { '/bogus/own' => { from => "/opt/$DOMAIN/own" } },
-        'a recipe whose fragment restores what it keeps gets only its own restores'
+        'a recipe whose fragment restores its databases gets only its own restores'
     );
-    my %late = $LATE->kept_restores( install_dir => '/opt', domain => $DOMAIN );
-    is_deeply( [ sort keys %late ], [qw{/bogus/settings /bogus/tree/data/app.db}], 'and kept_restores still answers, for the fragment' );
+    my %late = $LATE->staged_restores( install_dir => '/opt', domain => $DOMAIN );
+    is_deeply( [ sort keys %late ], [qw{/bogus/tree/data/app.db}], 'and staged_restores still answers, for the fragment' );
 };
 
-subtest 'kept_hide' => sub {
-    local %Provisioner::Recipe::Test::keptdemo::KEPT = kept_under('/bogus');
+subtest 'remote_hide' => sub {
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS = dbs_under('/bogus');
     is_deeply(
-        { $CLASS->kept_hide( '/bogus', $DOMAIN ) },
+        { $CLASS->remote_hide( '/bogus', $DOMAIN ) },
         { '/bogus/tree/' => [qw{/data/app.db /data/app.db-wal /data/app.db-shm /data/app.db-journal}] },
         'a database in a tree that comes down whole is hidden from it, with its log'
     );
 
-    local $Provisioner::Recipe::Test::keptdemo::KEPT{'app.db'}{path} = '/bogus/tree/data/app[1].db';
-    like( exception { $CLASS->kept_hide( '/bogus', $DOMAIN ) }, qr/wildcard/, 'a path that rsync would take as a pattern is refused' );
+    local $Provisioner::Recipe::Test::sqlitedemo::DBS{'app.db'}{path} = '/bogus/tree/data/app[1].db';
+    like( exception { $CLASS->remote_hide( '/bogus', $DOMAIN ) }, qr/wildcard/, 'a path that rsync would take as a pattern is refused' );
 };
 
-subtest 'kept_prepare' => sub {
-    local %Provisioner::Recipe::Test::keptdemo::KEPT = ( 'a/b' => { path => '/bogus/a' } );
-    like( exception { $CLASS->kept_prepare( '/bogus', $DOMAIN ) }, qr/slash/, 'a name with a slash is refused' );
-    local %Provisioner::Recipe::Test::keptdemo::KEPT = ( 'app.db' => { path => q{/bogus/it's.db} } );
-    like( exception { $CLASS->kept_prepare( '/bogus', $DOMAIN ) }, qr/single[ ]quote/, 'and a path with a single quote' );
+subtest 'prepare_staged_files' => sub {
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS = ( 'a/b' => { path => '/bogus/a' } );
+    like( exception { $CLASS->prepare_staged_files( '/bogus', $DOMAIN ) }, qr/slash/, 'a name with a slash is refused' );
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS = ( 'app.db' => { path => q{/bogus/it's.db} } );
+    like( exception { $CLASS->prepare_staged_files( '/bogus', $DOMAIN ) }, qr/single[ ]quote/, 'and a path with a single quote' );
 
     # sqlite3 runs as the owner of the database, whom the salvage reads off the
     # file, because the configuration that names the owner is not there.
     my $tmp = tempdir( CLEANUP => 1 );
-    local $Provisioner::Recipe::Test::keptdemo::STAGE = "$tmp/stage";
-    local %Provisioner::Recipe::Test::keptdemo::KEPT  = kept_under($tmp);
+    local $Provisioner::Recipe::Test::sqlitedemo::STAGE = "$tmp/stage";
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS   = dbs_under($tmp);
     live_db( "$tmp/tree/data/app.db", 'first' )->disconnect;
     my $staged = stage( fake_runuser( $tmp, qq{echo "\$1 \$2" > '$tmp/asked'; while [ "\$1" != -- ]; do shift; done; shift; exec "\$@"} ) );
     is( $staged->{rc},                          0,                                     'the salvage runs' ) or diag $staged->{said};
@@ -294,12 +293,12 @@ subtest 'a rebuilt guest gets a database that a tree held, whole, and the old co
     my $tmp  = tempdir( CLEANUP => 1 );
     my $path = fake_runuser($tmp);
 
-    local $Provisioner::Recipe::Test::keptdemo::STAGE = "$tmp/old/stage";
-    local $Provisioner::Recipe::Test::keptdemo::TREE  = "$tmp/old/tree";
-    local %Provisioner::Recipe::Test::keptdemo::KEPT  = kept_under("$tmp/old");
+    local $Provisioner::Recipe::Test::sqlitedemo::STAGE = "$tmp/old/stage";
+    local $Provisioner::Recipe::Test::sqlitedemo::TREE  = "$tmp/old/tree";
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS   = dbs_under("$tmp/old");
 
     # The data directory holds the tree of an earlier salvage, with a copy of
-    # the database that rsync took, from before this recipe kept it.
+    # the database that rsync took, from before this recipe staged it.
     make_path("$tmp/data/tree/data");
     live_db( "$tmp/data/tree/data/app.db", 'stale' )->disconnect;
 
@@ -307,8 +306,6 @@ subtest 'a rebuilt guest gets a database that a tree held, whole, and the old co
     # in its log.
     make_path("$tmp/old/tree/data");
     File::Slurper::Temp::write_text( "$tmp/old/tree/repo.txt", "a repository\n" );
-    make_path("$tmp/old/settings");
-    File::Slurper::Temp::write_text( "$tmp/old/settings/site.conf", "colour = blue\n" );
     my $live = live_db( "$tmp/old/tree/data/app.db", 'first', 'second' );
 
     my $staged = stage($path);
@@ -319,23 +316,18 @@ subtest 'a rebuilt guest gets a database that a tree held, whole, and the old co
     ok( !-e "$tmp/data/tree/data/app.db",      'the fetch of the tree takes no live database' );
     ok( !-e "$tmp/data/tree/data/app.db-wal",  'and no log of one' );
     ok( -e "$tmp/data.aside/tree/data/app.db", 'and the old copy of the data directory is set aside, not lost' );
-    is( mode_of("$tmp/data/keptdemo-salvage/app.db"), '0600', 'the copy of the stage is for root only in the data directory' );
+    is( mode_of("$tmp/data/sqlitedemo-salvage/app.db"), '0600', 'the copy of the stage is for root only in the data directory' );
 
-    local $Provisioner::Recipe::Test::keptdemo::TREE = "$tmp/new/opt/$DOMAIN/tree";
-    my %shape = kept_under('/bogus');
-    local %Provisioner::Recipe::Test::keptdemo::KEPT = (
-        'app.db'   => { %{ $shape{'app.db'} }, path => "$tmp/new/opt/$DOMAIN/tree/data/app.db" },
-        'settings' => { %{ $shape{settings} }, path => "$tmp/new/settings" },
-    );
+    local $Provisioner::Recipe::Test::sqlitedemo::TREE = "$tmp/new/opt/$DOMAIN/tree";
+    local %Provisioner::Recipe::Test::sqlitedemo::DBS  = dbs_under("$tmp/new/opt/$DOMAIN");
     my $restored = restore("$tmp/new/opt");
     is( $restored->{rc}, 0, 'the data target restores them' ) or diag $restored->{said};
 
     my $db = "$tmp/new/opt/$DOMAIN/tree/data/app.db";
     is_deeply( rows_in($db), { rows => [qw{first second}] }, 'the new guest has every row, also those that were still in the log' );
-    is( mode_of($db),                                                   '0600',            'with the mode that the recipe names' );
-    is( File::Slurper::read_text("$tmp/new/opt/$DOMAIN/tree/repo.txt"), "a repository\n",  'the rest of the tree came too' );
-    is( File::Slurper::read_text("$tmp/new/settings/site.conf"),        "colour = blue\n", 'and the directory that the recipe keeps' );
-    ok( !-e "$tmp/new/opt/$DOMAIN/keptdemo-salvage/app.db", 'and no copy stays in the domain directory' );
+    is( mode_of($db),                                                   '0600',           'with the mode that the recipe names' );
+    is( File::Slurper::read_text("$tmp/new/opt/$DOMAIN/tree/repo.txt"), "a repository\n", 'the rest of the tree came too' );
+    ok( !-e "$tmp/new/opt/$DOMAIN/sqlitedemo-salvage/app.db", 'and no copy stays in the domain directory' );
 };
 
 Test::NoWarnings::had_no_warnings();

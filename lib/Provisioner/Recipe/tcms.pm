@@ -288,7 +288,7 @@ sub required_recipes {
     );
 }
 
-=head2 $recipe->kept(%opts)
+=head2 $recipe->sqlite_dbs(%opts)
 
 The SQLite databases of tCMS, which its workers write at any time:
 
@@ -306,8 +306,8 @@ its copy is private.
 =back
 
 The salvage takes the C<.backup> of C<sqlite3> of each, and C<remote_files>
-hides each from the tree that holds it.  See C<kept> in
-L<Provisioner::RecipeRole::StagedSalvage>.  A database that tCMS has not made
+hides each from the tree that holds it.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.  A database that tCMS has not made
 yet is not copied.
 
 Each goes back owned by the service user and its group, with the mode C<0640>
@@ -323,17 +323,17 @@ and C<domain>, so the owner is there only when C<%opts> has the configuration.
 
 Returns a list of pairs, from the name of each copy to its path.
 
-    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test', user => 'svc' );
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/opt/domains', domain => 'test.test', user => 'svc' );
 
 =cut
 
-sub kept {
+sub sqlite_dbs {
     my ( $self, %opts ) = @_;
     my $dir  = "$opts{install_dir}/$opts{domain}";
     my $user = $opts{user} // $opts{admin_user};
 
     # The trailing colon gives the login group of the user, as the fragment does.
-    my %as = ( sqlite => 1, mode => '0640', ( defined $user ? ( owner => "$user:" ) : () ) );
+    my %as = ( mode => '0640', ( defined $user ? ( owner => "$user:" ) : () ) );
     return (
         'log.db'       => { %as, path => "$dir/log/log.db" },
         'jobs.db'      => { %as, path => "$dir/tCMS/data/jobs.db" },
@@ -347,9 +347,9 @@ sub kept {
 
 The log directory of tpsgi, where tCMS keeps some persistent logs, and the
 whole checkout.  Not only the directories in it that hold content: the commit
-that the guest serves is state too, and F<.git> records it.  The databases of
-C<kept> do not come down with them, but as the copies in the stage that the
-role adds.
+that the guest serves is state too, and F<.git> records it.  The databases
+of C<sqlite_dbs> do not come down with them, but as the copies in the stage
+that the role adds.
 
 =over 4
 
@@ -452,6 +452,6 @@ sub fetch_hosts ( $, %opts ) {
     return ( Provisioner::Utils::host_of( $opts{repo_url} // $DEFAULT_REPO ), qw{raw.githubusercontent.com cdn.jsdelivr.net} );
 }
 
-with 'Provisioner::RecipeRole::StagedSalvage';
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

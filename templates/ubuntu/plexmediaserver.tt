@@ -24,8 +24,8 @@ fi
 [%# The databases, which the salvage copies apart from the tree.  Here and not
     in the data target, which runs while the library of the package is still
     in place.  See restores in Provisioner::Recipe::plexmediaserver. -%]
-[% FOR dest IN kept_restores.keys().sort() -%]
-[% script_dir %]/restore_state '[% kept_restores.$dest.from %]' '[% dest %]'
+[% FOR dest IN staged_restores.keys().sort() -%]
+[% script_dir %]/restore_state '[% staged_restores.$dest.from %]' '[% dest %]'
 [% END -%]
 [%# plex:plex, for a restored library and for a new install alike. -%]
 # Plex data directory

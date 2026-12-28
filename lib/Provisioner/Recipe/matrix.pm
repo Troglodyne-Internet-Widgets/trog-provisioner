@@ -540,12 +540,12 @@ sub remote_skip {
     return ('homeserver.signing.key');
 }
 
-=head2 $recipe->kept(%opts)
+=head2 $recipe->sqlite_dbs(%opts)
 
 F<homeserver.db> in C<$install_dir/matrix.$domain>, which holds every room,
 message and account.  Synapse holds it open and writes it in WAL mode, so the
-salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::RecipeRole::StagedSalvage>.  It holds the hashes of the
+salvage takes the C<.backup> of C<sqlite3>.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.  It holds the hashes of the
 passwords and the access tokens, so the copy is private.
 
 It has no owner and no mode, because the C<chown -R> and C<chmod -R> of this
@@ -559,19 +559,19 @@ recipe cover it with the rest of the tree.
 
 Returns one pair, from C<homeserver.db> to the path of the database.
 
-    my %kept = $recipe->kept( install_dir => '/srv/domains', domain => 'test.test' );
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/srv/domains', domain => 'test.test' );
 
 =cut
 
-sub kept {
+sub sqlite_dbs {
     my ( $self, %opts ) = @_;
-    return ( 'homeserver.db' => { path => "$opts{install_dir}/matrix.$opts{domain}/homeserver.db", sqlite => 1, private => 1 } );
+    return ( 'homeserver.db' => { path => "$opts{install_dir}/matrix.$opts{domain}/homeserver.db", private => 1 } );
 }
 
 =head2 $recipe->restores(%opts)
 
 Puts the salvaged homeserver back at C<$install_dir/matrix.$domain>.  That is
-the media store.  The role puts the database back from the copy of C<kept>.
+the media store.  The role puts the database back from the copy in the stage.
 
 =over 4
 
@@ -597,7 +597,7 @@ sub restores {
 =head2 $recipe->remote_files($install_dir, $domain)
 
 The homeserver directory, which is everything this server is, and the stage of
-C<kept>.  The database comes down only as the copy in the stage.  A guest
+C<sqlite_dbs>.  The database comes down only as the copy in the stage.  A guest
 rebuilt without them starts empty.  C<restores> puts them back before synapse
 starts.
 
@@ -702,6 +702,6 @@ sub cache_classes {
     return ( $class->apt_repo_classes('packages.matrix.org'), $class->github_release_classes );
 }
 
-with 'Provisioner::RecipeRole::StagedSalvage';
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

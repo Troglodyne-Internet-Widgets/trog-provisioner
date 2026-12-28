@@ -66,7 +66,7 @@ chmod 0775 /var/spool/powerdns /var/spool/powerdns/run /var/spool/powerdns/run/p
     proxy, which serves every domain on the guest. -%]
 mkdir -p /etc/nginx/sites-enabled
 [%# The files of the clients, which pdns_client allow writes.  A rebuild keeps
-    them: see %KEPT in Provisioner::Recipe::pdns.  The data target restores
+    them: see restores in Provisioner::Recipe::pdns.  The data target restores
     them before this target, and the reload below has nginx read them. -%]
 install -d -o root -g root -m 0755 [% api_clients_dir %]
 [%# The database of the tokens is for pdns only.  The global fragment makes it

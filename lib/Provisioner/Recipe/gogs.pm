@@ -189,12 +189,12 @@ sub datadirs {
     return qw{gogs};
 }
 
-=head2 $recipe->kept(%opts)
+=head2 $recipe->sqlite_dbs(%opts)
 
 F<data/gogs.db> in C<$install_dir/git.$domain>, the database of the users,
 the issues and the settings.  Gogs writes it at any time, so the salvage takes
-the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::RecipeRole::StagedSalvage>.
+the C<.backup> of C<sqlite3>.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.
 
 It has no owner and no mode.  The account of gogs does not exist yet when the
 C<data> target restores it, and the C<chown -R> and C<chmod -R> of this recipe
@@ -208,13 +208,13 @@ cover it with the rest of the tree.
 
 Returns one pair, from C<gogs.db> to the path of the database.
 
-    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test' );
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/opt/domains', domain => 'test.test' );
 
 =cut
 
-sub kept {
+sub sqlite_dbs {
     my ( $self, %opts ) = @_;
-    return ( 'gogs.db' => { path => "$opts{install_dir}/git.$opts{domain}/data/gogs.db", sqlite => 1 } );
+    return ( 'gogs.db' => { path => "$opts{install_dir}/git.$opts{domain}/data/gogs.db" } );
 }
 
 =head2 $recipe->restores(%opts)
@@ -222,7 +222,7 @@ sub kept {
 Puts the salvaged C<gogs> directory back at C<$install_dir/git.$domain>.  That
 is every repository and the configuration.  The C<data> target does the
 restore before the target of this recipe runs.  The role puts the database back
-from the copy of C<kept>.
+from the copy in the stage.
 
 C<%opts> must hold C<install_dir> and C<domain>.
 
@@ -245,7 +245,7 @@ sub restores {
 =head2 $recipe->remote_files($install_dir, $domain)
 
 Salvages all of C<$install_dir/git.$domain>, but for the database, which
-C<kept> copies.  That is every repository, and the stage of C<kept>, which
+the role stages.  That is every repository, and the stage, which
 holds the issues and the accounts that can push.  None of it can be made again.
 See C<restores> above for where it goes back.
 
@@ -345,6 +345,6 @@ sub cache_classes {
     return $class->github_release_classes;
 }
 
-with 'Provisioner::RecipeRole::StagedSalvage';
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;

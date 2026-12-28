@@ -1841,6 +1841,76 @@ sub remote_skip {
     return ();
 }
 
+=head3 $recipe->remote_hide($install_dir, $domain, %opts)
+
+The rsync patterns that keep a file out of a tree that C<remote_files> fetches
+whole, because the salvage stages its own copy of it.  C<bin/new_config> gives
+them to C<get_dir> in L<Trog::Machine> as C<hide>.  A hidden file does not come
+down, and the copy that the data directory has of it moves out, as a file that
+the guest no longer has does.  So the data target sends no old or torn copy to
+the rebuilt guest, and the restore of the staged copy does not decline.
+
+This is not C<remote_skip>.  A skipped file stays in the data directory, and
+goes back up to the next guest.
+
+The arguments are those of C<remote_files>.
+
+Returns a list of pairs, from a path of C<remote_files> to an ArrayRef of
+patterns, anchored at the top of that path.  The default is an empty list.  A
+role that stages a copy, such as L<Provisioner::RecipeRole::SQLiteSalvage>,
+implements it.
+
+    my %hide = $recipe->remote_hide( '/opt/domains', 'web.test.test' );
+
+=cut
+
+sub remote_hide {
+    return ();
+}
+
+=head3 The interface of a staged salvage
+
+A recipe whose state a fetch of the live guest cannot copy whole, such as an
+SQLite database, assumes a role that stages a copy first, as
+L<Provisioner::RecipeRole::SQLiteSalvage> does.  The role implements these
+methods.  Here, each one stages nothing.
+
+=over 4
+
+=item * C<salvage_staging_dir()> - Str - the directory on the guest that holds
+the staged copies.  The default is undef.
+
+=item * C<salvage_destination_dir()> - Str - where the stage lands in the data
+directory.  The default is undef.
+
+=item * C<prepare_staged_files($install_dir, $domain)> - the commands that
+stage the copies, for C<remote_prepare>.  The default is an empty list.
+
+=item * C<staged_restores(%opts)> - the restores of the staged copies, for
+C<restores>.  The default is an empty list.
+
+=back
+
+    my @commands = $recipe->prepare_staged_files( '/opt/domains', 'web.test.test' );
+
+=cut
+
+sub salvage_staging_dir {
+    return undef;
+}
+
+sub salvage_destination_dir {
+    return undef;
+}
+
+sub prepare_staged_files {
+    return ();
+}
+
+sub staged_restores {
+    return ();
+}
+
 =head3 $recipe->remote_mountpoints(%opts)
 
 The mount points on the guest whose files live somewhere other than the guest,
@@ -2656,7 +2726,7 @@ C<refresh_salvage> in C<bin/new_config> for when a failure dies.
 =back
 
 Returns a list of Str, the commands.  The default is an empty list.  See
-L<Provisioner::RecipeRole::StagedSalvage> for a recipe that keeps an SQLite
+L<Provisioner::RecipeRole::SQLiteSalvage> for a recipe that keeps an SQLite
 database.
 
     my @commands = $recipe->remote_prepare( '/opt/domains', 'web.test.test' );
@@ -2791,8 +2861,8 @@ Returns a list of pairs of Str, from each directory on the guest to where it
 lands.  The default is an empty list.
 
 Do not name a live SQLite database here, or a directory only for the database
-in it.  Compose L<Provisioner::RecipeRole::StagedSalvage>, and name it in
-C<kept>.
+in it.  Assume L<Provisioner::RecipeRole::SQLiteSalvage>, and name it in
+C<sqlite_dbs>.
 
     my %path_map = $recipe->remote_files( '/opt/domains', 'web.test.test' );
 

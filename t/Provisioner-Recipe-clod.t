@@ -254,9 +254,10 @@ subtest 'telemetry goes where the configuration says, with the details it asks f
 subtest 'the database and the evidence come back where clod.conf says they are' => sub {
     my %restores = recipe()->restores(%GLOBALS);
     is_deeply( [ sort keys %restores ], [ '/bogus/bot.test.test/clod-state/evidence', '/bogus/bot.test.test/clod-state/minion.db' ], 'one restore to the database, and one to the evidence' );
-    my ($salvaged) = values %{ { recipe()->remote_files( '/bogus', 'bot.test.test' ) } };
-    is( $restores{'/bogus/bot.test.test/clod-state/minion.db'}{from}, "/bogus/bot.test.test/${salvaged}minion.db", 'from the salvage' );
-    is( $restores{'/bogus/bot.test.test/clod-state/evidence'}{from},  "/bogus/bot.test.test/${salvaged}evidence",  'both of them' );
+    my %fetched = recipe()->remote_files( '/bogus', 'bot.test.test' );
+    my $stage   = recipe()->salvage_staging_dir . '/';
+    is( $restores{'/bogus/bot.test.test/clod-state/minion.db'}{from},      "/bogus/bot.test.test/$fetched{$stage}minion.db",                             'the database from the stage that the salvage fetched' );
+    is( $restores{'/bogus/bot.test.test/clod-state/evidence'}{from} . '/', "/bogus/bot.test.test/$fetched{'/bogus/bot.test.test/clod-state/evidence/'}", 'and the evidence from where the salvage fetched it' );
 };
 
 # What cvtsudoers makes of a rendered sudoers file, rather than what the file

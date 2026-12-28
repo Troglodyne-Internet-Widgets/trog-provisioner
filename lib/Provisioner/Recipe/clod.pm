@@ -166,7 +166,8 @@ The Minion database holds every job, the history on the health page, and the
 claims that stop the bot from taking one notification twice.  The evidence
 directory holds the transcripts of the claude runs of each job that failed,
 which is how somebody finds out what such a run did.  So both survive a
-rebuild of the guest.  See C<remote_prepare>.  The workspace does not, because
+rebuild of the guest.  See C<sqlite_dbs> and C<remote_files>.  The workspace
+does not, because
 the bot fetches the mirrors again.
 
 The recipe installs a reboot check that holds a reboot while the worker has an
@@ -684,20 +685,16 @@ sub telemetry_target {
     return $value;
 }
 
-=head2 $recipe->kept(%opts)
+=head2 $recipe->sqlite_dbs(%opts)
 
-The Minion database, F<clod-state/minion.db>, and the evidence of failed jobs
-beside it, F<clod-state/evidence>.  The worker writes the database all the
-time, so the salvage takes the C<.backup> of C<sqlite3>.  See C<kept> in
-L<Provisioner::RecipeRole::StagedSalvage>.  On a guest without them, the
-salvage keeps what it had.
+The Minion database, F<clod-state/minion.db>.  The worker writes it all the
+time, so the salvage takes the C<.backup> of C<sqlite3>.  See C<sqlite_dbs> in
+L<Provisioner::RecipeRole::SQLiteSalvage>.  On a guest without it, the salvage
+keeps what it had.
 
-Both go back owned by the service C<user> and the group of C<admin_user>, and
-the database with the mode C<0640>.  The evidence gets no mode, because
-C<restore_state> would apply it to every file in it.  App::Clod makes the
-directory mode 0700 again before a run writes to it.  The salvage gets only
-C<install_dir> and C<domain>, so the owner is there only when C<%opts> has the
-configuration.
+It goes back owned by the service C<user> and the group of C<admin_user>, with
+the mode C<0640>.  The salvage gets only C<install_dir> and C<domain>, so the
+owner is there only when C<%opts> has the configuration.
 
 =over 4
 
@@ -705,35 +702,74 @@ configuration.
 
 =back
 
-Returns two pairs, from the name of each copy to its path.
+Returns one pair, from the name of the copy to its path.
 
-    my %kept = $recipe->kept( install_dir => '/opt/domains', domain => 'test.test', admin_user => 'admin' );
+    my %dbs = $recipe->sqlite_dbs( install_dir => '/opt/domains', domain => 'test.test', admin_user => 'admin' );
 
 =cut
 
-sub kept {
+sub sqlite_dbs {
     my ( $self, %opts ) = @_;
-    my $state = "$opts{install_dir}/$opts{domain}/clod-state";
     my $user  = $opts{user} // $opts{admin_user};
     my %owner = defined $user && defined $opts{admin_user} ? ( owner => "$user:$opts{admin_user}" ) : ();
-    return (
-        'minion.db' => { path => "$state/minion.db", sqlite => 1, mode => '0640', %owner },
-        'evidence'  => { path => "$state/evidence",  %owner },
-    );
+    return ( 'minion.db' => { path => "$opts{install_dir}/$opts{domain}/clod-state/minion.db", mode => '0640', %owner } );
 }
 
-=head2 $recipe->kept_salvage()
+=head2 $recipe->remote_files($install_dir, $domain, %opts)
 
-F<clod-salvage>, where this recipe salvaged before it used C<kept>.  So a
+The evidence of failed jobs, F<clod-state/evidence>, to F<clod-evidence>.  A
+run writes each file of it whole, so a plain copy salvages it.  The role adds
+the stage of the database.
+
+Returns one pair of Str.
+
+    my %path_map = $recipe->remote_files( '/opt/domains', 'test.test' );
+
+=cut
+
+sub remote_files {
+    my ( $self, $install_dir, $domain ) = @_;
+    return ( "$install_dir/$domain/clod-state/evidence/" => 'clod-evidence/' );
+}
+
+=head2 $recipe->restores(%opts)
+
+The evidence goes back to F<clod-state/evidence>, owned by the service C<user>
+and the group of C<admin_user>.  It gets no mode, because C<restore_state>
+would apply it to every file in it.  App::Clod makes the directory mode 0700
+again before a run writes to it.  The role adds the database.
+
+=over 4
+
+=item opts - HASH - C<install_dir>, C<domain> and C<admin_user>, and C<user>, which falls back to C<admin_user>
+
+=back
+
+Returns one pair, from the destination to a HashRef.
+
+    my %restores = $recipe->restores( install_dir => '/opt/domains', domain => 'test.test', admin_user => 'admin' );
+
+=cut
+
+sub restores {
+    my ( $self, %opts ) = @_;
+    my $domain_dir = "$opts{install_dir}/$opts{domain}";
+    my $user       = $opts{user} // $opts{admin_user};
+    return ( "$domain_dir/clod-state/evidence" => { from => "$domain_dir/clod-evidence", owner => "$user:$opts{admin_user}" } );
+}
+
+=head2 $recipe->salvage_destination_dir()
+
+F<clod-salvage>, where this recipe salvaged before it staged its database.  So a
 salvage that a data directory already holds still counts.
 
 Returns Str, the path in the data directory.
 
-    my $salvaged = $recipe->kept_salvage();
+    my $salvaged = $recipe->salvage_destination_dir();
 
 =cut
 
-sub kept_salvage {
+sub salvage_destination_dir {
     return 'clod-salvage';
 }
 
@@ -815,6 +851,6 @@ sub fetch_hosts {
     return Provisioner::Utils::host_of( $opts{repo_url} // $DEFAULT_REPO ) || ();
 }
 
-with 'Provisioner::RecipeRole::StagedSalvage';
+with 'Provisioner::RecipeRole::SQLiteSalvage';
 
 1;
