@@ -1051,8 +1051,9 @@ sub enrich {
     my @ours = @{ $opts{transfer_ips} // [] };
     push( @ours, $opts{transfer_ip} ) if !@ours && $opts{transfer_ip};
     my @clients = map { local ($_) = $_; $opts{ipmap}{ Provisioner::Cookbook->machine_of($_) } // () } $self->api_clients( $opts{domain} );
-    $opts{api_allowed}     = [ uniq( qw{127.0.0.1 ::1}, @ours, $opts{public_address} // (), sort(@clients), @{ $opts{api_allow} } ) ];
-    $opts{api_clients_dir} = $API_CLIENTS_DIR;
+    $opts{api_allowed}      = [ uniq( qw{127.0.0.1 ::1}, @ours, $opts{public_address} // (), sort(@clients), @{ $opts{api_allow} } ) ];
+    $opts{api_clients_dir}  = $API_CLIENTS_DIR;
+    $opts{secondaries_file} = $SECONDARIES;
 
     $opts{acme_port} = Provisioner::Cookbook->load('acmeca')->port_for( $opts{domain} ) if any { $_ eq 'acmeca' } @{ $opts{modules} // [] };
 

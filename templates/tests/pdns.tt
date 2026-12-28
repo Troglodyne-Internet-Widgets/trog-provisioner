@@ -51,6 +51,13 @@ like($domain_conf, qr{^gsqlite3-database=/zones\.db$}m,
 my $zonedb = '/var/spool/powerdns/zones.db';
 ok(-s $zonedb, 'which is /var/spool/powerdns/zones.db on the host');
 
+# Root owns the secondaries, as pdns_client writes them and a rebuild
+# restores them, also after the build hands the rest of the spool to pdns.
+SKIP: {
+    skip 'this guest has no secondaries', 2 if !-e '[% secondaries_file %]';
+[% INCLUDE "files/root_owned.test.tt" WITH path = secondaries_file, mode = "0644" %]
+}
+
 [% IF secondary_of -%]
 # A secondary holds the zones of its primary, and builds none.  See
 # "Secondaries" in Provisioner::Recipe::pdns.

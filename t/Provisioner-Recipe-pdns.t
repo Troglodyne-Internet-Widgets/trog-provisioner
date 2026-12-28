@@ -248,6 +248,21 @@ subtest 'the API config names the socket the recipe binds' => sub {
     like( $recipe->render_file( 'files/pdns.api.tt', %VARS, api_key => 'a-key' ), qr{/bogus/api[.]sock}, 'from $API_SOCKET' );
 };
 
+subtest 'the build and its guest test name the secondaries that the recipe restores' => sub {
+    local $Provisioner::Recipe::pdns::SECONDARIES = '/bogus/secondaries';
+    my $recipe = Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' )->new(
+        template_dirs => Provisioner::Cookbook->template_dirs('ubuntu'),
+        output_dir    => tempdir( CLEANUP => 1 ),
+        distro        => 'ubuntu',
+    );
+
+    my $spool  = qr{\Afind[ ]/var/spool/powerdns[ ]};
+    my $prune  = qr{-path[ ]/bogus/secondaries[ ]-prune[ ]-o[ ]-exec[ ]};
+    my @pruned = grep { m{$spool$prune} } split m/\n/, $recipe->render_file( 'ubuntu/pdns.tt', %VARS );
+    is( scalar @pruned, 2, 'the chown and the chmod of the spool leave out $SECONDARIES' ) or diag explain \@pruned;
+    like( $recipe->render_file( 'tests/pdns.tt', %VARS ), qr{stat[ ]'/bogus/secondaries'}, 'and the guest test asks root to own $SECONDARIES' );
+};
+
 # The proxy through which the guests that name this one reach it.
 subtest 'the API proxy' => sub {
     my $recipe = Provisioner::Cookbook->load( 'pdns', distro => 'ubuntu' );
