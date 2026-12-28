@@ -17,6 +17,7 @@ its destination asks for
 use Test::More;
 use Test::NoWarnings;
 use Test::MockModule qw{strict};
+use Test::Fatal      qw{exception};
 use File::Temp       qw{tempdir};
 use File::Path       qw{make_path};
 
@@ -44,9 +45,19 @@ use Provisioner::Cookbook();
     package Provisioner::Recipe::t_onepath;
     use parent -norequire, qw{Provisioner::Recipe};
     sub remote_files { return ( '/bogus/only' => 'only' ) }
+
+    # The paths of a subtest.
+    package Provisioner::Recipe::t_anypath;
+    use parent -norequire, qw{Provisioner::Recipe};
+    our @PATHS;
+
+    sub remote_files {
+        return map { $_ => 'any' } @PATHS;
+    }
 }
 $INC{'Provisioner/Recipe/t_twopaths.pm'} = __FILE__;    ## no critic (Variables::RequireLocalizedPunctuationVars) -- for the life of the test, as a use would leave it
 $INC{'Provisioner/Recipe/t_onepath.pm'}  = __FILE__;    ## no critic (Variables::RequireLocalizedPunctuationVars) -- for the life of the test, as a use would leave it
+$INC{'Provisioner/Recipe/t_anypath.pm'}  = __FILE__;    ## no critic (Variables::RequireLocalizedPunctuationVars) -- for the life of the test, as a use would leave it
 
 my @MODULES = qw{t_twopaths t_onepath};
 
@@ -58,18 +69,42 @@ sub recipe {
     );
 }
 
-subtest 'default_targets numbers each recipe paths in order' => sub {
+subtest 'default_targets names each target for its recipe and its path' => sub {
     my @targets = recipe('backup')->default_targets( modules => \@MODULES, install_dir => '/bogus/dir', domain => 'a.test' );
 
     is_deeply(
         \@targets,
         [
-            { name => 't_twopaths1', path => '/bogus/dir/a', skip => 'key.pem cache/' },
-            { name => 't_twopaths2', path => '/bogus/dir/b', skip => 'key.pem cache/' },
-            { name => 't_onepath1',  path => '/bogus/only',  skip => q{} },
+            { name => 't_twopaths-bogus-dir-a', path => '/bogus/dir/a', skip => 'key.pem cache/' },
+            { name => 't_twopaths-bogus-dir-b', path => '/bogus/dir/b', skip => 'key.pem cache/' },
+            { name => 't_onepath-bogus-only',   path => '/bogus/only',  skip => q{} },
         ],
-        'one target per path, named for its recipe and numbered in sorted path order'
+        'one target per path, named for its recipe and its path'
     ) or diag explain \@targets;
+
+    local @Provisioner::Recipe::t_anypath::PATHS = ('/bogus/zz');
+    my %before = map { $_->{path} => $_->{name} } recipe('backup')->default_targets( modules => ['t_anypath'], install_dir => '/bogus/dir', domain => 'a.test' );
+    local @Provisioner::Recipe::t_anypath::PATHS = ( '/bogus/aa/', '/bogus/zz' );
+    my %after = map { $_->{path} => $_->{name} } recipe('backup')->default_targets( modules => ['t_anypath'], install_dir => '/bogus/dir', domain => 'a.test' );
+    ok( defined $before{'/bogus/zz'}, 'a path has a target' );
+    is( $after{'/bogus/zz'},  $before{'/bogus/zz'}, 'and a path that sorts before it does not rename that target' );
+    is( $after{'/bogus/aa/'}, 't_anypath-bogus-aa', 'and a slash at the end is not in the name' );
+
+    foreach my $path ( '/bogus/a b', '/bogus/a]b', '/bogus/a%b', '/bogus/a*b', '/' ) {    ## no critic (RequireQwForLiteralLists) -- a path with a space is one of them
+        local @Provisioner::Recipe::t_anypath::PATHS = ($path);
+        like(
+            exception { recipe('backup')->default_targets( modules => ['t_anypath'], install_dir => '/bogus/dir', domain => 'a.test' ) },
+            qr/cannot[ ]all[ ]be[ ]in[ ]the[ ]name/,
+            "a path that rsync, backup.sh or cron would misread is refused: [$path]"
+        );
+    }
+
+    local @Provisioner::Recipe::t_anypath::PATHS = ( '/bogus/a-b', '/bogus/a/b' );
+    like(
+        exception { recipe('backup')->default_targets( modules => ['t_anypath'], install_dir => '/bogus/dir', domain => 'a.test' ) },
+        qr/both[ ]be[ ]the[ ]target[ ]t_anypath-bogus-a-b/,
+        'two paths with one name are refused, and the message names the name'
+    );
 };
 
 subtest 'the backup and its destination name the same targets' => sub {
@@ -84,8 +119,8 @@ subtest 'the backup and its destination name the same targets' => sub {
 
     my %source = recipe('backup')->validate(
         %common,
-        targets  => { extra       => '/bogus/extra' },
-        excludes => { t_twopaths1 => 'tmp/' },
+        targets  => { extra                    => '/bogus/extra' },
+        excludes => { 't_twopaths-bogus-dir-a' => 'tmp/' },
     );
     my %destination = recipe('backupdestination')->validate(
         %common,
@@ -96,12 +131,12 @@ subtest 'the backup and its destination name the same targets' => sub {
 
     is_deeply( [ sort keys %{ $source{targets} } ], [ sort @{ $destination{targets} } ], 'the destination asks for every module the source serves' );
 
-    is( $source{excludes}{t_twopaths1}, 'key.pem cache/ tmp/', 'what a recipe says must not travel is added to what the operator excluded' );
-    is( $source{excludes}{t_twopaths2}, 'key.pem cache/',      'and applies to a target the operator said nothing about' );
-    ok( !exists $source{excludes}{t_onepath1}, 'while a recipe with nothing to skip gets no exclude' );
+    is( $source{excludes}{'t_twopaths-bogus-dir-a'}, 'key.pem cache/ tmp/', 'what a recipe says must not travel is added to what the operator excluded' );
+    is( $source{excludes}{'t_twopaths-bogus-dir-b'}, 'key.pem cache/',      'and applies to a target the operator said nothing about' );
+    ok( !exists $source{excludes}{'t_onepath-bogus-only'}, 'while a recipe with nothing to skip gets no exclude' );
 
     my %unexcluded = recipe('backup')->validate( %common, targets => {} );
-    is( $unexcluded{excludes}{t_twopaths1}, 'key.pem cache/', 'with no excludes configured, the schema default still takes what the recipes skip' );
+    is( $unexcluded{excludes}{'t_twopaths-bogus-dir-a'}, 'key.pem cache/', 'with no excludes configured, the schema default still takes what the recipes skip' );
 };
 
 Test::NoWarnings::had_no_warnings();

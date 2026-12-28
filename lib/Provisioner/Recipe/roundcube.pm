@@ -211,8 +211,7 @@ sub kept {
 
 F<roundcube>, where this recipe salvaged the directory of the database before
 it kept the database alone.  So a salvage that a data directory already holds
-still counts, and so does the history of the C<roundcube1> target of the backup
-recipe.
+still counts.
 
 Returns Str, the path in the data directory.
 

@@ -263,7 +263,8 @@ modes C<0700> and C<0600>.
 
 =item * The fetch keeps those modes in the data directory of the domain on this
 machine, and in any backup of the guest.  The backup recipe serves the stage as
-the target C<pdns1>, and it is as fresh as the last salvage.
+the target C<pdns-var-spool-salvage-pdns>, and it is as fresh as the last
+salvage.
 
 =item * On the new guest, each copy passes through the domain directory, as
 every salvage does.  The C<data> target gives that directory to the service

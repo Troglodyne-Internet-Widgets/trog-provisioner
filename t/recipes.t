@@ -1432,18 +1432,20 @@ subtest 'what a recipe refuses to salvage is refused to the backup as well' => s
 subtest 'an operator exclude is added to those rather than replacing them' => sub {
     my $backup = Provisioner::Cookbook->load('backup')->new(%PROV);
 
-    # A target named for matrix's first salvage, which is what enrich calls it.
+    # The target of the homeserver tree, by the name that enrich gives it.
+    my ($tree) = map { $_->{name} } grep { $_->{path} eq "$G{install_dir}/matrix.$G{domain}/" } $backup->default_targets( modules => ['matrix'], install_dir => $G{install_dir}, domain => $G{domain} );
+    ok( defined $tree, 'matrix has a target for its homeserver tree' );
     my %opts = $backup->validated(
         %G, %{ $required_config{backup} },
         modules  => ['matrix'],
-        excludes => { matrix1 => 'some/other/dir' },
+        excludes => { $tree => 'some/other/dir' },
     );
 
     # Somebody excluding one more directory must not silently start backing up a
     # signing key, so these concatenate.  The recipe's own patterns are not a
     # default for an operator to override.
-    like( $opts{excludes}{matrix1}, qr/homeserver\.signing\.key/, 'what the recipe refuses is still refused' );
-    like( $opts{excludes}{matrix1}, qr{some/other/dir},           'and what the operator asked for is there too' );
+    like( $opts{excludes}{$tree}, qr/homeserver\.signing\.key/, 'what the recipe refuses is still refused' );
+    like( $opts{excludes}{$tree}, qr{some/other/dir},           'and what the operator asked for is there too' );
 };
 
 subtest 'a secret only some domains want is only placed for those' => sub {

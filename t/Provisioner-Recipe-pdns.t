@@ -771,7 +771,7 @@ subtest 'another path is kept with one line' => sub {
 
 subtest 'a backup copies the stage, and not the live spool' => sub {
     my %targets = map { $_->{name} => $_->{path} } Provisioner::Recipe::backup::->default_targets( modules => ['pdns'], install_dir => '/bogus', domain => $DOMAIN );
-    is_deeply( \%targets, { pdns1 => "$Provisioner::Recipe::pdns::STAGE_DIR/" }, 'pdns1, the name that the spool had, is the stage' );
+    is_deeply( \%targets, { 'pdns-var-spool-salvage-pdns' => "$Provisioner::Recipe::pdns::STAGE_DIR/" }, 'the stage is the one target' );
 };
 
 subtest 'a secondary takes the zones of its primary, with a key that the primary issues' => sub {
