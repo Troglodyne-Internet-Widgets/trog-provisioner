@@ -1055,6 +1055,13 @@ sub put_file {
 # B<receiving> end is root, and this end is not.  C<scripts/restore_state> puts
 # the files back as the user that the service runs as.  The caller gives it that
 # owner.
+#
+# C<dryrun> fetches nothing, and returns what a fetch with the same options would
+# take: each file and link, relative to C<$remote>, but no directory.  So a
+# caller can ask whether the far side holds what a fetch would take, by the same
+# rules as the fetch.  A C<$remote> that is not there is a failure, as for any
+# fetch, so ask first whether it is there.  C<$local> is not made, and
+# C<deleted_to> and C<update> do nothing.
 # @param   remote      Str  the directory there
 # @param   local       Str  the directory here, made if it is not there
 # @param   exclude     ArrayRef[Str]  rsync patterns for paths that must not come down
@@ -1064,8 +1071,9 @@ sub put_file {
 # @param   sudo        Bool  run the far end as root
 # @param   deleted_to  Str  an absolute path outside C<$local>, where a file that the
 #   far side no longer has moves to
+# @param   dryrun      Bool  list what a fetch would take, and fetch nothing
 # @returns Bool  1 on success; on failure, it warns with the rsync errors and
-#   returns 0
+#   returns 0.  With C<dryrun>, an ArrayRef of the paths, or undef on failure.
 # @example $machine->get_dir( '/var/lib/example', "$data_dir/example", exclude => ['*.sock'], sudo => 1 );
 sub get_dir {
     my ( $self, $remote, $local, %opts ) = @_;
@@ -1073,7 +1081,7 @@ sub get_dir {
     # Local whichever machine this is, because the destination of a fetch is us.
     # rsync creates only the last component of a destination, and a salvage goes
     # two or three levels down in a data directory that can be new this run.
-    File::Path::make_path($local);
+    File::Path::make_path($local) unless $opts{dryrun};
 
     # The trailing slash tells rsync "the contents of this", not "this, inside
     # that".
@@ -1110,6 +1118,19 @@ sub get_dir {
         # prompt.  -n exits, and rsync reports the failure.
         ( $opts{sudo} ? ( 'rsync-path' => 'sudo -n rsync' ) : () ),
     );
+
+    if ( $opts{dryrun} ) {
+        my $list = File::Rsync->new( %reach, 'dry-run' => 1, 'out-format' => '%n' );
+
+        # 24 is a file that vanished during the walk, which still read the tree.
+        unless ( $list->exec( src => $src, dest => $dest ) || ( $list->status // 0 ) == 24 ) {
+            warn "rsync $src could not list what a fetch would take (status " . ( $list->status // '?' ) . "):\n" . join( '', map { "    $_" } @{ $list->err || [] } );
+            return undef;    # An empty list is an answer, and this is none.
+        }
+        my @listed = @{ $list->out || [] };
+        chomp @listed;
+        return [ grep { $_ ne q{} && !m{/\z} } @listed ];
+    }
 
     # Before the fetch, a dry run with --delete names what the far side no
     # longer has, and each of those files moves into deleted_to.
