@@ -419,12 +419,16 @@ sub proxy_ports {
     return ( 443 => 8443, 80 => 8080 );
 }
 
-=head2 relay_networks($ip_pool)
+=head2 tunnel_networks($ip_pool)
 
-The default of C<proxy_from>: each network of C<$ip_pool> that a bin routes
-through an openvpn server, which is where a relay gets its address.  See
-L<Provisioner::IPPool/BINS>.  A function, not a method, for a recipe that
-serves a port of its own to a relay, as L<Provisioner::Recipe::matrix> does.
+The networks of the VPN tunnels in C<$ip_pool>: each network of a bin that
+routes through an openvpn server, its C<via>.  The clients of that server have
+their addresses there, as C<reachable_address> of L<Provisioner::IPPool> says.  So a
+relay guest that is such a client connects to the guests behind it from one of
+these networks, and they are the default of C<proxy_from>.  They are not the
+networks of the guests behind the relay.  See L<Provisioner::IPPool/BINS>.  A
+function, not a method, for a recipe that serves a port of its own to a relay
+guest, as L<Provisioner::Recipe::matrix> does.
 
 =over 4
 
@@ -434,40 +438,13 @@ serves a port of its own to a relay, as L<Provisioner::Recipe::matrix> does.
 
 Returns the networks as CIDR blocks, as a list of Str.
 
-    my @nets = Provisioner::Recipe::nginx::relay_networks( $opts{ip_pool} );
+    my @nets = Provisioner::Recipe::nginx::tunnel_networks( $opts{ip_pool} );
 
 =cut
 
-sub relay_networks ($ip_pool) {
+sub tunnel_networks ($ip_pool) {
     my %bins = Provisioner::IPPool::bins( $ip_pool // {} );
     return map { Provisioner::IPPool::blocks( $bins{$_} ) } grep { defined $bins{$_}{via} } sort keys %bins;
-}
-
-=head2 proxied_networks($domain, $ip_pool)
-
-The networks of C<proxy_from> for C<$domain>: the C<proxy_from> that the
-configuration of its nginx names, or C<relay_networks($ip_pool)> without one.
-A function, for a recipe beside nginx that lets only these networks reach a
-port of its own, as L<Provisioner::Recipe::matrix> and
-L<Provisioner::Recipe::mailrelay> do.
-
-=over 4
-
-=item domain - Str - the domain
-
-=item ip_pool - HashRef - the ip_pool of the guest, or undef for none
-
-=back
-
-Returns the networks as CIDR blocks, as a list of Str.
-
-    my @nets = Provisioner::Recipe::nginx::proxied_networks( $opts{domain}, $opts{ip_pool} );
-
-=cut
-
-sub proxied_networks ( $domain, $ip_pool ) {
-    my $named = ( Provisioner::Cookbook->domain_config($domain)->{nginx} // {} )->{proxy_from};
-    return defined $named ? @$named : relay_networks($ip_pool);
 }
 
 # Where the relay on this guest reaches the vhosts, and where it connects from.
@@ -1188,7 +1165,7 @@ sub enrich {
     if ( %proxied || %fetched ) {
         $opts{proxied_http} = { map { $_ => [ @{ ( $opts{proxied} // {} )->{$_} // [] }, @{ $fetched{$_} // [] } ] } List::Util::uniq( keys %proxied, keys %fetched ) };
 
-        $opts{proxy_from} //= [ relay_networks( $opts{ip_pool} ) ];
+        $opts{proxy_from} //= [ tunnel_networks( $opts{ip_pool} ) ];
 
         # The relay of this guest connects from loopback.
         if ( defined $opts{own_relay_port} ) {

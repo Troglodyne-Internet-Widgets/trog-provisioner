@@ -3,12 +3,17 @@
     Provisioner::Recipe::mailrelay has the whole account, under Mail out. -%]
 install -d -o root -g root -m 0755 /etc/postfix/mailrelay.d
 install -o root -g root -m 0644 mailrelay_ufw.conf /etc/ufw/applications.d/mailrelay
-[%# Only the VPN networks may reach the port of the relay, and nothing listens
-    on 587, which the package of postfix opens.  setup-ufw-rules reads the
-    files in /etc/ufw/ingress.d, and the ufw target runs after this one.
-    Provisioner::Recipe::mailrelay has the whole account, under Mail out. -%]
+[%# Only the networks that the guests behind the VPN connect from may reach
+    the port of the relay, and nothing listens on 587, which the package of
+    postfix opens.  setup-ufw-rules reads the files in /etc/ufw/ingress.d, and
+    the ufw target runs after this one.  Provisioner::Recipe::mailrelay has
+    the whole account, under DESCRIPTION. -%]
 install -d -o root -g root -m 0755 /etc/ufw/ingress.d
+[% IF relay_from.size -%]
 printf '%s\n'[% FOR net IN relay_from %] '[% net %]'[% END %] > /etc/ufw/ingress.d/mailrelay
+[% ELSE -%]
+rm -f /etc/ufw/ingress.d/mailrelay
+[% END -%]
 [% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'Postfix Submission' -%]
 [% INCLUDE "files/relay.install.tt" %]
 [%# The routes of the mail clients that a relay of an older build kept by

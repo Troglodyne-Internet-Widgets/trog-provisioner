@@ -11,8 +11,9 @@ no autovivification;
 
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
-use Provisioner::Recipe::nginx();
+use Provisioner::Recipe::openvpn();
 use Provisioner::Vars();
+use Trog::Hypervisors();
 
 use parent qw{Provisioner::RelayRecipe};
 
@@ -53,13 +54,18 @@ also keeps the senders that each login owns, which is every address in its
 domain.  So a guest cannot send as another domain through this relay.
 
 The relay is postfix on C<relay_port>, bound to the address where the guests
-reach this guest, and not to the public address.  ufw lets only the networks
-of C<relay_from> reach the port, through its file in F</etc/ufw/ingress.d>.
-These are the networks that nginx believes a PROXY header from, the VPN
-networks of C<ip_pool>, unless the nginx of the domain names C<proxy_from>.
-The package of postfix opens 587 too, where nothing here listens, so the
-profile C<Postfix Submission> is outbound only.  465 stays open, because nginx
-passes the mail clients there.  It takes mail only over TLS,
+reach this guest, and not to the public address.  When this guest is a client
+of an openvpn server, ufw lets only the networks of C<relay_from> reach the
+port, through its file in F</etc/ufw/ingress.d>.  These are the networks that
+the guests behind the server connect from: its VPN subnet, and each route
+that it pushes to its clients, as C<client_networks> of
+L<Provisioner::Recipe::openvpn> gives them.  They are not the networks of
+C<proxy_from>, which hold the clients of the server, such as this guest, and
+not the guests behind it.  A relay that is no client of a VPN server takes
+connections on the port from every address, because nothing says where its
+clients are.  The package of postfix opens 587 too, where nothing here
+listens, so the profile C<Postfix Submission> is outbound only.  465 stays
+open, because nginx passes the mail clients there.  It takes mail only over TLS,
 only from a login, and only with a sender that the login owns.  It then
 delivers the mail itself, on port 25.  C<bin/destroy> runs
 C<relay_client mail release>, which removes the login.
@@ -296,9 +302,11 @@ Adds C<relay_address>, where the guests reach this guest, as C<reachable_address
 in L<Provisioner::IPPool> gives it, and where the relay listens.  Adds
 C<helo_name>, which is C<helo_name_of> in L<Provisioner::Cookbook>, and
 C<client_ports>, the port of each service of the mail clients.  Adds
-C<relay_from>, the networks that may reach C<relay_port>: the networks of
-C<proxied_networks> in L<Provisioner::Recipe::nginx>, which are the networks of
-the VPN.  Adds what C<enrich()> of L<Provisioner::RelayRecipe> adds.
+C<relay_from>, the networks that may reach C<relay_port>: C<client_networks> of
+L<Provisioner::Recipe::openvpn> for the server that C<reached_through> of
+L<Provisioner::IPPool> names, with the fleet of C<hvconf>, or none when the
+guest is no client of a VPN server.  Adds what C<enrich()> of
+L<Provisioner::RelayRecipe> adds.  Dies as C<client_networks> dies.
 
 Returns the options, as a list of key and value pairs.
 
@@ -312,7 +320,9 @@ sub enrich {
     $opts{relay_address} = Provisioner::IPPool::reachable_address( $opts{domain} );
     $opts{helo_name}     = Provisioner::Cookbook->helo_name_of( $opts{domain} );
     $opts{client_ports}  = {%CLIENT_PORTS};
-    $opts{relay_from}    = [ Provisioner::Recipe::nginx::proxied_networks( @opts{qw{domain ip_pool}} ) ];
+
+    my $server = Provisioner::IPPool::reached_through( @opts{qw{domain ip_pool}} );
+    $opts{relay_from} = defined $server ? [ Provisioner::Recipe::openvpn::client_networks( $server, Trog::Hypervisors->load( $self->hvconf ) ) ] : [];
     return %opts;
 }
 
