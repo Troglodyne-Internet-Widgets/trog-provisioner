@@ -9,9 +9,11 @@ use warnings FATAL => 'all';
 use re '/aasx';
 no autovivification;
 
+use List::Util();
 use Net::CIDR();
 use Net::IP qw{$IP_A_IN_B_OVERLAP $IP_IDENTICAL $IP_NO_OVERLAP};
 
+use Provisioner::Cookbook();
 use Provisioner::IPPool();
 use Trog::Utils();
 
@@ -549,28 +551,7 @@ sub enrich {
     # 999.0.2.0/24 and a prefix of /99 are refused.
     for my $route ( @{ $opts{routes} // [] } ) { network($route); }
 
-    unless ( $opts{routes} ) {
-        my @routes;
-        foreach my $block ( map { Provisioner::IPPool::pool_items( $_->{cidr} ) } @bins{ sort keys %bins } ) {
-            my ( $address, $prefix ) = network($block);
-            if ( $prefix == 32 ) {
-                push @routes, "$address/32";
-                next;
-            }
-
-            my $half = 2**( 31 - $prefix );
-            my $base = Provisioner::IPPool::address_to_int($address);
-            push @routes, map { Provisioner::IPPool::int_to_address( $base + $_ * $half ) . '/' . ( $prefix + 1 ) } 0, 1;
-        }
-        for my $bin ( @bins{ sort keys %bins } ) {
-            push @routes, map { "$_/32" } Provisioner::IPPool::addresses_of($bin);
-        }
-
-        # A bin inside the VPN subnet holds the clients themselves, which the
-        # tunnel already reaches.
-        my %seen;
-        $opts{routes} = [ grep { !$seen{$_}++ && !within( $_, $vpn ) } @routes ];
-    }
+    $opts{routes} //= [ pool_routes( $opts{ip_pool}, $vpn ) ];
 
     my %static = Provisioner::IPPool::bins_via( $opts{ip_pool} // {}, $opts{domain} // q{} );
     if (%static) {
@@ -604,6 +585,96 @@ sub enrich {
     ];
 
     return %opts;
+}
+
+=head2 pool_routes($ip_pool, $subnet)
+
+The routes that a server with the VPN subnet C<$subnet> pushes for the pool
+C<$ip_pool> when its configuration names no C<routes>, as L</enrich> fills
+them in: the two halves of each C<cidr> block of each bin, then a C</32> for
+each of its C<addresses>, each route once, and none inside C<$subnet>.  See
+L</The networks that a client reaches>.
+
+=over 4
+
+=item ip_pool - HashRef - the pool of the server, as C<pool_of> of L<Provisioner::IPPool> gives it, or undef
+
+=item subnet - Str - the VPN subnet, as a CIDR block
+
+=back
+
+Returns the routes as CIDR blocks, as a list of Str.  Dies when a block of the
+pool is not an IPv4 CIDR block.
+
+    my @routes = Provisioner::Recipe::openvpn::pool_routes( $opts{ip_pool}, '10.8.0.0/24' );
+
+=cut
+
+sub pool_routes ( $ip_pool, $subnet ) {
+    my %bins = Provisioner::IPPool::bins( $ip_pool // {} );
+    my @routes;
+    foreach my $block ( map { Provisioner::IPPool::pool_items( $_->{cidr} ) } @bins{ sort keys %bins } ) {
+        my ( $address, $prefix ) = network($block);
+        if ( $prefix == 32 ) {
+            push @routes, "$address/32";
+            next;
+        }
+
+        my $half = 2**( 31 - $prefix );
+        my $base = Provisioner::IPPool::address_to_int($address);
+        push @routes, map { Provisioner::IPPool::int_to_address( $base + $_ * $half ) . '/' . ( $prefix + 1 ) } 0, 1;
+    }
+    for my $bin ( @bins{ sort keys %bins } ) {
+        push @routes, map { "$_/32" } Provisioner::IPPool::addresses_of($bin);
+    }
+
+    # A bin inside the VPN subnet holds the clients themselves, which the
+    # tunnel already reaches.
+    my %seen;
+    return grep { !$seen{$_}++ && !within( $_, $subnet ) } @routes;
+}
+
+=head2 client_networks($server, $fleet)
+
+The networks that the guests reach a client of the openvpn server C<$server>
+from: the VPN subnet of C<$server>, where its other clients are, then each
+route that it pushes to its clients.  The server forwards traffic from a route
+into the tunnel without masquerading it, so a guest behind the server
+connects from its own address, in one of the routes.  A recipe on a client,
+such as L<Provisioner::Recipe::mailrelay>, lets only these networks reach a
+port that only the guests use.
+
+The routes are the C<routes> of the configuration of C<$server>, or else
+L</pool_routes> of the pool of the hypervisor of C<$fleet> that runs
+C<$server>, as L</enrich> fills them in on the server.
+
+=over 4
+
+=item server - Str - the domain of the openvpn server
+
+=item fleet - Trog::Hypervisors - the fleet, which says where C<$server> runs
+
+=back
+
+Returns the networks as CIDR blocks, as a list of Str, the VPN subnet first.
+Dies when the C<subnet> and C<netmask> of C<$server> are not a CIDR block, and
+when it names no C<routes> and no hypervisor of C<$fleet> runs it.
+
+    my @nets = Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', $fleet );
+
+=cut
+
+sub client_networks ( $server, $fleet ) {
+    my %config = %{ Provisioner::Cookbook->domain_config($server)->{openvpn} // {} };
+    my %schema = __PACKAGE__->args;
+    my @subnet = map { $config{$_} // $schema{properties}{$_}{default} } qw{subnet netmask};
+    my $vpn    = eval { Net::CIDR::addrandmask2cidr(@subnet) } // die "The netmask $subnet[1] of the VPN subnet of $server is not a run of ones and then zeros
+";
+    return List::Util::uniq( $vpn, @{ $config{routes} } ) if $config{routes};
+
+    my $hv = $fleet->hosting($server) // die "No hypervisor runs $server, so nothing says which networks it routes to its clients.  Build $server first.
+";
+    return List::Util::uniq( $vpn, pool_routes( Provisioner::IPPool::pool_of( $hv, Provisioner::Cookbook->global_config($server)->{ip_pool} ), $vpn ) );
 }
 
 =head2 $recipe->issue_grant($grant, %terms)

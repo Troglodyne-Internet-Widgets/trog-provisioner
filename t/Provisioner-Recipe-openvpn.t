@@ -14,8 +14,9 @@ t/Provisioner-Recipe-openvpn.t - the CIDR blocks that the openvpn recipe takes
 
 use Test::More;
 use Test::NoWarnings;
-use Test::Fatal qw{exception};
-use File::Temp  qw{tempdir};
+use Test::Fatal      qw{exception};
+use Test::MockModule qw{strict};
+use File::Temp       qw{tempdir};
 use File::Copy();
 use File::Path();
 use File::Slurper();
@@ -31,6 +32,7 @@ use FindBin::libs;
 BEGIN { require File::Temp; $ENV{TROG_PROVISIONER_CONFIG} = File::Temp::tempdir( CLEANUP => 1 ) }    ## no critic (Variables::RequireLocalizedPunctuationVars) -- read after BEGIN returns, so it cannot be local to it
 
 use Provisioner::Cookbook();
+use Provisioner::Recipe::openvpn();
 
 # A recipe per call: validated() is memoised on the object.
 sub fresh {
@@ -42,6 +44,47 @@ sub fresh {
 }
 
 my %BASE = ( domain => 'vpn.test.test', admin_user => 'someadmin' );
+
+# A hypervisor, as pool_of of Provisioner::IPPool reads one, and a fleet that
+# says which of them runs a guest.
+package FakeHV {
+    sub new               ( $class, %hv ) { return bless {%hv}, $class }
+    sub manages_addresses ($self)         { return $self->{cloud} ? 1 : 0 }
+    sub static_pools      ($self)         { return $self->{pools} // {} }
+    sub address_nic       ($self)         { return $self->{nic} }
+}
+
+package FakeFleet {
+    sub new     ( $class, %running ) { return bless {%running}, $class }
+    sub hosting ( $self, $domain )   { return $self->{$domain} }
+}
+
+package main;
+
+subtest 'client_networks: where the guests behind a server connect to its clients from' => sub {
+    my %config   = ( 'vpn.test.test' => { openvpn    => { subnet => '172.31.0.0' } } );
+    my %global   = ( bins            => { vpnclients => { cidr   => '172.31.0.128/25', via => 'vpn.test.test' } } );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub ( $class, $domain, @ ) { return $config{$domain} // {} } );
+    $cookbook->redefine( global_config => sub ( $class, $domain, @ ) { return { ip_pool => \%global } } );
+
+    my $fleet = FakeFleet->new( 'vpn.test.test' => FakeHV->new( pools => { br0 => { cidr => '198.51.100.0/26' } }, nic => 'br0' ) );
+    is_deeply(
+        [ Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', $fleet ) ],
+        [qw{172.31.0.0/24 198.51.100.0/27 198.51.100.32/27}],
+        'the VPN subnet, then the routes that the server pushes for the pool of its hypervisor, and not the bin of its clients alone'
+    );
+    my %server = fresh()->validate( %BASE, subnet => '172.31.0.0', ip_pool => Provisioner::IPPool::pool_of( $fleet->hosting('vpn.test.test'), \%global ) );
+    is_deeply( [ Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', $fleet ) ], [ '172.31.0.0/24', @{ $server{routes} } ], 'which are the routes that the server itself pushes' );
+
+    $config{'vpn.test.test'}{openvpn} = { subnet => '10.9.0.0', netmask => '255.255.0.0', routes => ['203.0.113.0/24'] };
+    is_deeply( [ Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', FakeFleet->new ) ], [ '10.9.0.0/16', '203.0.113.0/24' ], 'the routes and the subnet that the server names, without asking where it runs' );
+
+    $config{'vpn.test.test'}{openvpn} = {};
+    like( exception { Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', FakeFleet->new ) }, qr/\ANo\ hypervisor\ runs\ vpn\.test\.test,/, 'a server that names no routes and runs nowhere dies' );
+    $config{'vpn.test.test'}{openvpn} = { netmask => '255.0.255.0' };
+    like( exception { Provisioner::Recipe::openvpn::client_networks( 'vpn.test.test', $fleet ) }, qr/\AThe\ netmask\ 255\.0\.255\.0\ of\ the\ VPN\ subnet/, 'and so does a netmask that is no netmask' );
+};
 
 subtest 'routes: a block must be an IPv4 address and a prefix of 0 to 32' => sub {
     foreach my $good (qw{192.0.2.0/24 192.0.2.7/32 0.0.0.0/0 192.0.2.5/24}) {

@@ -16,6 +16,7 @@ another guest, and where the relay listens
 use Test::More;
 use Test::NoWarnings;
 use Test::MockModule qw{strict};
+use Net::CIDR();
 
 use FindBin::libs;
 
@@ -24,6 +25,22 @@ use Crypt::PK::RSA();
 use MIME::Base64();
 
 my $relay = Provisioner::Cookbook->load('mailrelay');
+
+# A hypervisor, as pool_of of Provisioner::IPPool reads one, and a fleet that
+# says which of them runs a guest.
+package FakeHV {
+    sub new               ( $class, %hv ) { return bless {%hv}, $class }
+    sub manages_addresses ($self)         { return $self->{cloud} ? 1 : 0 }
+    sub static_pools      ($self)         { return $self->{pools} // {} }
+    sub address_nic       ($self)         { return $self->{nic} }
+}
+
+package FakeFleet {
+    sub new     ( $class, %running ) { return bless {%running}, $class }
+    sub hosting ( $self, $domain )   { return $self->{$domain} }
+}
+
+package main;
 
 subtest 'a mail guest gets a login on the relay, and loses it' => sub {
     my %grant = ( recipe => 'mailrelay', guest => 'relay.test.test', client => 'web.test.test' );
@@ -98,6 +115,35 @@ subtest 'the relay listens at the address where the guests reach it, on its port
     $config{'relay.test.test'} = { mailrelay => { relay_port => 3587 } };
     is( $relay->relay_port_of('relay.test.test'), 3587, 'the port that the relay sets' );
     is( $relay->relay_port_of('other.test.test'), 2587, 'or the default' );
+};
+
+subtest 'the guests behind the VPN server, and only they, may reach the port of the relay' => sub {
+
+    # As in production: the relay is a client of vpn.test.test on a hypervisor
+    # that gives its guests their addresses, and the guests that send through
+    # it are behind that server, on the network of its hypervisor.
+    my %config   = ( 'vpn.test.test' => { openvpn    => { subnet => '172.31.0.0' } } );
+    my %global   = ( bins            => { vpnclients => { cidr   => '172.31.0.128/25', via => 'vpn.test.test' } } );
+    my $cookbook = Test::MockModule->new('Provisioner::Cookbook');
+    $cookbook->redefine( domain_config => sub ( $class, $domain, @ ) { return $config{$domain} // {} } );
+    $cookbook->redefine( global_config => sub ( $class, $domain, @ ) { return { ip_pool => \%global } } );
+    $cookbook->redefine( host_of       => sub { return } );
+    my %held = ( 'relay.test.test' => { vpnclients => '172.31.0.130' } );
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( main_addresses => sub ($domain) { return $held{$domain} // {} } );
+    my $fleet       = FakeFleet->new( 'vpn.test.test' => FakeHV->new( pools => { br0 => { cidr => '198.51.100.0/26' } }, nic => 'br0' ) );
+    my $hypervisors = Test::MockModule->new('Trog::Hypervisors');
+    $hypervisors->redefine( load => sub { return $fleet } );
+
+    my $recipe = Provisioner::Cookbook->load('mailrelay')->new( hvconf => '/bogus/hypervisors.conf' );
+    my %opts   = $recipe->enrich( domain => 'relay.test.test', ip_pool => Provisioner::IPPool::pool_of( FakeHV->new( cloud => 1 ), \%global ) );
+    is( $opts{relay_address}, '172.31.0.130', 'the relay listens at its address in the tunnel' );
+    is_deeply( $opts{relay_from}, [qw{172.31.0.0/24 198.51.100.0/27 198.51.100.32/27}], 'and takes connections from the VPN subnet and the networks that the server routes' );
+    ok( Net::CIDR::cidrlookup( '198.51.100.8', @{ $opts{relay_from} } ), 'so a guest behind the server reaches the relay from its own address' );
+
+    $held{'relay.test.test'} = { guests => '198.51.100.5' };
+    %opts = Provisioner::Cookbook->load('mailrelay')->new( hvconf => '/bogus/hypervisors.conf' )->enrich( domain => 'relay.test.test', ip_pool => \%global );
+    is_deeply( $opts{relay_from}, [], 'a relay that is no client of a VPN server limits nothing, because nothing says where its clients are' );
 };
 
 subtest 'the relay signs its own mail with a key of its own, and publishes it under its own name' => sub {
