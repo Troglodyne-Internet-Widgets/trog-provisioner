@@ -201,7 +201,8 @@ tickle.test.test:
 `_base`, so that every domain inherits one. It says which server holds the zone
 of a domain, so that dehydrated can write an `_acme-challenge` record into it.
 A guest under a TLD that RFC 2606 reserves holds its own zone, because no
-public registrar can hold a zone for one. So does a guest whose registrar names
+public registrar can hold a zone for one, unless its registrar names another
+guest as its `authority`. So does a guest whose registrar names
 the guest itself as its `authority`. Such a guest must list `pdns`, as a guest
 that another guest names as its `authority` must. `bin/new_config` refuses it
 otherwise, and `bin/new_guest` writes `pdns` for it. Every
@@ -249,7 +250,23 @@ ns2.example.net:
 `bin/provision` builds the primary first. Then the primary sends each zone to
 the secondary, and names it in the NS records of each zone. The zone above
 names the secondary as well. No guest names a secondary as its `authority`,
-because the zones of a secondary are written on its primary. "Secondaries" in
+because the zones of a secondary are written on its primary.
+
+That includes the secondary itself, and `bin/new_config` refuses a secondary
+that would hold its own zone. A secondary under a reserved TLD would hold it,
+and so would a secondary that names itself as its `authority`. Such a secondary
+names its primary as its `authority`, and the primary holds its zone:
+
+```yaml
+ns2.example.net:
+    registrar:
+        authority: ns1.example.net
+    pdns:
+        secondary_of: ns1.example.net
+```
+
+A secondary outside a reserved TLD can instead leave its own name to the
+registrar that `type`, `user` and `key` name. "Secondaries" in
 `perldoc Provisioner::Recipe::pdns` has the details.
 
 Credentials written under `_global` are refused, naming the domain: they used to
