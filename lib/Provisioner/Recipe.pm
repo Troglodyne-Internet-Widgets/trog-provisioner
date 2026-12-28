@@ -10,8 +10,8 @@ use re '/aasx';
 no autovivification;
 
 use List::Util qw{any uniq};
-use Text::Xslate;
 use Text::Xslate::Bridge::TT2;
+use Provisioner::Xslate();
 use Clone qw{clone};
 use Scalar::Util();
 use Socket();
@@ -357,7 +357,7 @@ sub new {
     $opts{template}        = "$tname.tt";
     $opts{global_template} = "$tname.global.tt";
 
-    $opts{tt} = Text::Xslate->new(
+    $opts{tt} = Provisioner::Xslate->new(
         {
             path     => $opts{template_dirs},
             syntax   => 'TTerse',
