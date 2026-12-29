@@ -32,7 +32,9 @@ use Provisioner::BuildRecord();
 use Provisioner::Cookbook();
 use Provisioner::IPPool();
 use Trog::Config();
+use Trog::Credentials();
 use Trog::Guest();
+use Trog::Hypervisors();
 use Trog::KnownHosts();
 use Trog::Utils();
 
@@ -78,6 +80,13 @@ answers and then goes silent is given up after three times as long.  A guest
 whose port 22 does not answer at all takes 30 seconds, because
 L<Net::OpenSSH::More> waits that long for the port before ssh starts.
 
+=item B<--credentials>
+
+Reads the passwords that the run needs from standard input before it starts,
+and does not ask for them.  Without it, a hypervisor that needs a secret from
+the store, such as the token of a Linode, is not asked which guests it has, and
+no domain is C<UNPROVISIONED>.  See L<Trog::Credentials> for the format.
+
 =item B<--against> REF
 
 The commit to compare the recipes of each guest with.  The default is C<HEAD>
@@ -99,8 +108,9 @@ domain: the domain, its state and its freshness, in columns.
     old.test.test   OK           stale?
     dead.test.test  UNREACHABLE  unknown
     new.test.test   UNPINNED     unknown
+    gone.test.test  UNPROVISIONED  unknown
 
-The state is C<OK>, C<NOT OK>, C<UNREACHABLE> or C<UNPINNED>.  The freshness says whether
+The state is C<OK>, C<NOT OK>, C<UNREACHABLE>, C<UNPINNED> or C<UNPROVISIONED>.  The freshness says whether
 the guest may need to be provisioned again:
 
 =over 4
@@ -123,6 +133,7 @@ With C<--verbose>, the line says why, and when the guest was built:
     old.test.test OK (no status file: built before there was one, and its setup.log shows make finished), provisioned 2025-01-01 10:00 UTC
     dead.test.test UNREACHABLE (ssh: connect to host 192.0.2.10 port 22: Connection timed out)
     new.test.test UNPINNED (no host key of new.test.test is pinned in /etc/trog-provisioner/known_hosts: rebuild it, so that the store keeps its key, or run bin/known_hosts if the store has the key)
+    gone.test.test UNPROVISIONED (no hypervisor of the fleet has gone.test.test: a configuration not built yet, or one whose guest is gone)
 
 A missing status file is a build that did not finish, a build that is still
 running, or a guest built before F<setup.sh> wrote the file.  The line says
@@ -155,6 +166,14 @@ F<recipes.d/$domain.yaml>.  That guess is marked approximate: a commit date is
 not the date of its merge, and the guest may have been built from a branch.
 
 =head2 Reaching a guest
+
+First each hypervisor of the fleet says which guests it has, running or not.
+A domain whose machine none of them has is not asked, and its state is
+C<UNPROVISIONED>: a configuration not built yet, or an orphan whose guest is
+gone.  When a hypervisor does not answer, no domain is C<UNPROVISIONED>, because
+its guest may be on that one, and bin/health warns.  Without C<--credentials>,
+a hypervisor that needs a secret from the store is not asked.  With no fleet,
+nothing is asked here, and no domain is C<UNPROVISIONED>.
 
 The address is the one that the address databases give the guest that runs the
 domain, as for F<bin/new_config>: C<assignments> of L<Provisioner::IPPool>,
@@ -191,10 +210,14 @@ sub main {
     my @args = @_;
 
     my %opt = ( workers => 8, 'connect-timeout' => 5, against => 'HEAD' );
-    GetOptionsFromArray( \@args, \%opt, qw{recipes=s json verbose workers=i connect-timeout=i against=s help} )
+    GetOptionsFromArray( \@args, \%opt, qw{recipes=s json verbose workers=i connect-timeout=i against=s credentials help} )
       or pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__ );
     pod2usage( -exitval => 0, -verbose => 2, -input => __FILE__ ) if $opt{help};
     pod2usage( -exitval => 2, -verbose => 1, -input => __FILE__, -message => '--workers takes a number above 0' ) if $opt{workers} < 1;
+
+    # Before anything asks for a password, and only with --credentials.  See
+    # IT HAS TO BE ASKED FOR in Trog::Credentials.
+    Trog::Credentials->load() if $opt{credentials};
 
     my $conf    = Provisioner::Cookbook->configuration( $opt{recipes} );
     my @domains = @args ? @args : Provisioner::Cookbook->domains($conf);
@@ -210,13 +233,16 @@ sub main {
 
     my $ipmap = Provisioner::IPPool::assignments();
     my $pins  = -e Trog::KnownHosts->path() ? File::Slurper::read_binary( Trog::KnownHosts->path() ) : q{};
-    my @asks  = map { local ($_) = $_; ask_for( $_, $conf, $ipmap, $pins ) } @domains;
+    my ( $hosted, $unasked ) = fleet_guests( $opt{credentials} );
+    warn 'Not every hypervisor said which guests it has, so no domain is UNPROVISIONED: ' . join( '; ', @$unasked ) . ".\n" if @$unasked;
+    my @asks = map { local ($_) = $_; ask_for( $_, $conf, $ipmap, $pins, @$unasked ? undef : $hosted ) } @domains;
 
     my @found = in_parallel(
         $opt{workers},
         sub ($ask) {
-            return { reachable => 0, reason => $ask->{unreachable} } if $ask->{unreachable};
-            return { unpinned  => 1, reason => $ask->{unpinned} }    if $ask->{unpinned};
+            return { unprovisioned => 1, reason => $ask->{unprovisioned} } if $ask->{unprovisioned};
+            return { reachable     => 0, reason => $ask->{unreachable} }   if $ask->{unreachable};
+            return { unpinned      => 1, reason => $ask->{unpinned} }      if $ask->{unpinned};
             return remote_state( $ask, $opt{'connect-timeout'} );
         },
         @asks
@@ -243,12 +269,14 @@ sub main {
 
 =head1 SUBROUTINES
 
-=head2 ask_for($domain, $conf, $ipmap, $pins)
+=head2 ask_for($domain, $conf, $ipmap, $pins, $hosted)
 
 Where to ask about C<$domain>: C<domain>, C<machine>, the guest that runs it,
 C<address>, the address of that guest in C<$ipmap>, and C<user>, the
 C<admin_user> of that guest.  C<unreachable> says why there is nothing to ask,
-when there is not: no address, or no user.  C<unpinned> says why the guest is
+when there is not: no address, or no user.  C<unprovisioned> says why the
+guest is not asked when C<$hosted> is given and no hypervisor has the machine,
+whatever else it lacks.  C<unpinned> says why the guest is
 not asked when it has both but no host key of the machine is in C<$pins>,
 which ssh would refuse with the same words as a key that does not match.
 
@@ -262,6 +290,9 @@ which ssh would refuse with the same words as a key that does not match.
 
 =item pins - Str - the text of F<known_hosts> of the configuration
 
+=item hosted - HashRef|Undef - optional: the guests of the fleet, as C<fleet_guests>
+returns them, or undef when the fleet did not say which guests it has
+
 =back
 
 Returns HashRef.
@@ -270,8 +301,11 @@ Returns HashRef.
 
 =cut
 
-sub ask_for ( $domain, $conf, $ipmap, $pins ) {
+sub ask_for ( $domain, $conf, $ipmap, $pins, $hosted = undef ) {
     my $machine = Provisioner::Cookbook->machine_of( $domain, $conf );
+    return { domain => $domain, machine => $machine, unprovisioned => "no hypervisor of the fleet has $machine: a configuration not built yet, or one whose guest is gone" }
+      if $hosted && !$hosted->{$machine};
+
     my $user    = Provisioner::Cookbook->global_config( $machine, $conf )->{admin_user};
     my $address = $ipmap->{$machine};
     $address =~ s{/\N*\z}{} if defined $address;
@@ -283,6 +317,49 @@ sub ask_for ( $domain, $conf, $ipmap, $pins ) {
 
     $ask{unpinned} = "no host key of $machine is pinned in " . Trog::KnownHosts->path() . ': rebuild it, so that the store keeps its key, or run bin/known_hosts if the store has the key';
     return \%ask;
+}
+
+=head2 fleet_guests($credentials)
+
+The guests of each hypervisor of the fleet, from C<guest_names> of L<Trog::HV>,
+which names a guest that is shut off too, and the hypervisors that could not
+say.  A hypervisor whose block names a secret, such as the token of a Linode,
+is asked only when C<$credentials> is true.  Asking it opens the store, and
+without the passwords from standard input that prompts at the terminal.
+
+=over 4
+
+=item credentials - Bool - whether C<--credentials> gave the passwords
+
+=back
+
+Returns a list of two: HashRef of the name of each guest to the name of its
+hypervisor, or undef when no fleet is configured; and ArrayRef[Str], why each
+hypervisor that did not answer did not.
+
+    my ( $hosted, $unasked ) = fleet_guests(0);
+
+=cut
+
+sub fleet_guests ($credentials) {
+    my $fleet = Trog::Hypervisors->load( Trog::Hypervisors->default_path );
+    return ( undef, [] ) unless $fleet->configured;
+
+    my %needs_secret = map { $_ => 1 } $fleet->secret_blocks;
+    my ( %hosted, @unasked );
+    foreach my $name ( $fleet->names ) {
+        if ( $needs_secret{$name} && !$credentials ) {
+            push @unasked, "$name needs a secret from the store: give --credentials";
+            next;
+        }
+        my @guests = eval { $fleet->hypervisor($name)->guest_names };
+        if ( my $why = $@ ) {
+            push @unasked, "$name: " . ( $why =~ s/\s+\z//r =~ s/\s+/ /gr );
+            next;
+        }
+        $hosted{$_} = $name for @guests;
+    }
+    return ( \%hosted, \@unasked );
 }
 
 =head2 in_parallel($workers, $code, @items)
@@ -488,12 +565,13 @@ sub remote_state ( $ask, $timeout ) {
 =head2 report($domain, $state, %opt)
 
 What to say about C<$domain>, from C<$state> that C<remote_state> returned, or
-C<< { unpinned => 1, reason => ... } >> for a guest that C<ask_for> found no pin for, and
+C<< { unpinned => 1, reason => ... } >> for a guest that C<ask_for> found no pin for,
+or C<< { unprovisioned => 1, reason => ... } >> for one that no hypervisor has, and
 the options of C<main>, whose C<against> is C<HEAD> here too when it is not
 given.
 
 Returns HashRef: C<domain>; C<state>, one of C<OK>, C<NOT OK>,
-C<UNREACHABLE> and C<UNPINNED>; C<detail>, the reason in brackets, or undef; C<provisioned>,
+C<UNREACHABLE>, C<UNPINNED> and C<UNPROVISIONED>; C<detail>, the reason in brackets, or undef; C<provisioned>,
 the time of the build in seconds since the epoch, or undef; C<reprovision>, an
 ArrayRef of the reasons why the guest may need to be provisioned again;
 C<approximate>, true when they are a guess for a guest without a build record;
@@ -505,8 +583,9 @@ and C<record>, the build record, when the guest has one.
 
 sub report ( $domain, $state, %opt ) {
     $opt{against} //= 'HEAD';
-    return { domain => $domain, state => 'UNPINNED',    detail => $state->{reason}, reprovision => [] } if $state->{unpinned};
-    return { domain => $domain, state => 'UNREACHABLE', detail => $state->{reason}, reprovision => [] } unless $state->{reachable};
+    return { domain => $domain, state => 'UNPROVISIONED', detail => $state->{reason}, reprovision => [] } if $state->{unprovisioned};
+    return { domain => $domain, state => 'UNPINNED',      detail => $state->{reason}, reprovision => [] } if $state->{unpinned};
+    return { domain => $domain, state => 'UNREACHABLE',   detail => $state->{reason}, reprovision => [] } unless $state->{reachable};
 
     my %report = ( domain => $domain, reprovision => [] );
     if ( defined $state->{status} ) {
@@ -694,7 +773,7 @@ Returns Str.
 =cut
 
 sub freshness ($report) {
-    return 'unknown' if any { $report->{state} eq $_ } qw{UNREACHABLE UNPINNED};
+    return 'unknown' if any { $report->{state} eq $_ } qw{UNREACHABLE UNPINNED UNPROVISIONED};
     my $word = @{ $report->{reprovision} } ? 'stale' : 'current';
     return 'unknown' if $word eq 'current' && !defined $report->{provisioned} && !defined $report->{record};
     return $report->{approximate} ? "$word?" : $word;

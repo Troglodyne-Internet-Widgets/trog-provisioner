@@ -118,6 +118,42 @@ sub state_of ( $domain, $answer ) {
     return Trog::Bin::Health::remote_state( ask($domain), 5 );
 }
 
+subtest 'fleet_guests: the guests of each hypervisor, and which could not say' => sub {
+    my $libvirt = Test::MockModule->new('Trog::HV::Libvirt');
+    my $linode  = Test::MockModule->new('Trog::HV::Linode');
+    my %asked;
+    $libvirt->redefine( guest_names => sub ($self) { $asked{ $self->name }++; return qw{web.test.test legacy.test.test} } );
+    $linode->redefine( guest_names => sub ($self) { $asked{ $self->name }++; return qw{lost.test.test} } );
+
+    my ( $hosted, $unasked ) = Trog::Bin::Health::fleet_guests(0);
+    ok( !defined $hosted, 'with no fleet, nothing says which guests exist' );
+    is_deeply( $unasked, [], 'and nothing is said to be unasked either' );
+
+    File::Slurper::Temp::write_text( "$dir/hypervisors.conf", <<'CONF' );
+[hv1]
+libvirt_uri = qemu+ssh://root@hv1.test.test/system
+[cloud1]
+linode_token = secret:bogus/linode/password
+region = us-east
+CONF
+
+    ( $hosted, $unasked ) = Trog::Bin::Health::fleet_guests(0);
+    is_deeply( $hosted, { 'web.test.test' => 'hv1', 'legacy.test.test' => 'hv1' }, 'each guest of a hypervisor that needs no secret, by the hypervisor that has it' );
+    is( scalar @$unasked, 1, 'without --credentials, the hypervisor that needs a secret is not asked' );
+    like( $unasked->[0], qr/\Acloud1\b.*--credentials/, 'and the reason names it and the option' );
+    is_deeply( \%asked, { hv1 => 1 }, 'so its guest_names is never called, which would open the store' );
+
+    ( $hosted, $unasked ) = Trog::Bin::Health::fleet_guests(1);
+    is_deeply( $unasked, [], 'with --credentials, every hypervisor is asked' );
+    is( $hosted->{'lost.test.test'}, 'cloud1', 'and the guests of the one that needs a secret are there too' );
+
+    $libvirt->redefine( guest_names => sub ($self) { die "Cannot recv data: Connection reset by peer\n" } );
+    ( $hosted, $unasked ) = Trog::Bin::Health::fleet_guests(1);
+    like( "@$unasked", qr/\Ahv1:[ ]Cannot[ ]recv[ ]data/, 'a hypervisor that dies is named, with what it said' );
+
+    unlink "$dir/hypervisors.conf" or die "Could not remove the fleet of the test: $!";
+};
+
 subtest 'ask_for: the guest that runs the domain, at its address in the databases' => sub {
     my $tenant = ask('tenant.test.test');
     is( $tenant->{machine}, 'web.test.test', 'a tenant is asked on the guest of its host' );
@@ -129,6 +165,13 @@ subtest 'ask_for: the guest that runs the domain, at its address in the database
     like( $unpinned->{unpinned}, qr/no[ ]host[ ]key[ ]of[ ]lost[.]test[.]test[ ]is[ ]pinned/, 'but it is not asked, because ssh would refuse it as if its key did not match' );
     like( $unpinned->{unpinned}, qr/rebuild[ ]it.*bin\/known_hosts/,                          'and the reason names the two ways to get a pin' );
     ok( !exists ask('web.test.test')->{unreachable} && !exists ask('web.test.test')->{unpinned}, 'but a guest with both can' );
+
+    my $conf = Provisioner::Cookbook->configuration();
+    my $gone = Trog::Bin::Health::ask_for( 'tenant.test.test', $conf, {}, q{}, { 'legacy.test.test' => 'hv1' } );
+    like( $gone->{unprovisioned}, qr/no[ ]hypervisor[ ]of[ ]the[ ]fleet[ ]has[ ]web[.]test[.]test/, 'a guest that no hypervisor has is not asked, and the reason names its machine' );
+    ok( !exists $gone->{unreachable} && !exists $gone->{unpinned}, 'whatever else it lacks' );
+    ok( !exists Trog::Bin::Health::ask_for( 'tenant.test.test', $conf, { 'web.test.test' => '192.0.2.10' }, $PINS, { 'web.test.test' => 'hv1' } )->{unprovisioned}, 'but one that a hypervisor has is asked' );
+    ok( !exists Trog::Bin::Health::ask_for( 'web.test.test',    $conf, { 'web.test.test' => '192.0.2.10' }, $PINS, undef )->{unprovisioned},                        'and so is any guest when the fleet could not say' );
 };
 
 subtest 'ssh_options: the pin of the machine, one attempt, and never a question' => sub {
@@ -225,6 +268,13 @@ subtest 'report: a guest with no pin is UNPINNED, not UNREACHABLE' => sub {
     is_deeply( $unpinned->{reprovision}, [], 'and no guess about its build' );
 };
 
+subtest 'report: a guest that no hypervisor has is UNPROVISIONED' => sub {
+    my $gone = Trog::Bin::Health::report( 'lost.test.test', { unprovisioned => 1, reason => 'no hypervisor of the fleet has lost.test.test' } );
+    is( $gone->{state},                           'UNPROVISIONED',                                 'a guest that no hypervisor has says so' );
+    is( $gone->{detail},                          'no hypervisor of the fleet has lost.test.test', 'with the reason' );
+    is( Trog::Bin::Health::freshness( {%$gone} ), 'unknown',                                       'and nothing is known of its build' );
+};
+
 subtest 'report: recipe drift, between the commit of the record and HEAD' => sub {
     my $git = Test::MockModule->new('Provisioner::BuildRecord');
     answer_git( $git, diff => "templates/ubuntu/nginx.tt\n" );
@@ -315,6 +365,43 @@ LINES
     ( $out, $err, $rc ) = capture { Trog::Bin::Health::main( '--verbose', 'web.test.test' ) };
     is( $rc,  0,                                                      'and 0 when every guest asked is OK' ) or diag $err;
     is( $out, "web.test.test OK, provisioned 2025-12-06 05:46 UTC\n", 'with --verbose, the long line for each' );
+};
+
+subtest 'main: a domain that no hypervisor has is UNPROVISIONED, when every one answered' => sub {
+    my $git = Test::MockModule->new('Provisioner::BuildRecord');
+    answer_git($git);
+    my $pool = Test::MockModule->new('Provisioner::IPPool');
+    $pool->redefine( assignments => sub { return { 'web.test.test' => '192.0.2.10', 'legacy.test.test' => '192.0.2.11' } } );
+    my $guests = Test::MockModule->new( 'Trog::Bin::Health', no_auto => 1 );
+    answer_ssh(
+        $guests,
+        '192.0.2.10 web.test.test'    => [ 0, "status\t$BUILT\t0\nrecord\n" . record_of('web.test.test') ],
+        '192.0.2.10 tenant.test.test' => [ 0, "log\t$BUILT\t0\n" ],
+    );
+    $guests->redefine( fleet_guests => sub ($credentials) { return ( { 'web.test.test' => 'hv1' }, [] ) } );
+    local $Net::OpenSSH::More::VERSION = '1.08';
+
+    my ( $out, $err, $rc ) = capture { Trog::Bin::Health::main(qw{--json web.test.test tenant.test.test legacy.test.test lost.test.test}) };
+    my %state = map { $_->{domain} => $_->{state} } @{ Cpanel::JSON::XS->new->decode($out) };
+    is_deeply(
+        \%state,
+        { 'web.test.test' => 'OK', 'tenant.test.test' => 'NOT OK', 'legacy.test.test' => 'UNPROVISIONED', 'lost.test.test' => 'UNPROVISIONED' },
+        'a domain whose machine no hypervisor has is UNPROVISIONED, also a tenant of a machine that exists is not'
+    ) or diag $out;
+    is( $err, q{}, 'and nothing is warned when every hypervisor answered' );
+
+    $guests->redefine( fleet_guests => sub ($credentials) { return ( { 'web.test.test' => 'hv1' }, ['cloud1 needs a secret from the store: give --credentials'] ) } );
+    ( $out, $err, $rc ) = capture { Trog::Bin::Health::main(qw{--json legacy.test.test lost.test.test}) };
+    %state = map { $_->{domain} => $_->{state} } @{ Cpanel::JSON::XS->new->decode($out) };
+    is_deeply( \%state, { 'legacy.test.test' => 'UNREACHABLE', 'lost.test.test' => 'UNREACHABLE' }, 'when one could not say, no domain is UNPROVISIONED, because its guest may be there' ) or diag $out;
+    like( $err, qr/UNPROVISIONED:[ ]cloud1[ ]needs/, 'and a warning says which hypervisor was not asked, and what that costs' );
+
+    my @given;
+    my $credentials = Test::MockModule->new('Trog::Credentials');
+    $credentials->redefine( load => sub ( $class, @ ) { push @given, 'load'; return 1 } );
+    $guests->redefine( fleet_guests => sub ($credentials) { push @given, "fleet_guests($credentials)"; return ( undef, [] ) } );
+    capture { Trog::Bin::Health::main(qw{--credentials --json lost.test.test}) };
+    is_deeply( \@given, [ 'load', 'fleet_guests(1)' ], 'with --credentials, the passwords are read before any hypervisor is asked' );
 };
 
 subtest 'freshness: whether the guest may need to be provisioned again, in one word' => sub {
