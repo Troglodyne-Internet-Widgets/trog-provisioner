@@ -52,9 +52,11 @@ rm -f pdns-forwards.service pdns-forwards.timer
 [% script_dir %]/pdns_client forwards
 [%# u=rwX,g=rwX and not 0775: the X leaves zones.db without an execute bit,
     and o= keeps the keys of the zones in it from other users.  The pdns group
-    still writes everywhere in the chroot. -%]
-chown -R pdns:pdns /var/spool/powerdns
-chmod -R u=rwX,g=rwX,o= /var/spool/powerdns
+    still writes everywhere in the chroot.  Root keeps the secondaries, as
+    pdns_client writes them and the data target restores them, because pdns
+    never reads them. -%]
+find /var/spool/powerdns -path [% secondaries_file %] -prune -o -exec chown pdns:pdns {} +
+find /var/spool/powerdns -path [% secondaries_file %] -prune -o -exec chmod u=rwX,g=rwX,o= {} +
 [%# pdns binds its control socket and its API socket as root, before it
     chroots and drops to setuid.  The unit does not grant CAP_DAC_OVERRIDE, so
     root cannot write into a directory that pdns owns with no access for
