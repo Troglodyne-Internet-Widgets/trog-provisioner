@@ -98,8 +98,9 @@ domain: the domain, its state and its freshness, in columns.
     mail.test.test  NOT OK       stale
     old.test.test   OK           stale?
     dead.test.test  UNREACHABLE  unknown
+    new.test.test   UNPINNED     unknown
 
-The state is C<OK>, C<NOT OK> or C<UNREACHABLE>.  The freshness says whether
+The state is C<OK>, C<NOT OK>, C<UNREACHABLE> or C<UNPINNED>.  The freshness says whether
 the guest may need to be provisioned again:
 
 =over 4
@@ -108,7 +109,7 @@ the guest may need to be provisioned again:
 
 =item * C<stale>: something changed, and C<--verbose> says what.
 
-=item * C<unknown>: the guest cannot be asked, or never built.
+=item * C<unknown>: the guest cannot be asked, is not asked, or never built.
 
 =back
 
@@ -121,6 +122,7 @@ With C<--verbose>, the line says why, and when the guest was built:
     mail.test.test NOT OK (status 2), provisioned 2026-12-01 10:00 UTC
     old.test.test OK (no status file: built before there was one, and its setup.log shows make finished), provisioned 2025-01-01 10:00 UTC
     dead.test.test UNREACHABLE (ssh: connect to host 192.0.2.10 port 22: Connection timed out)
+    new.test.test UNPINNED (no host key of new.test.test is pinned in /etc/trog-provisioner/known_hosts: rebuild it, so that the store keeps its key, or run bin/known_hosts if the store has the key)
 
 A missing status file is a build that did not finish, a build that is still
 running, or a guest built before F<setup.sh> wrote the file.  The line says
@@ -168,6 +170,12 @@ configuration directory, with C<HostKeyAlias>, and refuses a guest whose key
 does not match.  The status file is read with C<sudo -n>, which the
 administrator has on every guest.
 
+A guest with no pin is not asked, and its state is C<UNPINNED>.  ssh refuses
+it with the same words as a key that does not match, so asking it says nothing
+about whether it answers.  The pin comes from the host key of the guest in the
+secret store, which keeps one only for a guest built after it began to.  So
+rebuild such a guest, or run F<bin/known_hosts> when the store has its key.
+
 The guests are asked in parallel, by C<--workers> processes, so a dead guest
 costs one connect timeout and stops nothing.
 
@@ -207,7 +215,9 @@ sub main {
     my @found = in_parallel(
         $opt{workers},
         sub ($ask) {
-            return $ask->{unreachable} ? { reachable => 0, reason => $ask->{unreachable} } : remote_state( $ask, $opt{'connect-timeout'} );
+            return { reachable => 0, reason => $ask->{unreachable} } if $ask->{unreachable};
+            return { unpinned  => 1, reason => $ask->{unpinned} }    if $ask->{unpinned};
+            return remote_state( $ask, $opt{'connect-timeout'} );
         },
         @asks
     );
@@ -238,9 +248,9 @@ sub main {
 Where to ask about C<$domain>: C<domain>, C<machine>, the guest that runs it,
 C<address>, the address of that guest in C<$ipmap>, and C<user>, the
 C<admin_user> of that guest.  C<unreachable> says why there is nothing to ask,
-when there is not: no address, no user, or no host key of the machine in
-C<$pins>, which ssh would refuse with the same words as a key that does not
-match.
+when there is not: no address, or no user.  C<unpinned> says why the guest is
+not asked when it has both but no host key of the machine is in C<$pins>,
+which ssh would refuse with the same words as a key that does not match.
 
 =over 4
 
@@ -268,8 +278,10 @@ sub ask_for ( $domain, $conf, $ipmap, $pins ) {
 
     my %ask = ( domain => $domain, machine => $machine, address => $address, user => $user );
     $ask{unreachable} = "$machine has no address in the address databases" unless defined $address;
-    $ask{unreachable} //= "the configuration names no admin_user for $machine"                                                  unless defined $user;
-    $ask{unreachable} //= "no host key of $machine is pinned in " . Trog::KnownHosts->path() . ', which bin/known_hosts writes' unless Trog::KnownHosts->pins( $pins, $machine );
+    $ask{unreachable} //= "the configuration names no admin_user for $machine" unless defined $user;
+    return \%ask if defined $ask{unreachable} || Trog::KnownHosts->pins( $pins, $machine );
+
+    $ask{unpinned} = "no host key of $machine is pinned in " . Trog::KnownHosts->path() . ': rebuild it, so that the store keeps its key, or run bin/known_hosts if the store has the key';
     return \%ask;
 }
 
@@ -475,12 +487,13 @@ sub remote_state ( $ask, $timeout ) {
 
 =head2 report($domain, $state, %opt)
 
-What to say about C<$domain>, from C<$state> that C<remote_state> returned and
+What to say about C<$domain>, from C<$state> that C<remote_state> returned, or
+C<< { unpinned => 1, reason => ... } >> for a guest that C<ask_for> found no pin for, and
 the options of C<main>, whose C<against> is C<HEAD> here too when it is not
 given.
 
-Returns HashRef: C<domain>; C<state>, one of C<OK>, C<NOT OK> and
-C<UNREACHABLE>; C<detail>, the reason in brackets, or undef; C<provisioned>,
+Returns HashRef: C<domain>; C<state>, one of C<OK>, C<NOT OK>,
+C<UNREACHABLE> and C<UNPINNED>; C<detail>, the reason in brackets, or undef; C<provisioned>,
 the time of the build in seconds since the epoch, or undef; C<reprovision>, an
 ArrayRef of the reasons why the guest may need to be provisioned again;
 C<approximate>, true when they are a guess for a guest without a build record;
@@ -492,6 +505,7 @@ and C<record>, the build record, when the guest has one.
 
 sub report ( $domain, $state, %opt ) {
     $opt{against} //= 'HEAD';
+    return { domain => $domain, state => 'UNPINNED',    detail => $state->{reason}, reprovision => [] } if $state->{unpinned};
     return { domain => $domain, state => 'UNREACHABLE', detail => $state->{reason}, reprovision => [] } unless $state->{reachable};
 
     my %report = ( domain => $domain, reprovision => [] );
@@ -680,7 +694,7 @@ Returns Str.
 =cut
 
 sub freshness ($report) {
-    return 'unknown' if $report->{state} eq 'UNREACHABLE';
+    return 'unknown' if any { $report->{state} eq $_ } qw{UNREACHABLE UNPINNED};
     my $word = @{ $report->{reprovision} } ? 'stale' : 'current';
     return 'unknown' if $word eq 'current' && !defined $report->{provisioned} && !defined $report->{record};
     return $report->{approximate} ? "$word?" : $word;

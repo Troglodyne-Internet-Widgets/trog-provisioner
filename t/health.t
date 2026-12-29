@@ -123,9 +123,12 @@ subtest 'ask_for: the guest that runs the domain, at its address in the database
     is( $tenant->{machine}, 'web.test.test', 'a tenant is asked on the guest of its host' );
     is( $tenant->{address}, '192.0.2.10',    'at the address of that guest, without its prefix' );
     is( $tenant->{user},    'admin',         'as the admin_user of that guest' );
-    like( Trog::Bin::Health::ask_for( 'lost.test.test', Provisioner::Cookbook->configuration(), {}, $PINS )->{unreachable}, qr/no[ ]address[ ]in[ ]the[ ]address[ ]databases/,           'a guest with no address there cannot be asked' );
-    like( ask('lost.test.test')->{unreachable},                                                                             qr/no[ ]host[ ]key[ ]of[ ]lost[.]test[.]test[ ]is[ ]pinned/, 'and neither can one whose host key is not pinned, which ssh would refuse as if it did not match' );
-    ok( !exists ask('web.test.test')->{unreachable}, 'but a guest with both can' );
+    like( Trog::Bin::Health::ask_for( 'lost.test.test', Provisioner::Cookbook->configuration(), {}, $PINS )->{unreachable}, qr/no[ ]address[ ]in[ ]the[ ]address[ ]databases/, 'a guest with no address there cannot be asked' );
+    my $unpinned = ask('lost.test.test');
+    ok( !exists $unpinned->{unreachable}, 'a guest whose host key is not pinned may well answer' );
+    like( $unpinned->{unpinned}, qr/no[ ]host[ ]key[ ]of[ ]lost[.]test[.]test[ ]is[ ]pinned/, 'but it is not asked, because ssh would refuse it as if its key did not match' );
+    like( $unpinned->{unpinned}, qr/rebuild[ ]it.*bin\/known_hosts/,                          'and the reason names the two ways to get a pin' );
+    ok( !exists ask('web.test.test')->{unreachable} && !exists ask('web.test.test')->{unpinned}, 'but a guest with both can' );
 };
 
 subtest 'ssh_options: the pin of the machine, one attempt, and never a question' => sub {
@@ -215,6 +218,13 @@ subtest 'report: a guest that cannot be asked is UNREACHABLE, with the reason' =
     like( $no_sudo->{detail}, qr/a[ ]password[ ]is[ ]required/, 'and says why' );
 };
 
+subtest 'report: a guest with no pin is UNPINNED, not UNREACHABLE' => sub {
+    my $unpinned = Trog::Bin::Health::report( 'lost.test.test', { unpinned => 1, reason => 'no host key of lost.test.test is pinned' } );
+    is( $unpinned->{state},  'UNPINNED',                                'a guest that was not asked for want of a pin says so' );
+    is( $unpinned->{detail}, 'no host key of lost.test.test is pinned', 'with the reason' );
+    is_deeply( $unpinned->{reprovision}, [], 'and no guess about its build' );
+};
+
 subtest 'report: recipe drift, between the commit of the record and HEAD' => sub {
     my $git = Test::MockModule->new('Provisioner::BuildRecord');
     answer_git( $git, diff => "templates/ubuntu/nginx.tt\n" );
@@ -261,7 +271,7 @@ subtest 'main: every domain, in parallel, as JSON' => sub {
     my $git = Test::MockModule->new('Provisioner::BuildRecord');
     answer_git($git);
     my $pool = Test::MockModule->new('Provisioner::IPPool');
-    $pool->redefine( assignments => sub { return { 'web.test.test' => '192.0.2.10', 'legacy.test.test' => '192.0.2.11' } } );
+    $pool->redefine( assignments => sub { return { 'web.test.test' => '192.0.2.10', 'legacy.test.test' => '192.0.2.11', 'lost.test.test' => '192.0.2.12' } } );
     my $guests = Test::MockModule->new( 'Trog::Bin::Health', no_auto => 1 );
     answer_ssh(
         $guests,
@@ -281,11 +291,14 @@ subtest 'main: every domain, in parallel, as JSON' => sub {
     my $reports = Cpanel::JSON::XS->new->decode($out);
     is_deeply(
         { map { $_->{domain} => $_->{state} } @$reports },
-        { 'legacy.test.test' => 'UNREACHABLE', 'lost.test.test' => 'UNREACHABLE', 'tenant.test.test' => 'NOT OK', 'web.test.test' => 'OK' },
+        { 'legacy.test.test' => 'UNREACHABLE', 'lost.test.test' => 'UNPINNED', 'tenant.test.test' => 'NOT OK', 'web.test.test' => 'OK' },
         'one report for each domain, each from its own worker'
     ) or diag $out;
     my ($legacy) = grep { $_->{domain} eq 'legacy.test.test' } @$reports;
     is( $legacy->{detail}, 'Host key verification failed.', 'a guest whose host key does not match its pin is not asked' );
+    my ($lost) = grep { $_->{domain} eq 'lost.test.test' } @$reports;
+    like( $lost->{detail}, qr/no[ ]host[ ]key[ ]of[ ]lost[.]test[.]test[ ]is[ ]pinned/, 'a guest with an address and no pin is UNPINNED, and ssh is never started for it, which would make it UNREACHABLE here' );
+    is( $lost->{freshness}, 'unknown', 'and nothing is known of its build' );
 
     my ($web) = grep { $_->{domain} eq 'web.test.test' } @$reports;
     is( $web->{freshness},   'current', 'the JSON has the freshness of the short line' );
@@ -294,7 +307,7 @@ subtest 'main: every domain, in parallel, as JSON' => sub {
     ( $out, $err, $rc ) = capture { Trog::Bin::Health::main( '--workers', 2 ) };
     is( $out, <<'LINES', 'without an option, one short line for each domain, in columns' );
 legacy.test.test  UNREACHABLE  unknown
-lost.test.test    UNREACHABLE  unknown
+lost.test.test    UNPINNED     unknown
 tenant.test.test  NOT OK       current?
 web.test.test     OK           current
 LINES
@@ -313,6 +326,7 @@ subtest 'freshness: whether the guest may need to be provisioned again, in one w
     is( Trog::Bin::Health::freshness( { state => 'NOT OK', reprovision => [] } ),               'unknown',  'a guest that never built has nothing to be current with' );
     is( Trog::Bin::Health::freshness( { state => 'NOT OK', record => {}, reprovision => [] } ), 'current',  'but a build record alone says what it was built from' );
     is( Trog::Bin::Health::freshness( { state => 'UNREACHABLE', reprovision => [] } ),          'unknown',  'and a guest that cannot be asked is unknown' );
+    is( Trog::Bin::Health::freshness( { state => 'UNPINNED', reprovision => [] } ),             'unknown',  'as is one that is not asked for want of a pin' );
 };
 
 subtest 'summary_lines: the columns fit the longest domain and state' => sub {
