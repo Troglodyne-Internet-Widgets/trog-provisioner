@@ -87,6 +87,11 @@ chomp $copies;
 ok($copies =~ m/^[0-9]+$/ && $copies > 0, "it holds the zones of its primary ($copies)") or diag $copies;
 ok(@copies && !@behind, 'and serves each at the serial that its primary serves') or diag "behind its primary: @behind";
 
+# A NOTIFY signed with the key of another secondary is refused, and then this
+# guest takes the change only at the refresh of the SOA.
+my @refused = grep { m/denied: can't find TSIG key/ } split m/\n/, ( do { local (@ARGV, $/) = '/var/log/pdns.log'; <> } // '' );
+is(scalar @refused, 0, 'and refuses no NOTIFY of its primary for a key that it does not hold') or diag join "\n", grep { defined } @refused[ 0 .. 4 ];
+
 # Only the key of this guest admits a transfer, also from its own address.
 # "serve" in scripts/pdns_client says why no address may.
 my ($secret) = split m/,/, ( do { local (@ARGV, $/) = '/etc/powerdns/tsig/[% secondary_name %].key'; <> } // '' );
