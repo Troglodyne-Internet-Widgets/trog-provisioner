@@ -102,3 +102,7 @@ checks:
       Pithub: '0'
       # dzil cover, which the people who work on this run.
       Dist::Zilla::App::Command::cover: '0'
+  GitHooks:
+    # git-hooks/pre-commit and git-hooks/refresh-coverage differ from their
+    # templates on purpose, so an update of the flavor must not replace them.
+    replace: false
