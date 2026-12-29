@@ -1,0 +1,10 @@
+[%# Provisioner::Recipe::tunneledservice has the whole account. -%]
+install -m 0644 -o root -g root tunneledservice@.service /etc/systemd/system/tunneledservice@.service
+install -m 0700 -o root -g root tunneledservice-apply /usr/local/sbin/tunneledservice-apply
+/usr/local/sbin/tunneledservice-apply [% domain %] tunneledservice.tunnels
+[%# ufw opens the egress to each host in its own target, the last one, so the
+    tunnels start after it. -%]
+[% FOR t IN tunnel_list -%]
+[% script_dir %]/queue_postrun_task systemctl restart tunneledservice@[% t.instance %].service
+[% END -%]
+echo 'tunneledservice: [% domain %] has[% FOR t IN tunnel_list %] /run/tunneledservice/[% t.instance %]/[% t.socket %][% END %][% UNLESS tunnel_list.size() %] no tunnel[% END %].'

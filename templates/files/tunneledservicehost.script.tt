@@ -1,0 +1,110 @@
+#!/bin/bash
+# tunneledservicehost grant DOMAIN SERVICE CLIENT TUNNEL ADDRESS
+#   Give the tunnel TUNNEL of CLIENT a new key to the socket SERVICE of DOMAIN,
+#   from ADDRESS, and print its private half in base64.  bin/provision runs
+#   this on each build of CLIENT.
+# tunneledservicehost revoke CLIENT TUNNEL
+#   Take that key back, and the account with its last key.  bin/destroy runs it.
+# tunneledservicehost restore DIR
+#   Make each account again from DIR, a salvage of /var/lib/tunneledservicehost.
+#
+# Provisioner::Recipe::tunneledservicehost has the whole account.
+set -euo pipefail
+
+state=/var/lib/tunneledservicehost
+conf=/etc/tunneledservicehost
+
+account_of() {
+    printf 'tsvc-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-11)"
+}
+
+# Makes the account of the client $1, with its home, if it has none.
+ensure_account() {
+    local client="$1" account
+    account=$(account_of "$client")
+    getent group tunneledservice >/dev/null || groupadd --system tunneledservice
+    getent passwd "$account" >/dev/null ||
+        useradd --system --gid tunneledservice --shell /usr/sbin/nologin --home-dir "$state/$account" --comment "$client" "$account"
+    install -d -m 0750 -o "$account" -g tunneledservice "$state/$account" "$state/$account/.ssh"
+    printf '%s\n' "$client" >"$state/$account/client"
+}
+
+# The account $1 joins the group of each service that a key of it names, the
+# last word of the comment of the line, and no other.
+set_groups() {
+    local account="$1" groups
+    groups=$(awk '$NF != "-" { print $NF }' "$state/$account/.ssh/authorized_keys" 2>/dev/null | sort -u | paste -sd, -)
+    usermod -G "$groups" "$account"
+}
+
+# Writes the authorized_keys of $1 from standard input, as the account reads it.
+write_keys() {
+    local account="$1" tmp
+    tmp=$(mktemp)
+    cat >"$tmp"
+    install -m 0600 -o "$account" -g tunneledservice "$tmp" "$state/$account/.ssh/authorized_keys"
+    rm -f "$tmp"
+}
+
+install -d -m 0755 -o root -g root "$state"
+exec 9>"$state/.lock"
+flock 9
+
+case "${1:-}" in
+grant)
+    [ $# -eq 6 ] || { echo "usage: $0 grant DOMAIN SERVICE CLIENT TUNNEL ADDRESS" >&2; exit 2; }
+    domain="$2" service="$3" client="$4" tunnel="$5" address="$6"
+    line=$(awk -v s="$service" '$1 == s' "$conf/$domain.services" 2>/dev/null)
+    [ -n "$line" ] || { echo "tunneledservicehost: $domain offers no service $service" >&2; exit 1; }
+    group=$(printf '%s\n' "$line" | awk '{ print $3 }')
+
+    ensure_account "$client"
+    account=$(account_of "$client")
+    keys="$state/$account/.ssh/authorized_keys"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    # The comment names the client and the tunnel, so that a new key of the
+    # tunnel replaces its old one, and ends with the group of the service.
+    ssh-keygen -q -t ed25519 -N '' -C "tunneledservice $client $tunnel $service $group" -f "$tmp/key"
+    {
+        grep -v -F " tunneledservice $client $tunnel " "$keys" 2>/dev/null || true
+        printf 'restrict,port-forwarding,from="%s" %s\n' "$address" "$(cat "$tmp/key.pub")"
+    } | write_keys "$account"
+    set_groups "$account"
+    base64 -w0 "$tmp/key"
+    echo
+    ;;
+revoke)
+    [ $# -eq 3 ] || { echo "usage: $0 revoke CLIENT TUNNEL" >&2; exit 2; }
+    client="$2" tunnel="$3"
+    account=$(account_of "$client")
+    getent passwd "$account" >/dev/null || exit 0
+    keys="$state/$account/.ssh/authorized_keys"
+    rest=$(grep -v -F " tunneledservice $client $tunnel " "$keys" 2>/dev/null || true)
+    if [ -z "$rest" ]; then
+        userdel "$account"
+        rm -rf "${state:?}/$account"
+    else
+        printf '%s\n' "$rest" | write_keys "$account"
+        set_groups "$account"
+    fi
+    ;;
+restore)
+    [ $# -eq 2 ] || { echo "usage: $0 restore DIR" >&2; exit 2; }
+    from="$2"
+    [ -d "$from" ] || exit 0
+    for dir in "$from"/tsvc-*; do
+        [ -f "$dir/client" ] && [ -f "$dir/.ssh/authorized_keys" ] || continue
+        client=$(cat "$dir/client")
+        account=$(account_of "$client")
+        [ "$(basename "$dir")" = "$account" ] || { echo "tunneledservicehost: $dir is not the account of $client, skipped" >&2; continue; }
+        ensure_account "$client"
+        write_keys "$account" <"$dir/.ssh/authorized_keys"
+        set_groups "$account"
+    done
+    ;;
+*)
+    echo "usage: $0 grant|revoke|restore ..." >&2
+    exit 2
+    ;;
+esac

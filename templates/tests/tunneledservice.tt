@@ -1,0 +1,61 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+use IO::Socket::UNIX();
+
+[% UNLESS tunnel_list.size() -%]
+plan skip_all => q{[% domain %] has no tunnel};
+[% END -%]
+
+# Runs a command as the account of the tunnels, with stderr in the output.
+sub as_tunnel {
+    my @cmd = @_;
+    my $pid = open( my $fh, '-|' ) // die "fork: $!";
+    if ( !$pid ) {
+        open( STDERR, '>&', \*STDOUT ) or die "dup: $!";
+        exec( 'runuser', '-u', 'tunneledservice', '--', @cmd ) or exit 127;
+    }
+    my $out = do { local $/; <$fh> } // '';
+    close $fh;
+    return ( $? >> 8, $out );
+}
+
+[% FOR t IN tunnel_list -%]
+{
+    my $unit   = 'tunneledservice@[% t.instance %].service';
+    my $dir    = '/run/tunneledservice/[% t.instance %]';
+    my $socket = "$dir/[% t.socket %]";
+    my $gid    = getgrnam('[% t.group %]');
+
+    my $state = `systemctl is-active $unit`;
+    chomp $state;
+    is( $state, 'active', "$unit runs" ) or diag `journalctl -u $unit -n 20 --no-pager 2>&1`;
+
+    ok( -S $socket, "and $socket is a socket" );
+    is( ( stat $socket )[2] & 07777, 0660, 'that its owner and its group can open, and nobody else' );
+    is( ( stat $socket )[5], $gid,       'and its group is [% t.group %]' );
+    is( ( stat $dir )[2] & 07777, 0750, "in $dir, which only that group can search" );
+
+    # A connection here opens a channel to [% t.remote %] on [% t.address %].  The
+    # client of ssh logs the refusal of a channel that it cannot open.
+    my $since = time;
+    my $conn  = IO::Socket::UNIX->new( Peer => $socket );
+    ok( $conn, 'a connection to the socket opens' ) or diag "connect: $!";
+    sleep 2;
+    my $log = `journalctl -u $unit --since \@$since --no-pager 2>&1`;
+    unlike( $log, qr/open failed|administratively prohibited/, 'and [% t.address %] opens the channel to [% t.remote %]' ) or diag $log;
+    undef $conn;
+
+    # The key of the tunnel opens forwards, and runs no command.
+    my @ssh = (
+        qw{ssh -n -T -F /dev/null -i /etc/tunneledservice/[% t.instance %]/key -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes},
+        qw{-o UserKnownHostsFile=/etc/tunneledservice/[% t.instance %]/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o ConnectTimeout=10},
+    );
+    my ( $exit, $out ) = as_tunnel( @ssh, '[% t.account %]@[% t.address %]', 'id' );
+    isnt( $exit, 0, 'the key of the tunnel runs no command on [% t.address %]' );
+    unlike( $out, qr/uid=/, 'and id does not answer' ) or diag $out;
+}
+[% END -%]
+
+done_testing();

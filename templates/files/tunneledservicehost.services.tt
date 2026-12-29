@@ -1,0 +1,6 @@
+[%# One service to a line: its name, the path of its socket, and the group
+    that a client joins, or a dash.  tunneledservicehost grant reads it.  The
+    schema keeps spaces out of all three. -%]
+[% FOR name IN services.keys().sort() -%]
+[% name %] [% services.$name.socket %] [% services.$name.group || '-' %]
+[% END -%]
