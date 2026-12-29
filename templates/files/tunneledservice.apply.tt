@@ -1,0 +1,55 @@
+#!/bin/bash
+# tunneledservice-apply DOMAIN LIST
+#   Put each tunnel of LIST in place for DOMAIN, from the files that the other
+#   guest issued, and take away each tunnel of DOMAIN that LIST no longer has.
+#   It enables the units, and starts none.
+#
+# Provisioner::Recipe::tunneledservice has the whole account.
+set -euo pipefail
+
+domain="$1"
+list="$2"
+
+getent passwd tunneledservice >/dev/null ||
+    useradd --system --user-group --shell /usr/sbin/nologin --home-dir /nonexistent --no-create-home tunneledservice
+
+declare -A wanted
+while read -r instance address account remote socket group; do
+    [ -n "$instance" ] || continue
+    dir="/etc/tunneledservice/$instance"
+    install -d -m 0750 -o root -g tunneledservice "$dir"
+
+    # bin/provision placed key.b64 and host.b64.  See issue_grant in
+    # Provisioner::Recipe::tunneledservicehost.
+    (umask 077 && base64 -d "$dir/key.b64" >"$dir/key.new")
+    chown tunneledservice:tunneledservice "$dir/key.new"
+    mv -f "$dir/key.new" "$dir/key"
+
+    printf '%s %s\n' "$address" "$(base64 -d "$dir/host.b64" | awk '{ print $1, $2 }')" >"$dir/known_hosts.new"
+    chmod 0644 "$dir/known_hosts.new"
+    mv -f "$dir/known_hosts.new" "$dir/known_hosts"
+
+    printf 'TUNNEL_TARGET=%s@%s\nTUNNEL_REMOTE=%s\nTUNNEL_SOCKET=%s\n' "$account" "$address" "$remote" "$socket" >"$dir/env"
+    chmod 0644 "$dir/env"
+
+    install -d -m 0755 "/etc/systemd/system/tunneledservice@$instance.service.d"
+    printf '[Service]\nGroup=%s\n' "$group" >"/etc/systemd/system/tunneledservice@$instance.service.d/group.conf"
+    wanted[$instance]=1
+done <"$list"
+
+# The tunnels of this domain that left its configuration.  A name with a dot
+# before the domain is a tunnel of a domain below this one.
+for dir in /etc/tunneledservice/*."$domain"; do
+    [ -d "$dir" ] || continue
+    instance=$(basename "$dir")
+    name="${instance%."$domain"}"
+    case "$name" in *.*) continue ;; esac
+    [ -z "${wanted[$instance]:-}" ] || continue
+    systemctl disable --now "tunneledservice@$instance.service" || true
+    rm -rf "/etc/systemd/system/tunneledservice@$instance.service.d" "$dir"
+done
+
+systemctl daemon-reload
+for instance in "${!wanted[@]}"; do
+    systemctl enable "tunneledservice@$instance.service"
+done

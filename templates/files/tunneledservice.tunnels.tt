@@ -1,0 +1,7 @@
+[%# One tunnel to a line, for tunneledservice-apply: the instance, the address
+    of the other guest, the account there, the socket there, the name of the
+    socket here, and the group here.  The schema and the pool keep spaces out
+    of all of them. -%]
+[% FOR t IN tunnel_list -%]
+[% t.instance %] [% t.address %] [% t.account %] [% t.remote %] [% t.socket %] [% t.group %]
+[% END -%]

@@ -1,0 +1,15 @@
+[%# Provisioner::Recipe::tunneledservicehost has the whole account. -%]
+install -d -m 0755 -o root -g root /etc/tunneledservicehost
+install -m 0644 -o root -g root tunneledservicehost.services /etc/tunneledservicehost/[% domain %].services
+[%# bin/provision runs this over ssh, to issue and revoke the keys of the
+    clients.  See issue_grant in Provisioner::Recipe::tunneledservicehost. -%]
+install -m 0700 -o root -g root tunneledservicehost /usr/local/sbin/tunneledservicehost
+getent group tunneledservice > /dev/null || groupadd --system tunneledservice
+[%# The accounts of a guest that this one replaced, from the salvage. -%]
+/usr/local/sbin/tunneledservicehost restore [% install_dir %]/[% domain %]/tunneledservicehost-salvage
+[%# The check fails the target here, where a reload in the postrun would fail
+    with no reason.  reload_sshd, so that the fast lane takes it too. -%]
+install -m 0644 -o root -g root tunneledservicehost_sshd.conf /etc/ssh/sshd_config.d/30-tunneledservicehost.conf
+[% script_dir %]/check_sshd_config
+[% script_dir %]/queue_postrun_task [% script_dir %]/reload_sshd
+echo 'tunneledservicehost: [% domain %] offers[% FOR name IN services.keys().sort() %] [% name %][% END %][% UNLESS services.keys().size() %] nothing[% END %] to the guests that run tunneledservice.'

@@ -1,0 +1,35 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+
+my $script = '/usr/local/sbin/tunneledservicehost';
+ok( -x $script, "$script is there" );
+is( ( stat $script )[2] & 07777, 0700, 'and only root can run it' );
+
+my $sshd = `sshd -t 2>&1`;
+is( $? >> 8, 0, 'sshd reads its configuration with the drop-in of tunneledservicehost' ) or diag $sshd;
+
+[% FOR name IN services.keys().sort() -%]
+ok( -S '[% services.$name.socket %]', 'the socket of the service [% name %], [% services.$name.socket %], is there' );
+[% IF services.$name.group -%]
+ok( defined getgrnam('[% services.$name.group %]'), 'and the group of its clients, [% services.$name.group %], exists' );
+[% END -%]
+[% END -%]
+
+# What sshd lets an account of a client do, as sshd itself reads it for that
+# account.  A guest that no client has built against yet has no account to ask
+# about.
+my @accounts = grep { m/\Atsvc-/ } map { ( split /:/ )[0] } split /\n/, `getent passwd`;
+SKIP: {
+    skip 'no client has an account here yet', 6 unless @accounts;
+    my %said = map { m/\A(\S+)\s+(.*)\z/ ? ( lc $1 => $2 ) : () } split /\n/, `sshd -T -C user=$accounts[0],host=client.test,addr=192.0.2.1 2>&1`;
+    is( $said{allowstreamlocalforwarding}, 'local',             "the account $accounts[0] may forward a local unix socket" );
+    isnt( $said{allowtcpforwarding},       'no',                'and AllowTcpForwarding is on, without which sshd refuses the forward of a socket too' );
+    is( $said{permitlisten},               'none',              'and listens on nothing' );
+    is( $said{permittty},                  'no',                'and gets no terminal' );
+    is( $said{allowagentforwarding},       'no',                'and no agent' );
+    is( $said{forcecommand},               '/usr/sbin/nologin', 'and runs no command' );
+}
+
+done_testing();
