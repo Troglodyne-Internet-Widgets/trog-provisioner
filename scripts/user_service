@@ -1,0 +1,28 @@
+#!/bin/bash
+
+# Run a systemd user unit for an account, also when nobody is logged in as it.
+#
+#     user_service <account> <unit>
+#
+# The unit file is already in /etc/systemd/user, where the user manager of
+# every account finds it.  An account has a user manager, and a /run/user,
+# only while it is logged in, unless it lingers.  So this makes the account
+# linger, and starts its user manager, which loginctl does not wait for.  Then
+# it enables the unit, so that it starts at each boot, and restarts it, so
+# that a provision again runs the unit file and the modules it installed.
+#
+# Provisioner::Recipe::fperlcritic runs it in the postrun, for each account
+# that it names.
+
+set -euo pipefail
+
+account="${1:?usage: user_service <account> <unit>}"
+unit="${2:?usage: user_service <account> <unit>}"
+
+uid="$(id -u "$account")"
+
+loginctl enable-linger "$account"
+systemctl start "user@$uid.service"
+systemctl --user --machine="$account@.host" daemon-reload
+systemctl --user --machine="$account@.host" enable "$unit"
+systemctl --user --machine="$account@.host" restart "$unit"

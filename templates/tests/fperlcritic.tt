@@ -1,0 +1,92 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Test::More;
+use File::Temp();
+use IO::Socket::UNIX();
+use Time::HiRes();
+
+# Each account runs its own server, as a user unit, and fperlcritic as that
+# account asks it.  Provisioner::Recipe::fperlcritic says why.
+
+my $perl = '/opt/perl5/current/bin/perl';
+
+# Runs a command as an account, with the XDG_RUNTIME_DIR that a login gives
+# it.  With login set, through a login shell, which puts the perl of the guest
+# on PATH.  The client waits for an answer with no limit of its own, so each
+# command has one, and a lost answer fails the test with 124 and does not hang
+# the build.  Returns the exit status and the standard output.
+sub as_account {
+    my ( $account, $runtime, $login, @cmd ) = @_;
+    my @sudo = ( qw{sudo -n -H}, ( $login ? '-i' : () ), '-u', $account, '--' );
+    open( my $fh, '-|', @sudo, 'env', "XDG_RUNTIME_DIR=$runtime", qw{timeout 60}, @cmd ) or die "sudo: $!";
+    my $said = do { local $/; <$fh> } // '';
+    close $fh;
+    return ( $? >> 8, $said );
+}
+
+# Asks $check until it returns true, or until $seconds pass.  Returns what it
+# returned last.
+sub poll {
+    my ( $seconds, $check ) = @_;
+    my $until = Time::HiRes::time() + $seconds;
+    while (1) {
+        my @got = $check->();
+        return @got if $got[0] || Time::HiRes::time() >= $until;
+        Time::HiRes::sleep(0.25);
+    }
+}
+
+foreach my $account (qw{[% accounts.join(' ') %]}) {
+    my ( undef, undef, $uid, $gid ) = getpwnam($account);
+    ok( defined $uid, "$account exists" ) or next;
+    my $runtime = "/run/user/$uid";
+    my @user    = ( qw{systemctl --user}, "--machine=$account\@.host" );
+
+    ok( -e "/var/lib/systemd/linger/$account", "$account lingers, so its server runs without a login" );
+    is( `@user is-enabled fperlcritic.service 2>&1`, "enabled\n", "fperlcritic.service is enabled for $account, so it starts at boot" );
+    is( `@user is-active fperlcritic.service 2>&1`,  "active\n",  'and it is running' );
+
+    # The server sends HUP to its parent after a module changes, so the parent
+    # must be start_server, and the main process of the unit.
+    chomp( my $pid = `@user show -P MainPID fperlcritic.service 2>/dev/null` );
+    my $cmdline = do { local $/; my $fh; open( $fh, '<', "/proc/$pid/cmdline" ) ? <$fh> : '' } // '';
+    like( $cmdline, qr{/start_server\0}, 'whose main process is start_server' ) or diag $cmdline;
+
+    my $socket = "$runtime/fperlcritic.sock";
+    # A connection and not -S, because a start_server that was killed leaves the file.
+    my ($listens) = poll( 30, sub { !!IO::Socket::UNIX->new( Peer => $socket ) } );
+    ok( $listens, "the server listens at $socket, where fperlcritic looks for it" );
+
+    # A directory and a file that the account can read, with a violation of
+    # severity 5 and a profile that changes nothing.
+    my $dir = File::Temp::tempdir( CLEANUP => 1 );
+    chown $uid, $gid, $dir or die "chown: $!";
+    chmod 0755, $dir or die "chmod: $!";
+    foreach my $file ( [ 'Probe.pm', "package Probe;\nmy \$x = 1;\n1;\n" ], [ '.perlcriticrc', '' ] ) {
+        open( my $fh, '>', "$dir/$file->[0]" ) or die "$file->[0]: $!";
+        print {$fh} $file->[1];
+        close $fh;
+    }
+
+    # The client dies when no server answers, so an answer is the server.  The
+    # parent learns a profile from the first request for it, and then has it
+    # loaded for the next one.
+    my $ask = q{use App::fperlcritic::Client; my $r = App::fperlcritic::Client->new->critique(source => "package Probe;\n1;\n", file => "Probe.pm", cwd => $ARGV[0], critic => {-profile => "$ARGV[0]/.perlcriticrc"}); print "loaded=", ($r->{loaded} ? 1 : 0), " policies=$r->{policies}\n"};
+    my ( undef, $reply ) = poll( 120, sub { my ( $exit, $said ) = as_account( $account, $runtime, 0, $perl, '-e', $ask, $dir ); return ( $said =~ m/loaded=1/ ? 1 : 0, $said ) } );
+    like( $reply, qr/\Aloaded=1[ ]policies=[1-9]/, 'the server answers with Perl::Critic already loaded for the profile' ) or diag $reply;
+
+    # served() returns undef when it cannot ask the server, and the program
+    # then checks in its own process.
+    my $served = q{use App::fperlcritic::Command; my $s = App::fperlcritic::Command->served(@ARGV); print defined $s ? "served $s\n" : "cold\n"};
+    my ( undef, $said ) = as_account( $account, $runtime, 0, $perl, '-e', $served, '--', '--profile', "$dir/.perlcriticrc", "$dir/Probe.pm" );
+    like( $said, qr/^served[ ]2$/m, 'fperlcritic asks the server, and gets the exit status of perlcritic for a violation' ) or diag $said;
+    like( $said, qr/Code[ ]before[ ]strictures[ ]are[ ]enabled/, 'and its report' );
+    my ($report) = $said =~ m/\A(.*?)^served[ ]/ms;
+
+    my ( $exit, $program ) = as_account( $account, $runtime, 1, 'fperlcritic', '--profile', "$dir/.perlcriticrc", "$dir/Probe.pm" );
+    is( $exit,    2,              'the fperlcritic on the PATH of a login exits as perlcritic does' );
+    is( $program, $report // '', 'and prints the same report' );
+}
+
+done_testing();

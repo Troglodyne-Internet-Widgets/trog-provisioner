@@ -1,0 +1,15 @@
+# A user unit: each account that runs it gets a server of its own.
+# Provisioner::Recipe::fperlcritic says why.
+[Unit]
+Description=fperlcritic-server, which keeps Perl::Critic loaded for fperlcritic and editors
+
+[Service]
+# The PATH of a login, from /etc/profile.d/perl.sh, which the user manager does not read.
+Environment=PATH=/opt/perl5/current/bin:/usr/local/bin:/usr/bin:/bin
+# start_server is the main process, so that the HUP of the server reaches it.
+ExecStart=/opt/perl5/current/bin/start_server --path=%t/fperlcritic.sock -- /opt/perl5/current/bin/fperlcritic-server
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
