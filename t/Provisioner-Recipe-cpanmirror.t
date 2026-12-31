@@ -112,7 +112,7 @@ subtest 'own_spool decides whether the spool is given to the account of the sync
     my $spool = sub {
         my (%opts) = @_;
         my ( undef, undef, $recipe, $vars ) = generated( spool => '/srv/cpan', %opts );
-        return [ grep { m{\A (?:mkdir|chown|runuser) [ ] .* /srv/cpan}x } split m/\n/, $recipe->render(%$vars) ];
+        return [ grep { m{\A (?:mkdir|chown|chmod|runuser) [ ] .* /srv/cpan}x } split m/\n/, $recipe->render(%$vars) ];
     };
     my $children = q{'/srv/cpan/mirror' '/srv/cpan/var'};
 
@@ -123,8 +123,8 @@ subtest 'own_spool decides whether the spool is given to the account of the sync
     );
     is_deeply(
         $spool->( own_spool => 0 ),
-        [ q{mkdir -p '/srv/cpan'}, "mkdir -p $children" ],
-        'on a share that ignores ownership, root makes them, and no line gives the spool to an account'
+        [ q{mkdir -p '/srv/cpan'}, "mkdir -p $children", "chmod 0777 $children" ],
+        'on a share that ignores ownership, root makes them writable by every account, which the -w of minicpan reads, and no line gives them to an account'
     );
 };
 

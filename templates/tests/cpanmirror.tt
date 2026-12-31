@@ -46,6 +46,12 @@ my @unwritable = grep { system( 'runuser', '-u', 'cpanmirror', '--', 'test', '-w
 is_deeply( \@unwritable, [], 'the account of the sync can write the spool' )
   or diag 'own_spool is [% own_spool ? "true" : "false" %].  On a share, the export decides who may write.  See "A spool on a share" in Provisioner::Recipe::cpanmirror.';
 
+# minicpan refuses a mirror that perl -w calls unwritable, which reads the mode
+# bits and not the server.  So ask CPAN::Mini itself, as the sync would.
+my $taken = system( 'runuser', '-u', 'cpanmirror', '--', '/usr/bin/perl', '-MCPAN::Mini', '-e', 'CPAN::Mini->new( local => $ARGV[0], remote => $ARGV[1] )', "$spool/mirror", '[% remote | mark_raw %]' );
+is( $taken, 0, 'minicpan takes the spool as its local mirror, as the account of the sync' )
+  or diag 'own_spool is [% own_spool ? "true" : "false" %].  On a share that maps every client to one account, the mode must let every account write.  See "A spool on a share" in Provisioner::Recipe::cpanmirror.';
+
 # The sync waits for the mount of the spool.  systemd lists every mount point
 # above the path, so a local path passes as well.
 chomp( my $mounts = `systemctl show -p RequiresMountsFor --value cpanmirror.service 2>/dev/null` );

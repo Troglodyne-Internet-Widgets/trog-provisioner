@@ -8,9 +8,11 @@ mkdir -p '[% spool %]'
 chown cpanmirror:cpanmirror '[% spool %]'
 runuser -u cpanmirror -- mkdir -p '[% spool %]/mirror' '[% spool %]/var'
 [% ELSE -%]
-[%# A share that maps every client to one account, where a chown fails or does nothing.
+[%# A share that maps every client to one account, where a chown fails or does
+    nothing, and where minicpan still checks the mode bits before it writes.
     See "A spool on a share" in Provisioner::Recipe::cpanmirror. -%]
 mkdir -p '[% spool %]/mirror' '[% spool %]/var'
+chmod 0777 '[% spool %]/mirror' '[% spool %]/var'
 [% END -%]
 install -d -o root -g root -m 0755 /etc/cpanmirror
 install -o root -g root -m 0644 cpanmirror.minicpanrc /etc/cpanmirror/minicpanrc

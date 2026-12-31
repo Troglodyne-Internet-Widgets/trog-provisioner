@@ -117,6 +117,14 @@ numbers.  On such an export, set C<own_spool> to false.  The recipe then makes
 the directories of the spool as root, and gives nothing away, because a
 C<chown> there fails or does nothing.  The export decides who may write.
 
+It still makes those directories writable by every account, with mode 0777.
+Before it writes, minicpan refuses a mirror unless the C<-w> of perl says that
+it can write there.  That test reads the mode bits, and does not ask the server.  On
+the export, the directories belong to the one account, and not to
+C<cpanmirror>, so with any narrower mode minicpan refuses a mirror that the
+server would let it write.  The mode grants nothing that the export does not
+already grant, because every client writes as that one account.
+
 =head2 What a rebuild keeps
 
 The darkpan, and nothing else.  Its distributions exist nowhere but here, so
