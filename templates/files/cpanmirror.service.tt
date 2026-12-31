@@ -2,6 +2,9 @@
 Description=Mirror the newest release of each distribution of [% remote | mark_raw %]
 Wants=network-online.target
 After=network-online.target
+# The spool can be a share, and the sync must not write into its empty mount
+# point.  See "A spool on a share" in Provisioner::Recipe::cpanmirror.
+RequiresMountsFor=[% spool %]
 
 [Service]
 Type=oneshot

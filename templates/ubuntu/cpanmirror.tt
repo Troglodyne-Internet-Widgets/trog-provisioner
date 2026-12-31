@@ -4,8 +4,14 @@ id -u darkpan >/dev/null 2>&1 || useradd -r -d [% darkpan_dir %] -s /usr/sbin/no
 [%# The spool is outside install_dir, for the reason that aptmirror gives.
     Its directories are made as their owner, so that no chown -R walks the copy. -%]
 mkdir -p '[% spool %]'
+[% IF own_spool -%]
 chown cpanmirror:cpanmirror '[% spool %]'
 runuser -u cpanmirror -- mkdir -p '[% spool %]/mirror' '[% spool %]/var'
+[% ELSE -%]
+[%# A share that maps every client to one account, where a chown fails or does nothing.
+    See "A spool on a share" in Provisioner::Recipe::cpanmirror. -%]
+mkdir -p '[% spool %]/mirror' '[% spool %]/var'
+[% END -%]
 install -d -o root -g root -m 0755 /etc/cpanmirror
 install -o root -g root -m 0644 cpanmirror.minicpanrc /etc/cpanmirror/minicpanrc
 install -o root -g root -m 0644 cpanmirror.service /etc/systemd/system/cpanmirror.service
