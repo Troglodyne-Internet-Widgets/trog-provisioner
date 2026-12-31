@@ -47,6 +47,12 @@ my @LEASE_HELPERS = qw{/usr/lib/libvirt/libvirt_leaseshelper /usr/libexec/libvir
 # binary of each virtiofs share.  At the top for the reason $PRISTINE_SNAPSHOT is.
 my $VIRTIOFS_SHIM = '/usr/libexec/virtiofs-better';
 
+# The name of a download that download_image has not finished: the name of its
+# volume, .partial, and the six characters of mktemp.  A bare .partial is the
+# one name that every download of a family had before.  At the top for the
+# reason $PRISTINE_SNAPSHOT is.
+my $PARTIAL = qr/ [.]partial (?: [.] [[:alnum:]]{6} )? \z/;
+
 # The AppArmor profile of libvirtd that Ubuntu ships, and the file of local
 # rules that it includes, which a package upgrade does not replace.
 my $LIBVIRTD_PROFILE       = '/etc/apparmor.d/usr.sbin.libvirtd';
@@ -1472,6 +1478,11 @@ directory, and then refreshes the pool.  curl runs without sudo on purpose.  If
 this account cannot write to the pool directory, the pool is misconfigured, and
 sudo hides that.
 
+Two runs that find no current build at the same moment each download the image,
+to a file of their own.  The first to link its file into place installs the
+volume, and the other uses that volume and removes its download, as
+C<install_download> says.
+
     my $path = $hv->base_image('https://images.test.test/os.qcow2');
 
 =cut
@@ -1508,14 +1519,12 @@ sub base_image {
     # Named by what the file is.  The published sum is what the file was a
     # moment ago, and a build can land between that fetch and this one.
     my $actual = $self->file_checksum($partial);
-    die "Could not checksum $partial on " . $self->describe . "\n" unless $actual;
-
-    my $built = "$family-" . substr( $actual, 0, 12 );
-    if ( my $there = $self->volume_path($built) ) {
+    if ( !$actual ) {
         $self->run_cmd( 'rm', '-f', $partial );
-        return $there;
+        die "Could not checksum $partial on " . $self->describe . "\n";
     }
-    return $self->install_download( $partial, $built );
+
+    return $self->install_download( $partial, "$family-" . substr( $actual, 0, 12 ) );
 }
 
 =head2 download_image($url, $family)
@@ -1528,10 +1537,13 @@ sub base_image {
 
 =back
 
-Downloads C<$url> into the pool directory under the name C<$family.partial>,
-and returns that path.  Dies if curl fails.  libvirt must not see half a file,
-so the download has a name that is not a volume until C<install_download> moves
-it.
+Downloads C<$url> into a new file of the pool directory, and returns its path.
+Dies if the file cannot be made or curl fails, and removes the file first.
+libvirt must not see half a file, so the download has a name that is not a
+volume until C<install_download> links it.  The name is C<$family.partial.>
+and six characters of C<mktemp>, so two runs that fetch one image at once each
+write a file of their own.  C<prune_base_images> removes a download that its run
+left behind.
 
 Returns Str, the path.
 
@@ -1547,8 +1559,13 @@ Returns Str, the path.
 
 =back
 
-Moves the download at C<$partial> to the volume C<$name>, refreshes the pool and
-returns the path of the volume.  Dies if the move fails.
+Puts the download at C<$partial> in place as the volume C<$name>, removes
+C<$partial>, refreshes the pool and returns the path of the volume.
+
+The volume is a hard link to the download, which C<ln> makes only if there is
+no file of that name, in one step.  So a volume that another run installed
+first is never written over: this uses that volume, and the download goes.
+Dies if the link fails and there is no volume of that name.
 
 Returns Str, the path.
 
@@ -1558,14 +1575,21 @@ Returns Str, the path.
 
 sub download_image {
     my ( $self, $url, $family ) = @_;
-    my $partial = $self->pool_path . "/$family.partial";
+
+    my $partial = $self->capture_cmd( 'mktemp', $self->pool_path . "/$family.partial.XXXXXX" ) // q{};
+    chomp $partial;
+    die 'Could not make a file for the download in the pool of ' . $self->describe . "\n"
+      unless $partial =~ m/\Q$family\E $PARTIAL/;
 
     print "Fetching the base image from $url\n";
 
-    # Download to a partial name first, because a half-downloaded file that
-    # libvirt already sees is worse than no file.
-    $self->run_cmd( qw{curl -fL --retry 3 -o}, $partial, $url ) == 0
-      or die "Could not fetch $url onto " . $self->describe . "\n";
+    # mktemp makes the file 0600, and the hard link that becomes the volume
+    # keeps that mode, where a file that curl made had the umask.
+    my $fetched = $self->run_cmd( 'chmod', '0644', $partial ) == 0 && $self->run_cmd( qw{curl -fL --retry 3 -o}, $partial, $url ) == 0;
+    if ( !$fetched ) {
+        $self->run_cmd( 'rm', '-f', $partial );
+        die "Could not fetch $url onto " . $self->describe . "\n";
+    }
     return $partial;
 }
 
@@ -1573,7 +1597,10 @@ sub install_download {
     my ( $self, $partial, $name ) = @_;
     my $path = $self->pool_path . "/$name";
 
-    $self->run_cmd( 'mv', $partial, $path ) == 0 or die "Could not put the base image in place\n";
+    my $linked = $self->run_cmd( 'ln', $partial, $path ) == 0;
+    $self->run_cmd( 'rm', '-f', $partial );
+    die "Could not put the base image in place at $path on " . $self->describe . "\n"
+      unless $linked || $self->run_cmd( 'test', '-f', $path ) == 0;
     $self->refresh_pool();
 
     return $self->volume_path($name) // $path;
@@ -1818,6 +1845,9 @@ If the backing file of any volume cannot be read, or a base volume has no date,
 this removes nothing, because that disk may be backed by any base volume, and
 the newest is not known.  A volume that will not go is a warning.
 
+First it removes each download of C<download_image> that a run left behind, as
+C<prune_partials> says.  That does not depend on the volumes.
+
 Returns the names of the removed volumes, as a list of Str.
 
     my @removed = $hv->prune_base_images();
@@ -1826,6 +1856,8 @@ Returns the names of the removed volumes, as a list of Str.
 
 sub prune_base_images {
     my ($self) = @_;
+
+    $self->prune_partials();
 
     my @bases = eval { $self->base_volumes() };
     return () unless @bases;
@@ -1847,7 +1879,7 @@ sub prune_base_images {
 
         # A base volume has no disk on it, and a download that is not finished
         # has no backing file to read yet.
-        next if $base{$name} || $name =~ m/[.]partial \z/;
+        next if $base{$name} || $name =~ $PARTIAL;
 
         # A pool of type dir lists each directory in it as a volume, such as
         # the pool of a session that lives inside this one, and no disk is one.
@@ -1870,6 +1902,47 @@ sub prune_base_images {
         print "Removing the base image $volume->{name}, which no disk is backed by\n";
         push @removed, $volume->{name} if $self->delete_volume( $volume->{name} );
     }
+    return @removed;
+}
+
+=head2 $hv->prune_partials()
+
+Removes each download of C<download_image> in the pool directory that was last
+written more than C<$PARTIAL_AGE> seconds ago, and returns their paths.  Such a
+file is what a run left when it was killed in a download.  A download that
+curl is writing has a new mtime all the time, so it is not removed.  If the
+pool directory cannot be listed, this removes nothing.
+
+Returns the paths of the removed files, as a list of Str.
+
+    my @removed = $hv->prune_partials();
+
+=head2 $Trog::HV::Libvirt::PARTIAL_AGE
+
+How many seconds a download stays in the pool after its last write before
+C<prune_partials> removes it.  A run downloads under the alarm of
+C<run_cmd>, and checksums the file under another, each of
+C<$Trog::Machine::HANG_TIMEOUT>.  Then it links the file and removes it.  So no
+run that is still alive leaves its download unwritten for longer than twice
+that.  This is three times that, so that the last step has a margin as long as
+each of the others.
+
+=cut
+
+our $PARTIAL_AGE = 3 * $Trog::Machine::HANG_TIMEOUT;
+
+sub prune_partials {
+    my ($self) = @_;
+
+    my $minutes = int( $PARTIAL_AGE / 60 );
+    my $said    = eval { $self->capture_quiet( 'find', $self->pool_path, qw{-maxdepth 1 -type f -name *.partial* -mmin}, "+$minutes" ) } // q{};
+
+    my @removed;
+    foreach my $path ( grep { m/$PARTIAL/ } split m/\n/, $said ) {
+        print "Removing $path, a download that no run is still writing\n";
+        push @removed, $path if $self->run_cmd( 'rm', '-f', $path ) == 0;
+    }
+    $self->refresh_pool() if @removed;
     return @removed;
 }
 
