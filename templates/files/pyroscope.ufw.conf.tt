@@ -1,0 +1,6 @@
+[%# The HTTP port of Pyroscope, where the agents push.  setup-ufw-rules allows
+    every profile in /etc/ufw/applications.d, inbound and outbound. -%]
+[pyroscope]
+title=Pyroscope
+description=Profiles pushed from the fleet, into Pyroscope
+ports=[% port %]/tcp

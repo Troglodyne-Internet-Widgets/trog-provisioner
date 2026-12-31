@@ -1,0 +1,46 @@
+// The configuration of Alloy for Provisioner::Recipe::pyroscopeagent: sample
+// every process with eBPF, and push the profiles to Pyroscope.
+
+// Every process of the guest.  The refresh finds a process that starts later.
+// The cgroup path is off by default, and the rule below needs it.
+discovery.process "all" {
+  refresh_interval = "60s"
+
+  discover_config {
+    cwd          = true
+    exe          = true
+    commandline  = true
+    container_id = true
+    cgroup_path  = true
+  }
+}
+
+// service_name is the systemd unit, without .service, as the cgroup path
+// names it: 0::/system.slice/web.example.test.service.  A process outside a
+// unit keeps no service_name, and Pyroscope files it under unspecified.
+discovery.relabel "units" {
+  targets = discovery.process.all.targets
+
+  rule {
+    source_labels = ["__meta_process_cgroup_path"]
+    regex         = ".*/([^/]+)\\.service"
+    target_label  = "service_name"
+  }
+}
+
+pyroscope.ebpf "guest" {
+  targets          = discovery.relabel.units.output
+  forward_to       = [pyroscope.write.pyroscope.receiver]
+  sample_rate      = [% sample_rate %]
+  collect_interval = "[% collect_interval %]"
+  perl_enabled     = true
+}
+
+pyroscope.write "pyroscope" {
+  endpoint {
+    url = "http://[% target %]:[% port %]"
+  }
+  external_labels = {
+    "hostname" = constants.hostname,
+  }
+}

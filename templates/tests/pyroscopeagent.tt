@@ -1,0 +1,85 @@
+use strict;
+use warnings;
+
+use Test::More;
+use File::Temp ();
+use JSON::PP   ();
+
+my $pyroscope = 'http://[% target %]:[% port %]';
+my $json      = JSON::PP->new;
+
+subtest 'alloy runs as root, with the configuration of this recipe' => sub {
+    my $state = q{};
+    foreach ( 1 .. 30 ) {
+        $state = `systemctl is-active alloy 2>&1`;
+        last if $state =~ m/\Aactive\b/;
+        sleep 2;
+    }
+    like( $state, qr/\Aactive\b/, 'alloy is active' ) or diag `journalctl -u alloy --no-pager -n 30 2>&1`;
+
+    chomp( my $pid = `systemctl show -p MainPID --value alloy 2>&1` );
+    like( `ps -o user= -p $pid 2>&1`, qr/\Aroot\b/, 'as root' );
+    like( `cat /proc/$pid/cmdline 2>&1 | tr '\\0' ' '`, qr{/etc/alloy/pyroscopeagent\.alloy}, 'with /etc/alloy/pyroscopeagent.alloy' );
+
+    like( `ufw status 2>&1`, qr/^pyroscopeagent\s+ALLOW\s/m, 'the firewall lets the profiles out' );
+};
+
+# Alloy runs on when the tracer does not load, and says so only in the health
+# of the component.  kernel.kptr_restrict at 2 is how that happened.
+subtest 'the eBPF tracer loaded' => sub {
+    is( `sysctl -n kernel.kptr_restrict 2>&1`, "1\n", 'kernel.kptr_restrict is 1, which the tracer needs' );
+
+    my %health;
+    foreach ( 1 .. 30 ) {
+        my $out        = `curl -sS http://127.0.0.1:12345/api/v0/web/components 2>&1`;
+        my $components = eval { $json->decode($out) } // [];
+        %health = map { $_->{localID} => $_->{health} } @$components;
+        last if ( $health{'pyroscope.ebpf.guest'}{state} // q{} ) eq 'healthy';
+        sleep 2;
+    }
+    is( $health{'pyroscope.ebpf.guest'}{state}, 'healthy', 'pyroscope.ebpf is healthy' )
+      or diag $health{'pyroscope.ebpf.guest'}{message} // 'alloy did not list the component';
+};
+
+# A module with methods, as an application has them, in a unit of its own.
+# Its profile must be filed under the name of the unit, and name the subs,
+# which only the unwinder of perl can read out of the interpreter.  The perl of
+# the perl recipe when the guest has it, because that is the perl that the
+# applications run.
+subtest 'a perl process in a unit is profiled, down to its subs' => sub {
+    my ($perl) = grep { -x } ( '/opt/perl5/current/bin/perl', '/usr/bin/perl' );
+    my $unit   = "pyroscopeagent-selftest-$$";
+    my $lib    = File::Temp->newdir;
+    open( my $fh, '>', "$lib/PyroscopeagentSelftest.pm" ) or return fail("cannot write the module: $!");
+    print {$fh} <<'MODULE';
+package PyroscopeagentSelftest;
+sub new  { return bless {}, shift }
+sub spin { my $x = 0; $x += $_ for 1 .. 100_000; return $x }
+sub run  { my ($self) = @_; $self->spin while 1 }
+1;
+MODULE
+    close $fh;
+
+    system( 'systemd-run', '--quiet', "--unit=$unit", '--property=RuntimeMaxSec=300', $perl, "-I$lib", '-MPyroscopeagentSelftest', '-e', 'PyroscopeagentSelftest->new->run' ) == 0
+      or return fail("systemd-run could not start $unit");
+
+    # The discovery refreshes each minute, and alloy pushes on its interval.
+    my $query = qq/process_cpu:cpu:nanoseconds:cpu:nanoseconds{service_name="$unit"}/;
+    my $names = [];
+    my $flame = q{};
+    foreach ( 1 .. 40 ) {
+        sleep 5;
+        $flame = `curl -sS -G '$pyroscope/pyroscope/render' --data-urlencode 'query=$query' --data-urlencode 'from=now-15m' --data-urlencode 'until=now' --data-urlencode 'format=json' 2>&1`;
+        $names = eval { $json->decode($flame)->{flamebearer}{names} } // [];
+        last if grep { $_ eq 'PyroscopeagentSelftest::spin' } @$names;
+    }
+    system( 'systemctl', 'stop', $unit );
+
+    # A query that matches nothing still answers, with the one frame total.
+    ok( ( grep { $_ ne 'total' } @$names ), "pyroscope has samples under the service_name $unit" )
+      or return diag $flame;
+    ok( ( grep { $_ eq 'PyroscopeagentSelftest::spin' } @$names ), 'which name the perl sub that the time is in' )
+      or diag "$perl is " . `$perl -e 'print \$^V'` . "; the frames are: @$names";
+};
+
+done_testing();

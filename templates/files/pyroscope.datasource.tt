@@ -1,0 +1,11 @@
+[%# Provisioned, as the datasource of the grafana recipe is.  Grafana reads it
+    at startup, over loopback.  Not the default datasource: InfluxDB is. -%]
+apiVersion: 1
+
+datasources:
+  - name: [% datasource_name %]
+    type: grafana-pyroscope-datasource
+    access: proxy
+    url: http://127.0.0.1:[% port %]
+    isDefault: false
+    editable: false

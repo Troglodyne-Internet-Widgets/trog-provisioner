@@ -1,0 +1,8 @@
+[%# Outbound, to the HTTP port of Pyroscope.  The guests deny outgoing traffic
+    by default, and setup-ufw-rules allows every profile.  The fragment gives
+    this one an empty file in /etc/ufw/ingress.d, so it opens nothing inbound.
+    See Provisioner::Recipe::pyroscopeagent. -%]
+[pyroscopeagent]
+title=Pyroscope agent
+description=Profiles pushed to Pyroscope
+ports=[% port %]/tcp

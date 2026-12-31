@@ -1,0 +1,15 @@
+[%# One Pyroscope for the machine: the global half.  The package makes the
+    pyroscope account and /var/lib/pyroscope, and starts the service with the
+    reference configuration, which this replaces. -%]
+install -o root -g root -m 0644 pyroscope_config.yml /etc/pyroscope/config.yml
+install -o root -g root -m 0644 pyroscope_ufw.conf /etc/ufw/applications.d/pyroscope
+[%# The datasource.  This target can run before the grafana target, which then
+    gives the directory its owner and mode.  The file holds no secret. -%]
+install -d -m 0755 /etc/grafana/provisioning/datasources
+install -o root -g root -m 0644 pyroscope_datasource.yaml /etc/grafana/provisioning/datasources/pyroscope.yaml
+systemctl enable pyroscope
+[%# Queued, so that grafana restarts after the grafana target has installed and
+    configured it. -%]
+[% script_dir %]/queue_postrun_task systemctl restart pyroscope
+[% script_dir %]/queue_postrun_task systemctl restart grafana-server
+echo 'pyroscope: profiles on [% port %], kept [% retention %], drawn in grafana as [% datasource_name %].'

@@ -66,6 +66,14 @@ distribution installs those that C<master> declares, with
 C<package_deps_declared_for_repo> of L<Provisioner::Recipe>, beside the
 packages that the build of the checkout needs, and names none of them itself.
 
+=head2 PROFILING
+
+The application needs nothing to be profiled.  Give the guest
+L<Provisioner::Recipe::pyroscopeagent>, and it samples Starman and each of its
+workers from the kernel, with no module in the application and no change to
+how it runs.  Pyroscope files the profiles under the name of the unit, which is
+the domain.
+
 =cut
 
 sub required_recipes {
