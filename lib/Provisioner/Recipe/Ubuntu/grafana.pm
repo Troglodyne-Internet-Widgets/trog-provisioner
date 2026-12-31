@@ -53,13 +53,7 @@ source> describes it.
 
 sub package_sources {
     return (
-        {
-            name       => 'grafana',
-            uri        => 'https://apt.grafana.com',
-            suites     => ['stable'],
-            components => ['main'],
-            key        => 'https://apt.grafana.com/gpg.key',
-        },
+        grafana_archive(),
         {
             name => 'influxdata',
             uri  => 'https://repos.influxdata.com/debian',
@@ -73,6 +67,30 @@ sub package_sources {
             pin        => { packages => 'influxdb', priority => -1 },
         },
     );
+}
+
+=head2 grafana_archive()
+
+The archive of Grafana, as one source.  L<Provisioner::Recipe::Ubuntu::pyroscope>
+and L<Provisioner::Recipe::Ubuntu::pyroscopeagent> install from it too.  The
+packager merges sources by name, and dies on two different sources under one
+name.  So each recipe names this one, and no recipe keeps a copy that can drift.
+
+Returns a HashRef, the source, as L<Provisioner::Packager::Deb/A source>
+describes it.
+
+    my $source = Provisioner::Recipe::Ubuntu::grafana::grafana_archive();
+
+=cut
+
+sub grafana_archive {
+    return {
+        name       => 'grafana',
+        uri        => 'https://apt.grafana.com',
+        suites     => ['stable'],
+        components => ['main'],
+        key        => 'https://apt.grafana.com/gpg.key',
+    };
 }
 
 1;

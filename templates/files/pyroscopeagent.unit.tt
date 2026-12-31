@@ -1,0 +1,9 @@
+[%# A drop-in for the alloy unit of the package.  Root, because loading eBPF
+    and reading the memory of every process need it.  Its own ExecStart, with
+    the configuration of this recipe, because the EnvironmentFile of the unit,
+    a conffile of the package, would override a CONFIG_FILE set here.  See
+    Provisioner::Recipe::pyroscopeagent. -%]
+[Service]
+User=root
+ExecStart=
+ExecStart=/usr/bin/alloy run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/pyroscopeagent.alloy

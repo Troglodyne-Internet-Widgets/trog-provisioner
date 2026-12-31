@@ -78,7 +78,10 @@ sub required_config {
         # A mirror of no release, and a shipper with nowhere to ship.
         aptmirror  => { releases => ['noble'] },
         logshipper => { host     => 'logs.test.test' },
-        ossecagent => { manager  => 'ossec.test.test' },
+
+        # An agent with a Pyroscope that the guest does not have.
+        pyroscopeagent => { host    => 'logs.test.test' },
+        ossecagent     => { manager => 'ossec.test.test' },
 
         # The admin, who is the account that checks Perl on most guests.
         fperlcritic => { accounts => ['someadmin'] },
@@ -104,6 +107,7 @@ sub required_config {
         grafanasyslog => { modules        => ['grafana'] },
         grafanaossec  => { modules        => ['grafana'] },
         grafanalynis  => { modules        => ['grafana'] },
+        pyroscope     => { modules        => ['grafana'] },
         grubconf      => { grub_vars      => { GRUB_TIMEOUT => '5', GRUB_CMDLINE_LINUX => 'net.ifnames=0' } },
         ldap          => { admin_password => 's3cr3t' },
 

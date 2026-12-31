@@ -1,0 +1,19 @@
+[%# The configuration of Pyroscope, in place of the reference file that the
+    package installs.  Each value left out is the default of Pyroscope.  The
+    unit runs it in /var/lib/pyroscope, so its relative data paths are there.
+    See Provisioner::Recipe::pyroscope. -%]
+server:
+  http_listen_port: [% port %]
+
+storage:
+  backend: filesystem
+  filesystem:
+    dir: /var/lib/pyroscope/data/v2/shared
+
+limits:
+  retention_period: [% retention %]
+
+[%# Pyroscope reports its own profiles to itself by default.  The agent of
+    this guest, if it has one, already samples it. -%]
+self_profiling:
+  disable_push: true

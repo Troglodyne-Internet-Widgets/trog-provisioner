@@ -1,0 +1,15 @@
+[%# One agent for the machine: the global half.  The package makes the alloy
+    account, /etc/alloy and /var/lib/alloy, and does not start the service. -%]
+install -o root -g root -m 0644 pyroscopeagent.alloy /etc/alloy/pyroscopeagent.alloy
+install -d -o root -g root -m 0755 /etc/systemd/system/alloy.service.d
+install -o root -g root -m 0644 pyroscopeagent_unit.conf /etc/systemd/system/alloy.service.d/10-pyroscopeagent.conf
+[%# The check fails the target here, where a restart in the postrun would fail
+    with no reason. -%]
+alloy fmt /etc/alloy/pyroscopeagent.alloy >/dev/null
+systemctl daemon-reload
+systemctl enable alloy
+install -o root -g root -m 0644 pyroscopeagent_ufw.conf /etc/ufw/applications.d/pyroscopeagent
+[% INCLUDE "files/ufw.outbound_only.tt" WITH profile = 'pyroscopeagent' -%]
+[%# Queued, so that alloy starts after the ufw target lets it out. -%]
+[% script_dir %]/queue_postrun_task systemctl restart alloy
+echo 'pyroscopeagent: sampling every process at [% sample_rate %] Hz, pushed to [% target %]:[% port %] every [% collect_interval %].'

@@ -1,0 +1,63 @@
+use strict;
+use warnings;
+
+use Test::More;
+use File::Temp ();
+use JSON::PP   ();
+
+my $port = '[% port %]';
+my $base = "http://127.0.0.1:$port";
+
+# Pyroscope answers 503 on /ready until each of its components has started,
+# and a postrun task restarts it.
+subtest 'pyroscope is ready, on every address' => sub {
+    my $ready = q{};
+    foreach ( 1 .. 60 ) {
+        $ready = `curl -sS $base/ready 2>&1`;
+        last if $ready =~ m/\Aready\b/;
+        sleep 2;
+    }
+    like( $ready, qr/\Aready\b/, 'pyroscope says that it is ready' )
+      or diag `journalctl -u pyroscope --no-pager -n 30 2>&1`;
+
+    my $listening = `ss -lnt 2>/dev/null`;
+    like( $listening, qr/^LISTEN\s+\S+\s+\S+\s+(?:0\.0\.0\.0|\*|\[::\]):$port\b/m, "something is bound to every address on $port" )
+      or diag $listening;
+    like( `ufw status 2>&1`,             qr/^pyroscope\s+ALLOW\s/m, 'the firewall allows the profile of this recipe' );
+    like( `ufw app info pyroscope 2>&1`, qr/^\s*$port\/tcp$/m,      "which is $port" );
+};
+
+# The whole path an agent takes, with a profile in the folded format of
+# flamegraph.pl, which the ingest API takes as it is.  The marker is a
+# service_name, and the query API lists it back.
+subtest 'a profile pushed to pyroscope can be read back' => sub {
+    my $marker = "pyroscope-selftest-$$-" . time;
+    my $body   = File::Temp->new( SUFFIX => '.folded' );
+    print {$body} "main;work;spin 100\n";
+    close $body;
+
+    my $pushed = `curl -sS -o /dev/null -w '%{http_code}' --data-binary '\@$body' '$base/ingest?name=process_cpu.cpu%7Bservice_name%3D$marker%7D&format=folded&sampleRate=100' 2>&1`;
+    is( $pushed, '200', 'the ingest API takes the profile' );
+
+    my $now   = time * 1000;
+    my $query = JSON::PP->new->encode( { name => 'service_name', start => $now - 3_600_000, end => $now + 60_000 } );
+    my $found = q{};
+    foreach ( 1 .. 30 ) {
+        $found = `curl -sS -H 'Content-Type: application/json' --data '$query' $base/querier.v1.QuerierService/LabelValues 2>&1`;
+        last if index( $found, $marker ) >= 0;
+        sleep 2;
+    }
+    ok( index( $found, $marker ) >= 0, 'and the query API lists its service' ) or diag $found;
+};
+
+subtest 'grafana has the datasource' => sub {
+    my $file = '/etc/grafana/provisioning/datasources/pyroscope.yaml';
+    ok( -r $file, "$file is there" );
+
+    # Grafana logs each datasource that it cannot provision, and starts anyway.
+    my $log = `journalctl -u grafana-server --no-pager -b 2>&1`;
+    unlike( $log, qr/level=error[^\n]*datasource/i, 'and logged no error about a datasource' )
+      or diag join "\n", grep { m/datasource/i } split m/\n/, $log;
+};
+
+done_testing();
