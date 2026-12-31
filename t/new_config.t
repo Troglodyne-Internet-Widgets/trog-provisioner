@@ -90,6 +90,28 @@ my $no_installation = Test::MockFile->file("$ENV{TROG_PROVISIONER_CONFIG}/recipe
 
 my $basedir = '/bogus';
 
+# A File::Find compiled before Test::MockFile, as under Devel::Cover, stats the
+# real disk.  So this hands wanted the faked, empty $dir in $_, as no_chdir
+# does, and walks every other root for real.  Returns the guard of the mock.
+my sub mocked_empty_find ($dir) {
+    my $find = Test::MockModule->new('File::Find');
+    my $real = $find->original('find');
+    $find->redefine(
+        find => sub ( $options, @roots ) {
+            for my $root (@roots) {
+                if ( $root ne $dir ) {
+                    $real->( $options, $root );
+                    next;
+                }
+                local $_ = $dir;
+                $options->{wanted}->();
+            }
+            return;
+        }
+    );
+    return $find;
+}
+
 subtest "new_config dies when passed a domain with no configuration" => sub {
 
     # recipes.yaml has _base but no 'testdomain.test.local' top-level key
@@ -111,6 +133,7 @@ RECIPES
     my $td_mock     = Test::MockFile->new_dir( $basedir,             { mode => oct('755') } );
     my $tdd_mock    = Test::MockFile->new_dir( "$basedir/recipes.d", { mode => oct('755') } );
     my $recipe_mock = Test::MockFile->file( "$basedir/recipes.yaml", $recipe );
+    my $find_mock   = mocked_empty_find("$basedir/recipes.d");                    ## no critic (Variables::ProhibitUnusedVarsStricter) -- the guard restores the real find when the subtest ends
 
     # Read out of the configuration directory rather than fetched by cloud-init,
     # and MockFile is strict here: an unmocked read is fatal, not a miss.  The
@@ -165,6 +188,7 @@ RECIPES
     my $td_mock     = Test::MockFile->new_dir( $loopdir,             { mode => oct('755') } );
     my $tdd_mock    = Test::MockFile->new_dir( "$loopdir/recipes.d", { mode => oct('755') } );
     my $recipe_mock = Test::MockFile->file( "$loopdir/recipes.yaml", $recipe );
+    my $find_mock   = mocked_empty_find("$loopdir/recipes.d");                    ## no critic (Variables::ProhibitUnusedVarsStricter) -- the guard restores the real find when the subtest ends
 
     my $keys_mock = Test::MockFile->file( "$ENV{TROG_PROVISIONER_CONFIG}/admin_authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAtesterskey tester\n" );
 
@@ -215,6 +239,7 @@ RECIPES
     my $td_mock     = Test::MockFile->new_dir( $basedir,             { mode => oct('755') } );
     my $tdd_mock    = Test::MockFile->new_dir( "$basedir/recipes.d", { mode => oct('755') } );
     my $recipe_mock = Test::MockFile->file( "$basedir/recipes.yaml", $recipe );
+    my $find_mock   = mocked_empty_find("$basedir/recipes.d");                    ## no critic (Variables::ProhibitUnusedVarsStricter) -- the guard restores the real find when the subtest ends
 
     # Read out of the configuration directory rather than fetched by cloud-init,
     # and MockFile is strict here: an unmocked read is fatal, not a miss.  The
