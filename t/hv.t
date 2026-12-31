@@ -1676,6 +1676,7 @@ subtest 'the base image is fetched once' => sub {
     $mock->redefine( run_cmd            => sub { my ( $s, @c ) = @_; push @ran, join( ' ', @c ); return 0 } );
     $mock->redefine( image_volumes      => sub { @volumes } );
     $mock->redefine( published_checksum => sub { undef } );
+    $mock->redefine( capture_cmd        => \&mktemp_said );
 
     quietly( sub { $hv->base_image('https://example.test/noble.img') } );
 
@@ -1683,7 +1684,7 @@ subtest 'the base image is fetched once' => sub {
         ( grep { m/curl[ ]\N*\.partial/ } @ran ),
         'downloaded to a partial name, so libvirt never sees a half a file'
     );
-    ok( ( grep { m/\Amv[ ]\N*\.partial[ ]/ } @ran ), 'and moved into place after' );
+    ok( ( grep { m/\Aln[ ]\N*\.partial\N*[ ]/ } @ran ), 'and linked into place after' );
 
     # Already there: no fetch at all.
     @ran     = ();
@@ -1730,14 +1731,17 @@ subtest 'base_image: a build that has moved on is fetched to a volume of its own
     my $mock = Test::MockModule->new('Trog::HV::Libvirt');
     $mock->redefine( pool_path          => sub { '/pool' } );
     $mock->redefine( refresh_pool       => sub { 1 } );
-    $mock->redefine( run_cmd            => sub { my ( $s, @c ) = @_; push @ran, join( ' ', @c ); return 0 } );
+    $mock->redefine( run_cmd            => sub { my ( $s, @c ) = @_; push @ran, join( ' ', @c ); return $c[0] eq 'ln' && $path{ File::Basename::basename( $c[2] ) } ? 1 : 0 } );
+    $mock->redefine( capture_cmd        => \&mktemp_said );
     $mock->redefine( volume_path        => sub { $path{ $_[1] } } );
     $mock->redefine( image_volumes      => sub { @volumes } );
     $mock->redefine( published_checksum => sub { $published } );
     $mock->redefine( file_checksum      => sub { push @read, $_[1]; return $sum{ $_[1] } } );
 
-    my $old = { name => $family, path => "/pool/$family", tag => undef, mtime => 100 };
-    %sum = ( $old->{path} => $old_sum, "/pool/$family.partial" => $new_sum );
+    my $old     = { name => $family, path => "/pool/$family", tag => undef, mtime => 100 };
+    my $partial = mktemp_said( undef, 'mktemp', "/pool/$family.partial.XXXXXX" );
+    chomp $partial;
+    %sum = ( $old->{path} => $old_sum, $partial => $new_sum );
 
     # The pool has the build that is published.
     @volumes   = ($old);
@@ -1760,28 +1764,30 @@ subtest 'base_image: a build that has moved on is fetched to a volume of its own
     @ran = ();
     my $said = quietly( sub { $hv->base_image($url) } );
     like( $said, qr{\A/pool/\Q$built\E\z}, 'a new checksum is a volume with a new name' ) or diag explain [ $said, \@ran ];
-    ok( ( grep { m{\Acurl\b\N*[ ]-o[ ]/pool/\Q$family\E[.]partial[ ]\Q$url\E\z} } @ran ), 'downloaded to a partial name' );
-    ok( ( grep { $_ eq "mv /pool/$family.partial /pool/$built" } @ran ),                  'and moved to a name of its own' );
+    ok( ( grep { m{\Acurl\b\N*[ ]-o[ ]\Q$partial\E[ ]\Q$url\E\z} } @ran ), 'downloaded to a partial name' );
+    ok( ( grep { $_ eq "ln $partial /pool/$built" } @ran ),                'and linked to a name of its own' );
+    ok( ( grep { $_ eq "rm -f $partial" } @ran ),                          'and the partial name goes' );
     my %touched = map { $_ => 1 } split q{ }, join q{ }, @ran;
     ok( !( grep { $touched{$_} } $old->{path}, $tagged->{path} ),         'and the volumes that guests are built on are not touched' );
     ok( !( grep { m/\A(?:rm|curl)\b\N*[ ]\/pool\/\Q$family\E\z/ } @ran ), 'least of all written over' );
 
     # The file is named after what it is.  A build can land between the sums and the download.
-    $sum{"/pool/$family.partial"} = 'c' x 64;
-    $built                        = "$family-" . ( 'c' x 12 );
-    @ran                          = ();
+    $sum{$partial} = 'c' x 64;
+    $built         = "$family-" . ( 'c' x 12 );
+    @ran           = ();
     like( quietly( sub { $hv->base_image($url) } ), qr{\A/pool/\Q$built\E\z}, 'a build that moved again is named by its own checksum' );
 
     # That build is in the pool already: nothing is put over it.
     $path{$built} = "/pool/$built";
     @ran = ();
     is( quietly( sub { $hv->base_image($url) } ), "/pool/$built", 'a build that is there already is used' );
-    ok( ( grep { m{\Arm[ ]-f[ ]/pool/\Q$family\E[.]partial\z} } @ran ), 'and the copy that was fetched again goes' );
-    ok( !( grep { m/\Amv\b/ } @ran ),                                   'rather than replace it' );
+    ok( ( grep { $_ eq "rm -f $partial" } @ran ),    'and the copy that was fetched again goes' );
+    ok( !( grep { m/\A(?:mv|ln[ ]-\w*f)\b/ } @ran ), 'rather than replace it' );
 
     # No checksum for the download is a failure, because it has no name.
-    $sum{"/pool/$family.partial"} = undef;
-    $path{$built} = undef;
+    $sum{$partial} = undef;
+    $path{$built}  = undef;
+    @ran           = ();
     like(
         exception {
             quietly( sub { $hv->base_image($url) } )
@@ -1789,6 +1795,7 @@ subtest 'base_image: a build that has moved on is fetched to a volume of its own
         qr/Could[ ]not[ ]checksum/,
         'a file that cannot be read has no name'
     );
+    ok( ( grep { $_ eq "rm -f $partial" } @ran ), 'and does not stay in the pool' );
 };
 
 subtest 'base_image: a build that cannot be compared is not a reason to fail' => sub {
@@ -1804,6 +1811,7 @@ subtest 'base_image: a build that cannot be compared is not a reason to fail' =>
     $mock->redefine( volume_path        => sub { undef } );
     $mock->redefine( image_volumes      => sub { @volumes } );
     $mock->redefine( published_checksum => sub { undef } );
+    $mock->redefine( capture_cmd        => \&mktemp_said );
 
     @volumes = ( { name => 'newer', path => '/pool/newer', tag => 'abc', mtime => 2 }, { name => 'older', path => '/pool/older', tag => 'def', mtime => 1 } );
     is( quietly( sub { $hv->base_image($url) } ), '/pool/newer', 'with no sums, the newest volume is used' );
@@ -1811,7 +1819,152 @@ subtest 'base_image: a build that cannot be compared is not a reason to fail' =>
 
     @volumes = ();
     quietly( sub { $hv->base_image($url) } );
-    ok( ( grep { $_ eq "mv /pool/$family.partial /pool/$family" } @ran ), 'with no sums and no volume, the image is downloaded under the name that it had before builds' );
+    ok( ( grep { m{\Aln[ ]/pool/\Q$family\E[.]partial[.]\w{6}[ ]/pool/\Q$family\E\z} } @ran ), 'with no sums and no volume, the image is downloaded under the name that it had before builds' );
+};
+
+# Two builds that started at once, when the pool held no current build, ran
+# curl to one partial name.  The first moved the file into place, and the other
+# found no file to checksum, while its curl went on writing into that volume.
+subtest 'base_image: two runs that fetch one build at once each get it' => sub {
+    my $hv     = fresh();
+    my $url    = 'https://example.test/noble/current/noble.img';
+    my $family = Trog::HV::Libvirt::image_volume_name($url);
+    my $sum    = 'b' x 64;
+    my $built  = "$family-" . substr( $sum, 0, 12 );
+    my $stale  = { name => "$family-" . ( 'a' x 12 ), path => "/pool/$family-" . ( 'a' x 12 ), tag => 'a' x 12, mtime => 100 };
+
+    # The pool directory, path to content, which the commands below change as
+    # they would on the hypervisor.
+    my ( %fs, @ran, $other, $started, $made );
+    my $mock = Test::MockModule->new('Trog::HV::Libvirt');
+    $mock->redefine( pool_path          => sub { '/pool' } );
+    $mock->redefine( refresh_pool       => sub { 1 } );
+    $mock->redefine( image_volumes      => sub { ($stale) } );
+    $mock->redefine( published_checksum => sub { $sum } );
+    $mock->redefine( volume_path        => sub { exists $fs{"/pool/$_[1]"} ? "/pool/$_[1]" : undef } );
+    $mock->redefine( file_checksum      => sub { defined $fs{ $_[1] }      ? $sum          : undef } );
+    $mock->redefine(
+        capture_cmd => sub {
+            my ( $s, @c ) = @_;
+            return q{} unless $c[0] eq 'mktemp';
+            my $path = $c[1] =~ s/X{6}\z/sprintf 'Tmp%03d', ++$made/er;
+            $fs{$path} = q{};
+            return "$path\n";
+        }
+    );
+    $mock->redefine(
+        run_cmd => sub {
+            my ( $s,   @c )    = @_;
+            my ( $cmd, @args ) = @c;
+            push @ran, join( ' ', @c );
+            if ( $cmd eq 'curl' ) {
+                $fs{ $args[-2] } = 'image';
+
+                # The other run starts while this curl is still writing, and finishes first.
+                $other = quietly( sub { $hv->base_image($url) } ) unless $started++;
+                return 0;
+            }
+            return exists $fs{ $args[-1] } ? 0 : 1 if $cmd eq 'chmod' || $cmd eq 'test';
+            if ( $cmd eq 'rm' ) { delete $fs{ $args[-1] }; return 0 }
+            if ( $cmd eq 'mv' ) {
+                return 1 unless exists $fs{ $args[0] };
+                $fs{ $args[1] } = delete $fs{ $args[0] };
+                return 0;
+            }
+            if ( $cmd eq 'ln' ) {
+                return 1 if exists $fs{ $args[1] } || !exists $fs{ $args[0] };
+                $fs{ $args[1] } = $fs{ $args[0] };
+                return 0;
+            }
+            return 0;
+        }
+    );
+
+    my $mine;
+    is(
+        exception {
+            $mine = quietly( sub { $hv->base_image($url) } )
+        },
+        undef,
+        'the run that finishes second does not die'
+    );
+    is( $other, "/pool/$built", 'the run that finishes first installs the build' );
+    is( $mine,  "/pool/$built", 'and the run that finishes second uses that volume' );
+    is_deeply( [ grep { m/[.]partial/ } keys %fs ], [], 'and neither run leaves its download in the pool' ) or diag explain \%fs;
+    is( scalar( grep { m/\Acurl\b/ } @ran ),          2, 'each run fetches the image: the cost of the race, which only runs that find a stale build at once pay' );
+    is( scalar( grep { m/\Achmod[ ]0644[ ]/ } @ran ), 2, 'and makes its download readable, as a volume is' );
+};
+
+subtest 'base_image: a link that fails, with no volume of that name, is an error' => sub {
+    my $hv     = fresh();
+    my $url    = 'https://example.test/noble/current/noble.img';
+    my $family = Trog::HV::Libvirt::image_volume_name($url);
+    my $sum    = 'b' x 64;
+
+    my @ran;
+    my %fails = map { $_ => 1 } qw{ln mv test};
+    my $mock  = Test::MockModule->new('Trog::HV::Libvirt');
+    $mock->redefine( pool_path          => sub { '/pool' } );
+    $mock->redefine( refresh_pool       => sub { 1 } );
+    $mock->redefine( image_volumes      => sub { () } );
+    $mock->redefine( published_checksum => sub { $sum } );
+    $mock->redefine( volume_path        => sub { undef } );
+    $mock->redefine( file_checksum      => sub { $sum } );
+    $mock->redefine( capture_cmd        => \&mktemp_said );
+    $mock->redefine( run_cmd            => sub { my ( $s, @c ) = @_; push @ran, join( ' ', @c ); return $fails{ $c[0] } ? 1 : 0 } );
+
+    like(
+        exception {
+            quietly( sub { $hv->base_image($url) } )
+        },
+        qr/Could[ ]not[ ]put[ ]the[ ]base[ ]image[ ]in[ ]place/,
+        'a link that fails for a reason other than a volume that is there dies'
+    );
+    ok( ( grep { m{\Arm[ ]-f[ ]/pool/\Q$family\E[.]partial[.]\w{6}\z} } @ran ), 'and the download does not stay in the pool' ) or diag explain \@ran;
+
+    @ran = ();
+    $mock->redefine( capture_cmd => sub { q{} } );
+    like(
+        exception {
+            quietly( sub { $hv->base_image($url) } )
+        },
+        qr/Could[ ]not[ ]make[ ]a[ ]file/,
+        'a pool where mktemp makes no file is an error'
+    );
+    ok( !( grep { m/\Acurl\b/ } @ran ), 'before anything is fetched' );
+};
+
+subtest 'prune_base_images removes the downloads that no run is still writing' => sub {
+    my $hv   = fresh();
+    my $pool = tempdir( CLEANUP => 1 );
+    my $old  = time - $Trog::HV::Libvirt::PARTIAL_AGE - 60;
+    my $new  = time - $Trog::HV::Libvirt::PARTIAL_AGE + 60;
+
+    my %file = (
+        'baseimage-noble.img-0123456789ab.partial.Ab12Cd' => $old,
+        'baseimage-noble.img-0123456789ab.partial'        => $old,
+        'chosen.partial.Xy34Zw'                           => $old,
+        'baseimage-noble.img-0123456789ab.partial.Ef56Gh' => $new,
+        'baseimage-noble.img-0123456789ab'                => $old,
+        'vm.test.test-qcow2'                              => $old,
+    );
+    foreach my $name ( keys %file ) {
+        File::Slurper::Temp::write_text( "$pool/$name", q{} );
+        utime $file{$name}, $file{$name}, "$pool/$name" or die "Could not date $pool/$name: $!";
+    }
+
+    my $mock = Test::MockModule->new('Trog::HV::Libvirt');
+    $mock->redefine( pool_path    => sub { $pool } );
+    $mock->redefine( refresh_pool => sub { 1 } );
+    $mock->redefine( base_volumes => sub { () } );
+
+    quietly( sub { $hv->prune_base_images } );
+    my @left = sort grep { -e "$pool/$_" } keys %file;
+    is_deeply(
+        \@left,
+        [ sort qw{baseimage-noble.img-0123456789ab.partial.Ef56Gh baseimage-noble.img-0123456789ab vm.test.test-qcow2} ],
+        'a download older than PARTIAL_AGE goes, of either name, while one that is still written and every volume stay'
+    );
 };
 
 subtest 'published_checksum reads the sums that sit beside the image' => sub {
@@ -1960,6 +2113,7 @@ subtest 'prune_base_images removes what no disk is backed by, and never the newe
     my $mock = Test::MockModule->new('Trog::HV::Libvirt');
     $mock->redefine( base_volumes    => sub { @bases } );
     $mock->redefine( pool            => sub { $pool } );
+    $mock->redefine( prune_partials  => sub { () } );
     $mock->redefine( delete_volume   => sub { push @deleted, $_[1]; return 1 } );
     $mock->redefine( disk_owner_says => sub { my ( undef, @argv ) = @_; push @asked, join( q{ }, @argv ); return $backing{ $argv[-1] } } );
 
@@ -2114,6 +2268,13 @@ subtest 'base_image: each image has a volume of its own' => sub {
     sub new { my ( $class, $path, $capacity ) = @_; return bless { path => $path, capacity => $capacity }, $class }
     sub get_path ($self) { return $self->{path} }
     sub get_info ($self) { return { capacity => $self->{capacity} // 42949672960 } }
+}
+
+# What mktemp says on the hypervisor for capture_cmd(@argv): the template with
+# its Xs filled in, and an empty answer for any other command.
+sub mktemp_said ( $, @argv ) {
+    return q{} unless $argv[0] eq 'mktemp';
+    return ( $argv[1] =~ s/X{6}\z/Ab12Cd/r ) . "\n";
 }
 
 sub quietly {
