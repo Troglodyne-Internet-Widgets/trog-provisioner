@@ -100,6 +100,23 @@ sync that finished, and a 404 before the first one.  The makefile, the cron
 entry and an operator all start the same unit, and systemd does not run two
 copies of it at once.
 
+=head2 A spool on a share
+
+Mount a share at C<spool> with L<Provisioner::Recipe::mounts>.  The sync starts
+only after the spool is mounted, by the C<RequiresMountsFor> in its unit.  For a
+local path that does nothing.
+
+The recipe gives the spool to the account C<cpanmirror>.  The owner of a file is
+a number, and a share keeps the number and not the name.  A guest makes its
+accounts in the order of its targets, so a rebuild that adds a recipe can give
+the number of C<cpanmirror> to another account, and the copy with it.  The sync
+then cannot write.
+
+An NFS export that maps every client to one account does not depend on those
+numbers.  On such an export, set C<own_spool> to false.  The recipe then makes
+the directories of the spool as root, and gives nothing away, because a
+C<chown> there fails or does nothing.  The export decides who may write.
+
 =head2 What a rebuild keeps
 
 The darkpan, and nothing else.  Its distributions exist nowhere but here, so
@@ -172,6 +189,11 @@ sub args {
                 default     => '/var/spool/cpanmirror',
                 pattern     => "$Trog::Patterns::UNQUOTED_PATH",
                 description => 'Where the copy lives.  Outside install_dir on purpose: the data target walks install_dir recursively on every provision.',
+            },
+            own_spool => {
+                type        => 'boolean',
+                default     => 1,
+                description => 'Give the spool to the account of the sync.  Set it false for a share that ignores ownership, such as an NFS export that maps every client to one account.',
             },
             path => {
                 type        => 'string',

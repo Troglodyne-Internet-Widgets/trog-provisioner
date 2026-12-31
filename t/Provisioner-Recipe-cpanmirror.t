@@ -101,7 +101,31 @@ subtest 'the sync is a unit systemd will not kill, and it records when it finish
     # fails, so the stamp says that a sync finished.
     my @exec = $unit =~ m/^ExecStart=(\N*)$/mg;
     is( scalar @exec, 2, 'then one more command' );
-    like( $exec[1] // q{}, qr{/srv/cpan/var/last_sync}, 'which writes the time of the finished sync' );
+    like( $exec[1] // q{}, qr{/srv/cpan/var/last_sync},        'which writes the time of the finished sync' );
+    like( $unit,           qr{^RequiresMountsFor=/srv/cpan$}m, 'and it waits for the mounts of the spool' );
+};
+
+subtest 'own_spool decides whether the spool is given to the account of the sync' => sub {
+
+    # A recipe for each case, because generate_files fixes the variables that
+    # a later render of the same recipe sees.
+    my $spool = sub {
+        my (%opts) = @_;
+        my ( undef, undef, $recipe, $vars ) = generated( spool => '/srv/cpan', %opts );
+        return [ grep { m{\A (?:mkdir|chown|runuser) [ ] .* /srv/cpan}x } split m/\n/, $recipe->render(%$vars) ];
+    };
+    my $children = q{'/srv/cpan/mirror' '/srv/cpan/var'};
+
+    is_deeply(
+        $spool->(),
+        [ q{mkdir -p '/srv/cpan'}, q{chown cpanmirror:cpanmirror '/srv/cpan'}, "runuser -u cpanmirror -- mkdir -p $children" ],
+        'by default the spool belongs to cpanmirror, which makes the directories of the copy'
+    );
+    is_deeply(
+        $spool->( own_spool => 0 ),
+        [ q{mkdir -p '/srv/cpan'}, "mkdir -p $children" ],
+        'on a share that ignores ownership, root makes them, and no line gives the spool to an account'
+    );
 };
 
 subtest 'the refresh goes through that same unit' => sub {

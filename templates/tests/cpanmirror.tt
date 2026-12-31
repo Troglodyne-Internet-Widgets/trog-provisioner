@@ -35,8 +35,21 @@ ok( -x '/usr/bin/minicpan', 'minicpan is installed' );
 my $conf = do { open( my $fh, '<', '/etc/cpanmirror/minicpanrc' ) or die $!; local $/; <$fh> };
 like( $conf, qr{^local: \Q$spool\E/mirror$}m, 'minicpanrc points at the spool' );
 
+[% IF own_spool -%]
 my @mirror = stat("$spool/mirror");
 is( scalar getpwuid( $mirror[4] // -1 ), 'cpanmirror', 'the copy belongs to the account of the sync' );
+[% END -%]
+ok( -d "$spool/mirror" && -d "$spool/var", 'the spool has the directories of the copy and of its stamp' );
+
+# access(2) as the account of the sync, which on a share asks the server.
+my @unwritable = grep { system( 'runuser', '-u', 'cpanmirror', '--', 'test', '-w', $_ ) != 0 } ( "$spool/mirror", "$spool/var" );
+is_deeply( \@unwritable, [], 'the account of the sync can write the spool' )
+  or diag 'own_spool is [% own_spool ? "true" : "false" %].  On a share, the export decides who may write.  See "A spool on a share" in Provisioner::Recipe::cpanmirror.';
+
+# The sync waits for the mount of the spool.  systemd lists every mount point
+# above the path, so a local path passes as well.
+chomp( my $mounts = `systemctl show -p RequiresMountsFor --value cpanmirror.service 2>/dev/null` );
+ok( ( grep { $_ eq $spool } split( m/\s+/, $mounts ) ), 'the sync requires the mounts for its spool' ) or diag "RequiresMountsFor=$mounts";
 
 chomp( my $loaded = `systemctl show -p LoadState --value cpanmirror.service 2>/dev/null` );
 is( $loaded, 'loaded', 'the sync is a systemd unit' );
