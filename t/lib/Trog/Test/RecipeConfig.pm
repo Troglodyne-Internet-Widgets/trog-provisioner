@@ -80,6 +80,9 @@ sub required_config {
         logshipper => { host     => 'logs.test.test' },
         ossecagent => { manager  => 'ossec.test.test' },
 
+        # The admin, who is the account that checks Perl on most guests.
+        fperlcritic => { accounts => ['someadmin'] },
+
         # A darkpan with an uploader, so that its guest test uploads a probe.
         cpanmirror => { darkpan => { uploaders => [ { name => 'probe', password => 'not-a-real-password' } ] } },
 

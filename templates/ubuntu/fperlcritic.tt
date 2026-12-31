@@ -1,0 +1,9 @@
+[%# In /etc/systemd/user, where the user manager of every account finds it.
+    Only the accounts that user_service enables it for run it. -%]
+install -D -o root -g root -m 0644 fperlcritic.service /etc/systemd/user/fperlcritic.service
+[%# The postrun, because the perl target installs the server after this
+    target, and another target can make the account.  See
+    Provisioner::Recipe::fperlcritic. -%]
+[% FOR account IN accounts %]
+[% script_dir %]/queue_postrun_task [% script_dir %]/user_service '[% account %]' fperlcritic.service
+[% END %]
